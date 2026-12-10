@@ -397,9 +397,15 @@ class PsbtHandoffSheet extends StatefulWidget {
     this.progressNote,
     this.quorumHave,
     this.quorumNeeded,
+    this.finishLabel = 'Review and broadcast',
+    this.confirmLabel = 'Broadcast',
   });
 
   final String unsignedPsbt;
+
+  /// The signed copy, once reviewed: broadcast it — or, where [finishLabel]
+  /// says so, hand it on (a payjoin gives the signed payment to the
+  /// receiver).
   final void Function(String signedPsbt) onBroadcast;
 
   /// Test seam. Null in the app, where the global engine is used.
@@ -419,6 +425,11 @@ class PsbtHandoffSheet extends StatefulWidget {
   /// no quorum — a singlesig air-gap send — where no chart is drawn at all.
   final int? quorumHave;
   final int? quorumNeeded;
+
+  /// The sheet's primary, and the primary of the review that follows it:
+  /// what happens to the signed copy.
+  final String finishLabel;
+  final String confirmLabel;
 
   @override
   State<PsbtHandoffSheet> createState() => _PsbtHandoffSheetState();
@@ -711,7 +722,10 @@ class _PsbtHandoffSheetState extends State<PsbtHandoffSheet>
     if (!mounted) return;
     final confirmed = await showAppDialog<bool>(
       context,
-      builder: (_) => SignedPsbtReviewDialog(inspection: inspection),
+      builder: (_) => SignedPsbtReviewDialog(
+        inspection: inspection,
+        confirmLabel: widget.confirmLabel,
+      ),
     );
     if (confirmed == true) widget.onBroadcast(signedPsbt);
   }
@@ -834,7 +848,7 @@ class _PsbtHandoffSheetState extends State<PsbtHandoffSheet>
           onPressed: () => Navigator.of(context).pop(),
         ),
         PrimaryButton(
-          label: 'Review and broadcast',
+          label: widget.finishLabel,
           isFullWidth: phone,
           onPressed: canBroadcast
               ? () => _reviewThenBroadcast(_artifact)
@@ -1702,8 +1716,15 @@ class _CollectedNote extends StatelessWidget {
 /// Confirmation shown between scanning/pasting a signed PSBT and broadcasting
 /// it: what it pays, what it costs, and how many signatures it carries.
 class SignedPsbtReviewDialog extends StatelessWidget {
-  const SignedPsbtReviewDialog({super.key, required this.inspection});
+  const SignedPsbtReviewDialog({
+    super.key,
+    required this.inspection,
+    this.confirmLabel = 'Broadcast',
+  });
   final PsbtInspection inspection;
+
+  /// The primary: what happens to the transaction once confirmed.
+  final String confirmLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -1821,7 +1842,7 @@ class SignedPsbtReviewDialog extends StatelessWidget {
           onPressed: () => Navigator.of(context).pop(false),
         ),
         PrimaryButton(
-          label: 'Broadcast',
+          label: confirmLabel,
           isFullWidth: phone,
           onPressed: hidesSpend ? null : () => Navigator.of(context).pop(true),
         ),

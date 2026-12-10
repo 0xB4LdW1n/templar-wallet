@@ -14,6 +14,7 @@ import 'banners.dart';
 import 'buttons.dart';
 import 'app_dialog.dart';
 import 'live_edge.dart';
+import 'phase_steps.dart';
 import 'seal_mark.dart';
 import 'ur_qr.dart';
 
@@ -278,7 +279,14 @@ class _PsbtSignFlowDialogState extends State<_PsbtSignFlowDialog> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _PhaseSteps(signed: _isSigned, busy: _busy),
+        PhaseSteps(
+          steps: const [PhaseStep('Sign'), PhaseStep('Broadcast')],
+          current: _isSigned ? 1 : 0,
+          busy: _busy,
+          semanticLabel: _isSigned
+              ? 'Signed; broadcast next'
+              : 'Not signed yet',
+        ),
         const SizedBox(height: AppSpacing.lg),
         if (sealed) ...[
           Row(
@@ -682,81 +690,6 @@ class _PsbtSignFlowDialogState extends State<_PsbtSignFlowDialog> {
 /// is a check in the success green, the step in hand is ink (a small green
 /// spinner while it runs), the one after it is faint. The QR alone cannot say which pass
 /// this is — an unsigned and a signed PSBT look identical as squares.
-class _PhaseSteps extends StatelessWidget {
-  const _PhaseSteps({required this.signed, required this.busy});
-  final bool signed;
-  final bool busy;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = AppScheme.of(context);
-    Widget step(String label, {required bool done, required bool current}) {
-      final Widget mark;
-      if (done) {
-        // A step that landed: the check in the success green.
-        mark = Icon(Icons.check, size: AppSpacing.iconSmall, color: s.success);
-      } else if (current && busy) {
-        mark = SizedBox(
-          width: 12,
-          height: 12,
-          child: CircularProgressIndicator(
-            strokeWidth: 1.5,
-            valueColor: AlwaysStoppedAnimation(s.success),
-          ),
-        );
-      } else {
-        mark = Container(
-          width: 6,
-          height: 6,
-          decoration: BoxDecoration(
-            color: current ? s.ink : s.inkFaint,
-            borderRadius: BorderRadius.circular(999),
-          ),
-        );
-      }
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            width: AppSpacing.iconSmall,
-            height: AppSpacing.iconSmall,
-            child: Center(child: mark),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Text(
-            label,
-            style: AppTypography.label.copyWith(
-              color: done
-                  ? s.inkSecondary
-                  : current
-                  ? s.ink
-                  : s.inkFaint,
-            ),
-          ),
-        ],
-      );
-    }
-
-    return Semantics(
-      label: signed ? 'Signed; broadcast next' : 'Not signed yet',
-      excludeSemantics: true,
-      child: Row(
-        children: [
-          step('Sign', done: signed, current: !signed),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-            child: SizedBox(
-              width: AppSpacing.xl,
-              child: Divider(height: 1, thickness: 1, color: s.edge),
-            ),
-          ),
-          step('Broadcast', done: false, current: signed),
-        ],
-      ),
-    );
-  }
-}
-
 class _QrPanel extends StatelessWidget {
   const _QrPanel({
     required this.parts,

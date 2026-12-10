@@ -22,6 +22,11 @@ import 'hex_text.dart';
 // diagram is drawn compact and to scale: a box is as tall as what it holds
 // is large, on one scale for both, so an output that shrank is a shorter
 // box and one that is gone is a missing one.
+//
+// A box can stand for something that is not in the transaction yet — a
+// payjoin receiver's coin, which joins only after the payment is signed. It
+// is drawn as an outline in dashes, without the wash, and its curve is
+// dashed too: a place kept, not a coin shown.
 
 /// What a box in the flow is.
 enum TxFlowRole {
@@ -51,6 +56,7 @@ class TxFlowEntry {
     this.tag,
     this.note,
     this.sats,
+    this.placeholder = false,
   });
 
   final TxFlowRole role;
@@ -74,6 +80,10 @@ class TxFlowEntry {
   /// The amount as a number, for a diagram drawn to scale
   /// ([TxFlowDiagram.scaleSats]). Null draws the box at its smallest.
   final int? sats;
+
+  /// Not in the transaction yet: a dashed outline with no wash, a dashed
+  /// curve, [amount] in words. Not counted in the column's head.
+  final bool placeholder;
 }
 
 /// The flow of one transaction: [inputs] on the left, [outputs] (payments,
@@ -184,11 +194,14 @@ class TxFlowDiagram extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = AppScheme.of(context);
     final eyebrow = AppTypography.eyebrow.copyWith(color: s.inkSecondary);
-    final paid = outputs.where((o) => o.role != TxFlowRole.fee).length;
+    final paid = outputs
+        .where((o) => o.role != TxFlowRole.fee && !o.placeholder)
+        .length;
     final hasFee = outputs.any((o) => o.role == TxFlowRole.fee);
+    final spent = inputs.where((i) => !i.placeholder).length;
     final inLabel = title == null
-        ? 'Inputs (${inputs.length})'
-        : '$title · inputs (${inputs.length})';
+        ? 'Inputs ($spent)'
+        : '$title · inputs ($spent)';
     final outLabel = hasFee ? 'Outputs ($paid) and fee' : 'Outputs ($paid)';
 
     Widget frame(Widget child, double padding) => framed
@@ -316,6 +329,7 @@ class TxFlowDiagram extends StatelessWidget {
                               (
                                 inTops[i] + inHeights[i] / 2,
                                 _hue(s, inputs[i].role),
+                                inputs[i].placeholder,
                               ),
                           ],
                           outputs: [
@@ -323,6 +337,7 @@ class TxFlowDiagram extends StatelessWidget {
                               (
                                 outTops[i] + outHeights[i] / 2,
                                 _hue(s, outputs[i].role),
+                                outputs[i].placeholder,
                               ),
                           ],
                           leftX: colW,
@@ -442,13 +457,15 @@ class _FlowBlock extends StatelessWidget {
           TxFlowRole.fee => 'Fee',
         };
     final note = entry.note;
+    final placeholder = entry.placeholder;
+    // A place kept for a coin that is not there yet says so in words.
+    final amountStyle = placeholder
+        ? AppTypography.caption.copyWith(color: s.inkSecondary)
+        : AppTypography.numeric.copyWith(color: s.ink);
     final amount = Text.rich(
       TextSpan(
         children: [
-          TextSpan(
-            text: entry.amount,
-            style: AppTypography.numeric.copyWith(color: s.ink),
-          ),
+          TextSpan(text: entry.amount, style: amountStyle),
           if (note != null)
             TextSpan(
               text: '  $note',
@@ -460,45 +477,60 @@ class _FlowBlock extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       textAlign: wide ? TextAlign.end : TextAlign.start,
     );
-    final decoration = BoxDecoration(
-      color: s.wash(hue),
-      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-      // The recipient is the one emphasised box: its edge is the full hue.
-      border: Border.all(
-        color: recipient ? hue : s.washEdge(hue),
-        width: recipient ? 1.5 : 1,
-      ),
-    );
+    final decoration = placeholder
+        // The dashed outline is painted over the box by `dashed`.
+        ? null
+        : BoxDecoration(
+            color: s.wash(hue),
+            borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+            // The recipient is the one emphasised box: its edge is the full
+            // hue.
+            border: Border.all(
+              color: recipient ? hue : s.washEdge(hue),
+              width: recipient ? 1.5 : 1,
+            ),
+          );
+    Widget dashed(Widget box) => !placeholder
+        ? box
+        : CustomPaint(
+            foregroundPainter: _DashedOutlinePainter(
+              color: s.edgeStrong,
+              radius: AppSpacing.radiusMd,
+            ),
+            child: box,
+          );
     const padding = EdgeInsets.symmetric(
       horizontal: AppSpacing.md,
       vertical: AppSpacing.sm,
     );
 
     if (wide) {
-      return Container(
-        width: double.infinity,
-        padding: padding,
-        decoration: decoration,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                _RoleTag(label: tag, hue: hue),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(child: amount),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            entry.mono
-                ? HexText(entry.title, style: AppTypography.monoSmall)
-                : Text(
-                    entry.title,
-                    style: AppTypography.caption.copyWith(
-                      color: s.inkSecondary,
+      return dashed(
+        Container(
+          width: double.infinity,
+          padding: padding,
+          decoration: decoration,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  _RoleTag(label: tag, hue: hue),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(child: amount),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              entry.mono
+                  ? HexText(entry.title, style: AppTypography.monoSmall)
+                  : Text(
+                      entry.title,
+                      style: AppTypography.caption.copyWith(
+                        color: s.inkSecondary,
+                      ),
                     ),
-                  ),
-          ],
+            ],
+          ),
         ),
       );
     }
@@ -507,50 +539,52 @@ class _FlowBlock extends StatelessWidget {
       return Tooltip(
         message: entry.title,
         waitDuration: const Duration(milliseconds: 400),
-        child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: 6,
-          ),
-          decoration: decoration,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  _RoleTag(label: tag, hue: hue),
-                  if (note != null) ...[
-                    const SizedBox(width: AppSpacing.sm),
-                    Expanded(
-                      child: Text(
-                        note,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.end,
-                        style: AppTypography.label.copyWith(
-                          color: s.ink,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+        child: dashed(
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: 6,
+            ),
+            decoration: decoration,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    _RoleTag(label: tag, hue: hue),
+                    if (note != null) ...[
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          note,
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.end,
+                          style: AppTypography.label.copyWith(
+                            color: s.ink,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
-                ],
-              ),
-              const SizedBox(height: 2),
-              // The figure is never cut: it shrinks to the box instead.
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  entry.amount,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: AppTypography.numeric.copyWith(color: s.ink),
                 ),
-              ),
-            ],
+                const SizedBox(height: 2),
+                // The figure is never cut: it shrinks to the box instead.
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    entry.amount,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: amountStyle,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -559,41 +593,87 @@ class _FlowBlock extends StatelessWidget {
     return Tooltip(
       message: entry.title,
       waitDuration: const Duration(milliseconds: 400),
-      child: Container(
-        padding: padding,
-        decoration: decoration,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                _RoleTag(label: tag, hue: hue),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: entry.mono
-                      ? HexText(
-                          entry.title,
-                          truncate: true,
-                          style: AppTypography.monoSmall,
-                        )
-                      : Text(
-                          entry.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTypography.caption.copyWith(
-                            color: s.inkSecondary,
+      child: dashed(
+        Container(
+          padding: padding,
+          decoration: decoration,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  _RoleTag(label: tag, hue: hue),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: entry.mono
+                        ? HexText(
+                            entry.title,
+                            truncate: true,
+                            style: AppTypography.monoSmall,
+                          )
+                        : Text(
+                            entry.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.caption.copyWith(
+                              color: s.inkSecondary,
+                            ),
                           ),
-                        ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            amount,
-          ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              amount,
+            ],
+          ),
         ),
       ),
     );
+  }
+}
+
+/// A rounded outline in dashes: the edge of a box kept for a coin that is
+/// not in the transaction yet.
+class _DashedOutlinePainter extends CustomPainter {
+  _DashedOutlinePainter({required this.color, required this.radius});
+
+  final Color color;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rrect = RRect.fromRectAndRadius(
+      (Offset.zero & size).deflate(0.5),
+      Radius.circular(radius),
+    );
+    _drawDashed(
+      canvas,
+      Path()..addRRect(rrect),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedOutlinePainter old) =>
+      old.color != color || old.radius != radius;
+}
+
+/// [path] in 4 px dashes with 4 px gaps.
+void _drawDashed(Canvas canvas, Path path, Paint paint) {
+  const dash = 4.0, gap = 4.0;
+  for (final metric in path.computeMetrics()) {
+    var d = 0.0;
+    while (d < metric.length) {
+      canvas.drawPath(
+        metric.extractPath(d, math.min(d + dash, metric.length)),
+        paint,
+      );
+      d += dash + gap;
+    }
   }
 }
 
@@ -611,9 +691,10 @@ class _FlowPainter extends CustomPainter {
     required this.alpha,
   });
 
-  /// (centre y, hue) of each box.
-  final List<(double, Color)> inputs;
-  final List<(double, Color)> outputs;
+  /// (centre y, hue, dashed) of each box. A dashed curve leads to a box
+  /// kept for a coin that is not in the transaction yet.
+  final List<(double, Color, bool)> inputs;
+  final List<(double, Color, bool)> outputs;
   final double leftX;
   final double rightX;
   final double centerX;
@@ -626,9 +707,12 @@ class _FlowPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeWidth = 1.5;
-    for (final (y, hue) in inputs) {
+    void draw(Path path, bool dashed) => dashed
+        ? _drawDashed(canvas, path, paint)
+        : canvas.drawPath(path, paint);
+    for (final (y, hue, dashed) in inputs) {
       paint.color = hue.withValues(alpha: alpha);
-      canvas.drawPath(
+      draw(
         Path()
           ..moveTo(leftX, y)
           ..cubicTo(
@@ -639,12 +723,12 @@ class _FlowPainter extends CustomPainter {
             centerX,
             centerY,
           ),
-        paint,
+        dashed,
       );
     }
-    for (final (y, hue) in outputs) {
+    for (final (y, hue, dashed) in outputs) {
       paint.color = hue.withValues(alpha: alpha);
-      canvas.drawPath(
+      draw(
         Path()
           ..moveTo(centerX, centerY)
           ..cubicTo(
@@ -655,7 +739,7 @@ class _FlowPainter extends CustomPainter {
             rightX,
             y,
           ),
-        paint,
+        dashed,
       );
     }
   }
@@ -668,7 +752,10 @@ class _FlowPainter extends CustomPainter {
       old.rightX != rightX ||
       old.alpha != alpha;
 
-  static bool _same(List<(double, Color)> a, List<(double, Color)> b) {
+  static bool _same(
+    List<(double, Color, bool)> a,
+    List<(double, Color, bool)> b,
+  ) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
       if (a[i] != b[i]) return false;

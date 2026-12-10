@@ -30,6 +30,9 @@ enum _SignPhase { verifying, signing, broadcasting, done, error }
 /// [signOnly] is the co-signing shape: [task] adds one signature and hands
 /// the signed transaction back, nothing is broadcast, and the dialog's words
 /// say so — "Signature added", not "Transaction sent".
+///
+/// [approveLabel] names the approval step when it is one of several (a
+/// payjoin asks the device twice: "Approve on the device · 1 of 2").
 Future<String?> showLedgerSigningDialog(
   BuildContext context, {
   required Future<String> Function() task,
@@ -37,6 +40,7 @@ Future<String?> showLedgerSigningDialog(
   Future<String> Function()? verifyAddress,
   String Function(String raw)? formatError,
   bool signOnly = false,
+  String? approveLabel,
 }) {
   return showDialog<String?>(
     context: context,
@@ -47,6 +51,7 @@ Future<String?> showLedgerSigningDialog(
       verifyAddress: verifyAddress,
       formatError: formatError,
       signOnly: signOnly,
+      approveLabel: approveLabel,
     ),
   );
 }
@@ -59,6 +64,7 @@ class LedgerSigningDialog extends StatefulWidget {
     this.verifyAddress,
     this.formatError,
     this.signOnly = false,
+    this.approveLabel,
   });
 
   final Future<String> Function() task;
@@ -71,6 +77,9 @@ class LedgerSigningDialog extends StatefulWidget {
 
   /// The task signs and returns the transaction; there is no broadcast leg.
   final bool signOnly;
+
+  /// The approval step's words, when it is one of several.
+  final String? approveLabel;
 
   @override
   State<LedgerSigningDialog> createState() => _LedgerSigningDialogState();
@@ -188,7 +197,7 @@ class _LedgerSigningDialogState extends State<LedgerSigningDialog> {
     };
     String label(_SignPhase p) => switch (p) {
       _SignPhase.verifying => 'Check the address on the device',
-      _SignPhase.signing => 'Approve on the device',
+      _SignPhase.signing => widget.approveLabel ?? 'Approve on the device',
       _SignPhase.broadcasting => 'Broadcast the transaction',
       _ => '',
     };

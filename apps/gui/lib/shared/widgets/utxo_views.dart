@@ -496,14 +496,19 @@ String utxoLogoTicker(Utxo u) =>
 /// Dust is the warning dot — it costs more to spend than it is worth;
 /// frozen and pending are neutral states, told by the word.
 class UtxoStateMark extends StatelessWidget {
-  const UtxoStateMark({super.key, required this.state});
+  const UtxoStateMark({super.key, required this.state, this.reserved = false});
 
   final UtxoState state;
+
+  /// An open payjoin holds the coin ([Utxo.reserved]): that is what the mark
+  /// says, whatever the state — nothing else may spend it for now.
+  final bool reserved;
 
   @override
   Widget build(BuildContext context) {
     final s = AppScheme.of(context);
     final (word, dot) = switch (state) {
+      _ when reserved => ('Held by a payjoin', s.inkSecondary),
       UtxoState.available => (null, null),
       UtxoState.frozen => ('Frozen', s.inkSecondary),
       UtxoState.dusty => ('Dust', s.warning),
@@ -1068,8 +1073,9 @@ class _UtxoBanknoteState extends State<UtxoBanknote> {
     final drained = frozen || u.isPending;
     // A dust note already says "Dust" in its tier word.
     final showState =
-        u.state != UtxoState.available &&
-        !(u.state == UtxoState.dusty && widget.tier == BanknoteTier.dust);
+        u.reserved ||
+        (u.state != UtxoState.available &&
+            !(u.state == UtxoState.dusty && widget.tier == BanknoteTier.dust));
     final editLabel = widget.onEditLabel;
     // The wall's controls come with the pointer, the focus or the pick; a
     // phone has no pointer, so its full-width note always shows them.
@@ -1118,7 +1124,7 @@ class _UtxoBanknoteState extends State<UtxoBanknote> {
         ),
         if (showState && !compact) ...[
           const SizedBox(width: AppSpacing.sm),
-          UtxoStateMark(state: u.state),
+          UtxoStateMark(state: u.state, reserved: u.reserved),
         ],
       ],
     );
@@ -1214,7 +1220,7 @@ class _UtxoBanknoteState extends State<UtxoBanknote> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (showState) ...[
-                      UtxoStateMark(state: u.state),
+                      UtxoStateMark(state: u.state, reserved: u.reserved),
                       const SizedBox(height: AppSpacing.xs),
                     ],
                     ?labelText,
@@ -2044,10 +2050,11 @@ class _CoinRowState extends State<CoinRow> {
   Utxo get u => widget.utxo;
   bool get pending => u.isPending;
 
-  /// No check, no tap: pending and not allowed, or frozen where picking
-  /// would mean spending.
+  /// No check, no tap: pending and not allowed, or frozen — or held by an
+  /// open payjoin — where picking would mean spending.
   bool get locked =>
-      (pending && !widget.allowPending) || (widget.lockFrozen && u.isFrozen);
+      (pending && !widget.allowPending) ||
+      (widget.lockFrozen && (u.isFrozen || u.reserved));
   BanknoteTier get tier => utxoTier(u, widget.share);
 
   void _details() => showUtxoDetails(
@@ -2142,8 +2149,9 @@ class _CoinRowState extends State<CoinRow> {
     final label = u.label;
     // A dust coin's tier word already says "Dust".
     final showState =
-        u.state != UtxoState.available &&
-        !(u.state == UtxoState.dusty && tier == BanknoteTier.dust);
+        u.reserved ||
+        (u.state != UtxoState.available &&
+            !(u.state == UtxoState.dusty && tier == BanknoteTier.dust));
     final fiat = u.isBtcLike && !balancesHidden(context)
         ? PriceService.instance.fiatDisplay(u.amount)
         : null;
@@ -2257,7 +2265,7 @@ class _CoinRowState extends State<CoinRow> {
                       Flexible(child: dim(title)),
                       if (showState) ...[
                         const SizedBox(width: AppSpacing.md),
-                        UtxoStateMark(state: u.state),
+                        UtxoStateMark(state: u.state, reserved: u.reserved),
                       ],
                     ],
                   ),
@@ -2367,6 +2375,9 @@ class _CoinRowState extends State<CoinRow> {
       return 'Pending coin $amount$named, waiting for confirmation';
     }
     if (u.isFrozen) return 'Frozen ${tier.label} coin $amount$named';
+    if (u.reserved) {
+      return '${tier.label} coin $amount$named, held by a payjoin';
+    }
     return '${tier.label} coin $amount$named';
   }
 
@@ -2384,8 +2395,9 @@ class _CoinRowState extends State<CoinRow> {
     final label = u.label;
     // A dust coin's tier word already says "Dust".
     final showState =
-        u.state != UtxoState.available &&
-        !(u.state == UtxoState.dusty && tier == BanknoteTier.dust);
+        u.reserved ||
+        (u.state != UtxoState.available &&
+            !(u.state == UtxoState.dusty && tier == BanknoteTier.dust));
     Widget dim(Widget child) =>
         u.isFrozen ? Opacity(opacity: 0.55, child: child) : child;
 
@@ -2482,7 +2494,7 @@ class _CoinRowState extends State<CoinRow> {
               Expanded(child: dim(subtitle)),
               if (showState) ...[
                 const SizedBox(width: AppSpacing.sm),
-                UtxoStateMark(state: u.state),
+                UtxoStateMark(state: u.state, reserved: u.reserved),
               ],
             ],
           ),
@@ -2835,6 +2847,7 @@ class _UtxoPickerState extends State<UtxoPicker> {
     final order = _sortedIndices;
     final phone = AppLayout.isPhone(context);
     final frozenCount = utxos.where((u) => u.isFrozen).length;
+    final heldCount = utxos.where((u) => u.reserved).length;
 
     // Both callers embed the picker in a scrolling step, so on a phone the
     // list sizes to its content instead of nesting a second scroll region.
@@ -2856,7 +2869,10 @@ class _UtxoPickerState extends State<UtxoPicker> {
         utxo: utxos[i],
         tier: utxoTier(utxos[i], share),
         share: share,
-        onTap: utxos[i].isFrozen ? () {} : () => widget.onToggle(i),
+        // Frozen, or held by an open payjoin: listed, never picked.
+        onTap: utxos[i].isFrozen || utxos[i].reserved
+            ? () {}
+            : () => widget.onToggle(i),
         compact: phone,
       );
     }
@@ -2974,9 +2990,11 @@ class _UtxoPickerState extends State<UtxoPicker> {
           children: [
             Expanded(
               child: Text(
-                frozenCount > 0
-                    ? '${utxos.length} coins · $frozenCount frozen'
-                    : '${utxos.length} coins',
+                [
+                  '${utxos.length} coins',
+                  if (frozenCount > 0) '$frozenCount frozen',
+                  if (heldCount > 0) '$heldCount held by a payjoin',
+                ].join(' · '),
                 style: AppTypography.body.copyWith(color: s.inkSecondary),
               ),
             ),
