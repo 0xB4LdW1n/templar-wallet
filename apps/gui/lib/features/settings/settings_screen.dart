@@ -9,6 +9,7 @@ import '../../app/app_version.dart';
 import '../../app/routes.dart';
 import '../../bridge/bridge_provider.dart';
 import '../../bridge/wallet_bridge.dart';
+import '../send/models/payjoin.dart';
 import '../vault/lock_action.dart';
 import '../vault/vault_setup_sheet.dart';
 import '../../services/auto_lock.dart';
@@ -855,12 +856,26 @@ class _NetworkSectionState extends State<_NetworkSection> {
   late TextEditingController _liquidExplorer;
   _ExplorerEdit _editing = _ExplorerEdit.none;
 
+  /// The relays a payjoin goes through, as the engine reports them; null
+  /// until it answers, or from an engine without payjoin.
+  PayjoinRelays? _payjoinRelays;
+
   @override
   void initState() {
     super.initState();
     final state = context.read<AppState>();
     _btcExplorer = TextEditingController(text: state.btcExplorerUrl);
     _liquidExplorer = TextEditingController(text: state.liquidExplorerUrl);
+    unawaited(_loadPayjoinRelays());
+  }
+
+  Future<void> _loadPayjoinRelays() async {
+    try {
+      final relays = await walletBridge.payjoinRelays();
+      if (mounted) setState(() => _payjoinRelays = relays);
+    } catch (_) {
+      // No payjoin in this engine: the row says nothing about relays.
+    }
   }
 
   @override
@@ -1010,10 +1025,37 @@ class _NetworkSectionState extends State<_NetworkSection> {
           ],
         ),
         const SettingsGap(),
-        const SettingsGroup(
+        SettingsGroup(
           label: 'Privacy',
           children: [
             ListRow(
+              key: const Key('settings-payjoin'),
+              icon: Icons.call_merge_outlined,
+              title: 'Payjoin',
+              subtitle:
+                  'When the receiver asks for it, they can add one of their '
+                  'coins to your payment',
+              trailing: ListSwitch(
+                value: state.payjoinEnabled,
+                onChanged: state.setPayjoinEnabled,
+                semanticLabel: 'Payjoin',
+              ),
+            ),
+            // Read-only, as the Nodes group: the engine picks one of these
+            // per payment.
+            if (state.payjoinEnabled)
+              if (_payjoinRelays case final relays?
+                  when relays.relays.isNotEmpty)
+                SettingsRow(
+                  icon: Icons.alt_route_outlined,
+                  title:
+                      'Payjoin relay${relays.relays.length == 1 ? '' : 's'} · '
+                      'from ${endpointSourceLabel(relays.source)}',
+                  subtitle: relays.relays.join('\n'),
+                  mono: true,
+                  wrap: true,
+                ),
+            const ListRow(
               icon: Icons.shield_outlined,
               title: 'Tor',
               subtitle: 'Not yet implemented',

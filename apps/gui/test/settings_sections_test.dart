@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:templar_wallet/app/app_state.dart';
 import 'package:templar_wallet/features/settings/settings_screen.dart';
+import 'package:templar_wallet/shared/widgets/list_rows.dart';
 import 'package:templar_wallet/shared/widgets/seal_mark.dart';
 import 'package:templar_wallet/theme/app_theme.dart';
 
@@ -64,5 +65,44 @@ void main() {
     expect(find.text('Liquid network'), findsOneWidget);
     expect(find.text('Block explorers'), findsOneWidget);
     expect(t.takeException(), isNull);
+  });
+
+  testWidgets('Privacy: the Payjoin switch above Tor, with the relays the '
+      'engine reports', (t) async {
+    t.view.physicalSize = const Size(1280, 2400);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(_settings(SettingsSection.network));
+    await t.pump(const Duration(milliseconds: 600));
+
+    final payjoin = find.byKey(const Key('settings-payjoin'));
+    expect(payjoin, findsOneWidget);
+    expect(
+      find.text(
+        'When the receiver asks for it, they can add one of their coins to '
+        'your payment',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      t.getTopLeft(payjoin).dy,
+      lessThan(t.getTopLeft(find.text('Tor')).dy),
+    );
+    expect(find.text('Payjoin relays · from built-in default'), findsOne);
+    expect(find.textContaining('https://pj.bobspacebkk.com'), findsOne);
+
+    // Off: links are paid as normal payments, and no relay is in use.
+    final app = Provider.of<AppState>(t.element(payjoin), listen: false);
+    expect(app.payjoinEnabled, isTrue);
+    await t.tap(
+      find.descendant(of: payjoin, matching: find.byType(ListSwitch)),
+    );
+    await t.pump(const Duration(milliseconds: 300));
+    expect(app.payjoinEnabled, isFalse);
+    expect(find.textContaining('Payjoin relay'), findsNothing);
+    expect(
+      (await SharedPreferences.getInstance()).getBool('pref_payjoin_enabled'),
+      isFalse,
+    );
   });
 }
