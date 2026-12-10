@@ -38,6 +38,7 @@ import 'models/transaction.dart';
         route: '${AppRoutes.send}?payjoin=${session.id}',
         label: 'Continue',
       ),
+      PayjoinReceiveEntry() => (route: AppRoutes.receive, label: 'Continue'),
       PaymentEntry() => (route: AppRoutes.history, label: 'Activity'),
     };
 
@@ -52,7 +53,7 @@ String activitySourceLabel(ActivityEntry e) => switch (e) {
   LoanSignatureEntry() => 'Templar Protocol',
   LiquidexSwapEntry() => 'LiquiDEX',
   AtomicSwapEntry() => 'Bitcoin ↔ Liquid HTLC',
-  PayjoinEntry() => 'Bitcoin · payjoin',
+  PayjoinEntry() || PayjoinReceiveEntry() => 'Bitcoin · payjoin',
   PegEntry(:final order) =>
     order.simulated ? 'Peg provider · simulated' : 'Peg provider',
   PaymentEntry(:final tx) => tx.chain == TxChain.bitcoin ? 'Bitcoin' : 'Liquid',

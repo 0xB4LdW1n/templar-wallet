@@ -845,6 +845,89 @@ class PayjoinEntry extends ActivityEntry {
       a.length <= 14 ? a : '${a.substring(0, 8)}…${a.substring(a.length - 4)}';
 }
 
+/// A payjoin receive session still under way: a link out, a payment
+/// arriving, an answer sent. It leads "Pending" and its row's Continue
+/// opens Receive, where it stands. Should the payer's payment as signed
+/// show in the history first, it folds into this entry (the same payment);
+/// once the session settles the entry goes and the transaction is an
+/// ordinary row ("Received · Payjoin").
+class PayjoinReceiveEntry extends ActivityEntry {
+  const PayjoinReceiveEntry(this.session, {required this.authorised});
+  final PayjoinReceiveSession session;
+
+  /// The app answers by itself (the password was given for this link).
+  final bool authorised;
+
+  @override
+  ActivityKind get kind => ActivityKind.payment;
+  @override
+  String get id => 'payjoin-receive:${session.id}';
+  @override
+  DateTime? get time => session.createdAt;
+  @override
+  bool get isPending => true;
+  @override
+  bool get leadsPending => true;
+  @override
+  Set<TxChain> get chains => const {TxChain.bitcoin};
+
+  /// Nothing broadcast yet: no transaction to open in an explorer.
+  @override
+  List<ActivityTxRef> get txRefs => const [];
+
+  /// The payer's payment as signed, should it be broadcast.
+  @override
+  List<String> get txids => [?session.originalTxid];
+
+  @override
+  String get title => 'Payjoin receive';
+  @override
+  List<String> get facts => const [];
+  @override
+  ActivityStatus get status => ActivityStatus(
+    payjoinReceiveStateWords(session, authorised: authorised),
+    ActivityTone.wait,
+  );
+
+  /// What is coming in: the payment's share for this wallet once known,
+  /// else the amount the link asks for.
+  int? get _sats =>
+      session.proposal?.receiveSats ??
+      session.receivedSats ??
+      session.amountSats;
+
+  @override
+  ActivityAmount? get primary => switch (_sats) {
+    final sats? => ActivityAmount.fromSats(sats, 'BTC'),
+    null => null,
+  };
+  @override
+  ActivityAmount? get secondary => null;
+  @override
+  String? get badgeTicker => 'BTC';
+  @override
+  List<ActivityFact> get details => [
+    ActivityFact('Status', status.label),
+    if (primary case final amount?)
+      ActivityFact.amount(
+        session.proposal != null ? 'Coming in' : 'Asked for',
+        amount,
+      )
+    else
+      const ActivityFact('Asked for', 'Any amount'),
+    if (session.label case final note? when note.isNotEmpty)
+      ActivityFact('Note', note),
+    ActivityFact('To', session.address),
+    ActivityFact('Link made', activityFullDate(session.createdAt)),
+    if (session.expiresAt case final at?)
+      ActivityFact('Link expires', activityFullDate(at)),
+    if (session.endpoint.isNotEmpty)
+      ActivityFact('Your directory', session.endpoint),
+  ];
+  @override
+  List<String> get extraSearch => ['payjoin', session.address];
+}
+
 // ── Timeline ──────────────────────────────────────────────────────────────────
 
 /// The merged list, and the on-chain transactions folded into a richer

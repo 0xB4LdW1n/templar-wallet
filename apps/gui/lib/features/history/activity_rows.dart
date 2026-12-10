@@ -33,9 +33,12 @@ IconData activityKindIcon(ActivityKind kind) => switch (kind) {
 };
 
 /// The glyph of an entry: its kind's, but a payjoin under way is a payment
-/// going out, drawn as the Sent row it becomes.
-IconData activityEntryIcon(ActivityEntry e) =>
-    e is PayjoinEntry ? Icons.arrow_outward_outlined : activityKindIcon(e.kind);
+/// going out or coming in, drawn as the Sent or Received row it becomes.
+IconData activityEntryIcon(ActivityEntry e) => switch (e) {
+  PayjoinEntry() => Icons.arrow_outward_outlined,
+  PayjoinReceiveEntry() => Icons.call_received_outlined,
+  _ => activityKindIcon(e.kind),
+};
 
 /// The dot of a status: only a wait or a loss earns one.
 Color? activityToneColor(AppScheme s, ActivityTone tone) => switch (tone) {

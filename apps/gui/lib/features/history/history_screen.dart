@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -34,6 +36,7 @@ import '../hardware/ledger_connect_dialog.dart';
 import '../hardware/ledger_signing_dialog.dart';
 import '../psbt/cosign_handoff.dart';
 import '../send/models/payjoin.dart';
+import '../receive/payjoin_receiver.dart';
 import 'activity_details.dart';
 import 'activity_rows.dart';
 import 'activity_sources.dart';
@@ -147,6 +150,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     _appState = appState;
     _lastSyncVersion = appState.syncVersion;
     appState.addListener(_onAppStateChanged);
+    PayjoinReceiver.instance.addListener(_onReceives);
     if (appState.cachedTransactions != null) {
       _txs = appState.cachedTransactions!;
       _loading = false;
@@ -187,8 +191,30 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   void dispose() {
     _appState?.removeListener(_onAppStateChanged);
+    PayjoinReceiver.instance.removeListener(_onReceives);
     _searchController.dispose();
     super.dispose();
+  }
+
+  /// A receive session moved: its row follows at once.
+  void _onReceives() {
+    if (mounted) setState(() {});
+  }
+
+  /// The active wallet's payjoin receive sessions, as the app drives them.
+  List<PayjoinReceiveSession> get _receives {
+    final walletId = _appState?.activeWalletId;
+    return walletId == null
+        ? const []
+        : PayjoinReceiver.instance.sessionsOf(walletId);
+  }
+
+  /// The receive session that ended in [txid], when one did.
+  PayjoinReceiveSession? _receivedBy(String txid) {
+    for (final r in _receives) {
+      if (r.txid == txid) return r;
+    }
+    return null;
   }
 
   void _onAppStateChanged() {
@@ -203,6 +229,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final walletId = appState.activeWalletId ?? 'wallet-1';
     final extras = _loadExtras(appState, walletId);
     final payjoins = _loadPayjoins(walletId);
+    // The receive sessions live in the app (they are driven while it runs):
+    // the first screen that needs them loads them.
+    unawaited(PayjoinReceiver.instance.open(_bridge, appState, walletId));
     // A bridge failure must not strand the spinner; cached rows (if any)
     // keep showing, otherwise the error card takes over.
     final List<Transaction> txs;
@@ -361,6 +390,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
         if (kinds.contains(e.kind)) e,
       // A watch-only wallet cannot sign: it never has one.
       for (final p in _payjoinsUnderWay) PayjoinEntry(p),
+      for (final r in _receives)
+        if (r.state.isOpen)
+          PayjoinReceiveEntry(
+            r,
+            authorised: PayjoinReceiver.instance.isAuthorised(r.id),
+          ),
     ]);
   }
 
@@ -774,7 +809,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         unavailableReason: tx.feeBumpUnavailableReason,
         busy: _feeBumpBusyTxid == tx.txid,
       ),
-      PayjoinEntry() => ActivityEntryRow(
+      PayjoinEntry() || PayjoinReceiveEntry() => ActivityEntryRow(
         entry: e,
         useSats: useSats,
         onTap: () => _showEntryDetail(context, e, timeline.linked),
@@ -872,7 +907,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final appState = context.read<AppState>();
     Transaction? bumpable;
     // A payjoin under way ends through its own dialog, never a fee bump.
-    for (final txid in entry is PayjoinEntry ? const <String>[] : entry.txids) {
+    final payjoin = entry is PayjoinEntry || entry is PayjoinReceiveEntry;
+    for (final txid in payjoin ? const <String>[] : entry.txids) {
       final tx = linked[txid];
       if (tx != null &&
           !tx.isConfirmed &&
@@ -916,6 +952,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       builder: (ctx) => _TxDetail(
         tx: tx,
         payjoin: _payjoins[tx.txid],
+        payjoinReceive: _receivedBy(tx.txid),
         useSats: appState.useSats,
         btcExplorerUrl: appState.btcExplorerBase,
         liquidExplorerUrl: appState.liquidExplorerBase,
@@ -1710,6 +1747,7 @@ class _TxDetail extends StatelessWidget {
     required this.btcExplorerUrl,
     required this.liquidExplorerUrl,
     this.payjoin,
+    this.payjoinReceive,
     this.onSpeedUp,
   });
 
@@ -1718,6 +1756,10 @@ class _TxDetail extends StatelessWidget {
 
   /// The payjoin session that broadcast this transaction, when one did.
   final PayjoinSession? payjoin;
+
+  /// The payjoin receive session that ended in this transaction, when one
+  /// did.
+  final PayjoinReceiveSession? payjoinReceive;
 
   /// Null on a regtest: no public explorer knows the chain, so no link.
   final String? btcExplorerUrl;
@@ -1885,6 +1927,10 @@ class _TxDetail extends StatelessWidget {
             const SizedBox(height: AppSpacing.xl),
             _PayjoinSection(session: session, useSats: useSats),
           ],
+          if (payjoinReceive case final session?) ...[
+            const SizedBox(height: AppSpacing.xl),
+            _PayjoinReceiveSection(session: session, useSats: useSats),
+          ],
         ],
       ),
     );
@@ -2006,6 +2052,83 @@ class _PayjoinSection extends StatelessWidget {
           value: session.originalTxid,
           label: 'As you signed it first · never broadcast',
         ),
+      ],
+    );
+  }
+}
+
+/// The payjoin of a payment that came in, in its detail, from the engine's
+/// session: what this wallet received, its coin added to the payment and
+/// its share of the fee, and the payment as the payer signed it, which
+/// never went out. One received as a normal payment says that, and why.
+class _PayjoinReceiveSection extends StatelessWidget {
+  const _PayjoinReceiveSection({required this.session, required this.useSats});
+
+  final PayjoinReceiveSession session;
+  final bool useSats;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScheme.of(context);
+    final title = AppTypography.sectionTitle.copyWith(color: s.ink);
+    final caption = AppTypography.caption.copyWith(color: s.inkSecondary);
+    final proposal = session.proposal;
+    String coin(int sats) =>
+        maskAmount(context, PriceService.formatUnit(sats, sat: useSats));
+    if (session.state != PayjoinReceiveState.completed || proposal == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('Received without payjoin', style: title),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            payjoinReceiveReason(session) ??
+                'The payment came in as the payer signed it, with their '
+                    'coins only.',
+            style: caption,
+          ),
+        ],
+      );
+    }
+    final added = proposal.contributed;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('Payjoin', style: title),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          added == null
+              ? 'Received through a payjoin link, without a coin of yours.'
+              : 'One of your coins was added to this payment.',
+          style: caption,
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        KvRow(
+          label: 'Received',
+          value: coin(session.receivedSats ?? proposal.receiveSats),
+          divider: true,
+        ),
+        if (added != null)
+          KvRow(
+            label: 'Your coin added',
+            value: coin(added.amountSats),
+            divider: true,
+          ),
+        if (proposal.feeContributionSats > 0)
+          KvRow(
+            label: 'Fee share',
+            value: '${_groupSats(proposal.feeContributionSats)} sats',
+            divider: true,
+          ),
+        if (session.originalTxid case final original?) ...[
+          const SizedBox(height: AppSpacing.md),
+          CodeBox(
+            value: original,
+            label: 'As the payer signed it first · never broadcast',
+          ),
+        ],
       ],
     );
   }
