@@ -296,8 +296,8 @@ void main() {
       await _windDown(t);
     });
 
-    testWidgets('the payer never sends the payjoin: after 5 minutes the '
-        'payment arrives as a normal one, by itself', (t) async {
+    testWidgets('the payer has not signed again: nothing arrives by itself; '
+        'receiving it now is asked first', (t) async {
       _bridge.payjoinReceivePayerFinishes = false;
       await _pumpReceive(t);
       await t.tap(_switch);
@@ -309,26 +309,35 @@ void main() {
       );
       expect(
         find.text(
-          'If the payer does not send it within 5 minutes, it arrives as a '
-          'normal payment',
+          'Waiting for the payer to sign again; nothing arrives before they '
+          'do. Receive it as a normal payment only if they stopped',
         ),
         findsOneWidget,
       );
-      expect(
-        find.widgetWithText(SecondaryButton, 'Receive as a normal payment now'),
-        findsOneWidget,
-      );
 
-      await t.pump(const Duration(minutes: 4));
+      // No clock: an hour later it still waits.
+      await t.pump(const Duration(minutes: 60));
+      await _wait(t, 5000);
       expect(_calls('payjoin_receive_fallback'), 0);
-      await t.pump(const Duration(minutes: 1));
+
+      // The button asks first; "Keep waiting" does nothing.
+      final now = find.widgetWithText(
+        SecondaryButton,
+        'Receive as a normal payment now',
+      );
+      await t.tap(now);
+      await _wait(t, 400);
+      expect(find.text('Receive it as a normal payment?'), findsOneWidget);
+      await t.tap(find.widgetWithText(GhostButton, 'Keep waiting'));
+      await _wait(t, 1000);
+      expect(_calls('payjoin_receive_fallback'), 0);
+
+      await t.tap(now);
+      await _wait(t, 400);
+      await t.tap(find.widgetWithText(SecondaryButton, 'Receive it now'));
       await _wait(t, 5000);
       expect(_calls('payjoin_receive_fallback'), 1);
       expect(_rich('Received as a normal payment'), findsOneWidget);
-      expect(
-        find.text('The payer did not send the payjoin within 5 minutes'),
-        findsOneWidget,
-      );
       await _windDown(t);
     });
 

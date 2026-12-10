@@ -15,6 +15,7 @@ import 'package:provider/provider.dart';
 import '../../app/app_state.dart';
 import '../../bridge/wallet_bridge.dart';
 import '../../services/price_service.dart';
+import '../../shared/widgets/app_dialog.dart';
 import '../../shared/widgets/app_password_gate.dart';
 import '../../shared/widgets/buttons.dart';
 import '../../shared/widgets/hybrid_kit.dart';
@@ -73,6 +74,38 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
   /// Why the last start, stop or update failed.
   String? _error;
   Timer? _remake;
+
+  /// "Receive as a normal payment now", once the payer has the answer: the
+  /// payer may be signing the payjoin right now, and this would beat it.
+  /// Asked first; nothing happens unless the user says so.
+  Future<void> _askReceiveNow(String id) async {
+    final ok = await showAppDialog<bool>(
+      context,
+      builder: (dialog) {
+        final s = AppScheme.of(dialog);
+        return AppDialog(
+          title: const Text('Receive it as a normal payment?'),
+          content: Text(
+            'The payer has your coin and may be signing the payjoin now. '
+            'Receiving their payment as they signed it ends the payjoin: '
+            'their second signature can no longer go out',
+            style: AppTypography.bodyOf(dialog).copyWith(color: s.ink),
+          ),
+          actions: [
+            GhostButton(
+              label: 'Keep waiting',
+              onPressed: () => Navigator.of(dialog).pop(false),
+            ),
+            SecondaryButton(
+              label: 'Receive it now',
+              onPressed: () => Navigator.of(dialog).pop(true),
+            ),
+          ],
+        );
+      },
+    );
+    if (ok == true && mounted) _receiver.receiveAsNormal(id);
+  }
 
   @override
   void initState() {
@@ -451,8 +484,8 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
         return [
           status(plain ? 'Receiving it as a normal payment…' : words),
           Text(
-            'If the payer does not send it within 5 minutes, it arrives as '
-            'a normal payment',
+            'Waiting for the payer to sign again; nothing arrives before '
+            'they do. Receive it as a normal payment only if they stopped',
             style: caption,
           ),
           if (!plain) ...[
@@ -462,7 +495,7 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
               child: SecondaryButton(
                 label: 'Receive as a normal payment now',
                 dense: true,
-                onPressed: () => _receiver.receiveAsNormal(session.id),
+                onPressed: () => _askReceiveNow(session.id),
               ),
             ),
           ],
@@ -492,9 +525,7 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
             ),
         ];
       case PayjoinReceiveState.paidOriginal:
-        final why = _receiver.fellBackByItself(session.id)
-            ? 'The payer did not send the payjoin within 5 minutes'
-            : payjoinReceiveReason(session);
+        final why = payjoinReceiveReason(session);
         return [
           status(words, wait: false),
           if (why != null) Text(why, style: caption),

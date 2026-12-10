@@ -707,11 +707,6 @@ String payjoinStateWords(PayjoinSession session) {
 
 // ── Receiving ─────────────────────────────────────────────────────────────────
 
-/// After the answer went to the payer (`proposal_sent`), how long the app
-/// waits for either transaction before it broadcasts the payer's payment as
-/// it was signed: a payer that never finishes cannot hold the payment.
-const Duration kPayjoinReceiveFallbackAfter = Duration(minutes: 5);
-
 enum PayjoinReceiveState {
   /// The link is out; no payment yet.
   waiting,

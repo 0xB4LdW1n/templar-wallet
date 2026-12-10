@@ -21,10 +21,11 @@ import '../send/models/payjoin.dart';
 ///   any other way (after a restart, or after the wallet was closed or
 ///   locked) waits for [answer], which the screen calls only after asking
 ///   the password again;
-/// - `proposal_sent`: sync and settle from the history now and then; after
-///   [kPayjoinReceiveFallbackAfter] with neither transaction there, receive
-///   the payer's payment as they signed it (`payjoin_receive_fallback`), so
-///   a payer that never finishes cannot hold the payment.
+/// - `proposal_sent`: sync and settle from the history now and then, for as
+///   long as the link lives: the payer signs again in their own time. The
+///   payment as they signed it is received the normal way
+///   (`payjoin_receive_fallback`) only when the user asks ([receiveAsNormal]):
+///   it would beat the payjoin the payer is about to sign.
 ///
 /// A session that ends `expired` or `failed` while it still holds the
 /// payer's payment as signed ([payjoinReceiveCanFallBack]) receives it the
@@ -74,10 +75,6 @@ class PayjoinReceiver extends ChangeNotifier {
   /// Sessions made or acted on in this run: the Receive screen keeps
   /// showing their outcome.
   final Set<String> _made = {};
-
-  /// Sessions the app received as a normal payment by itself, after the
-  /// wait.
-  final Set<String> _fellBack = {};
 
   /// Sessions the user asked to receive as a normal payment, until done.
   final Set<String> _plainWanted = {};
@@ -142,9 +139,6 @@ class PayjoinReceiver extends ChangeNotifier {
   }
 
   bool isAuthorised(String id) => _authorised.contains(id);
-
-  /// The app received it as a normal payment by itself, after the wait.
-  bool fellBackByItself(String id) => _fellBack.contains(id);
 
   /// The user asked to receive it as a normal payment; it is under way.
   bool receivingAsNormal(String id) => _plainWanted.contains(id);
@@ -225,7 +219,6 @@ class PayjoinReceiver extends ChangeNotifier {
     _sessions.clear();
     _authorised.clear();
     _made.clear();
-    _fellBack.clear();
     _plainWanted.clear();
     _cancelling.clear();
     _heldTried.clear();
@@ -507,16 +500,9 @@ class PayjoinReceiver extends ChangeNotifier {
               rest = settleGap;
             }
           case PayjoinReceiveState.proposalSent:
-            loop.deadline ??= Timer(kPayjoinReceiveFallbackAfter, () {
-              loop.fallbackDue = true;
-              loop.wake();
-            });
+            // The payer signs again in their own time: only settle.
             await _syncAndSettle(id);
-            if (_sessions[id]?.state != PayjoinReceiveState.proposalSent) {
-              // Settled: the loop ends at its next turn.
-            } else if (loop.fallbackDue) {
-              await _fallback(id, byItself: true);
-            } else {
+            if (_sessions[id]?.state == PayjoinReceiveState.proposalSent) {
               rest = syncGap;
             }
           default:
@@ -572,7 +558,7 @@ class PayjoinReceiver extends ChangeNotifier {
 
   /// Broadcast the payer's payment as they signed it, then read the
   /// session back and refresh the history so it shows.
-  Future<void> _fallback(String id, {bool byItself = false}) async {
+  Future<void> _fallback(String id) async {
     final walletId = _walletId;
     final bridge = _bridge;
     if (walletId == null || bridge == null) return;
@@ -581,7 +567,6 @@ class PayjoinReceiver extends ChangeNotifier {
     try {
       await bridge.payjoinReceiveFallback(walletId, id);
       if (epoch != _epoch) return;
-      if (byItself) _fellBack.add(id);
       final listed = await bridge.payjoinReceiveList(walletId);
       for (final s in listed) {
         if (s.id == id) _put(epoch, s);
@@ -643,13 +628,11 @@ class _Transient implements Exception {
   final String message;
 }
 
-/// One session's loop: whether it should stop, its wake-up, its errors in a
-/// row and the wait before the payment is received the normal way.
+/// One session's loop: whether it should stop, its wake-up and its errors
+/// in a row.
 class _Loop {
   bool stopped = false;
-  bool fallbackDue = false;
   int failures = 0;
-  Timer? deadline;
   Completer<void>? _nap;
   Timer? _napTimer;
 
@@ -670,8 +653,6 @@ class _Loop {
 
   void stop() {
     stopped = true;
-    deadline?.cancel();
-    deadline = null;
     wake();
   }
 }
