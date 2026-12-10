@@ -441,6 +441,30 @@ abstract class WalletBridge {
   /// payment was handed to the receiver and nothing was broadcast.
   Future<void> payjoinForget(String walletId, String id);
 
+  /// Build — and keep, for [payjoinCancel] — the transaction that cancels a
+  /// payment the receiver may already hold: its coins back to this wallet,
+  /// at a fee that replaces it ([feeRate] sat/vB; none: the least that
+  /// does). A cancellation signed earlier is answered as it is. Refused
+  /// (`PAYJOIN_STATE`) when the payment never left this device
+  /// ([payjoinForget] ends it for free), when it already went out, or when
+  /// its coins were spent elsewhere; `PAYJOIN_BUSY` while a round runs.
+  Future<PayjoinCancelPreview> payjoinCancelPreview(
+    String walletId,
+    String id, {
+    double? feeRate,
+  });
+
+  /// Sign the previewed cancellation with the wallet's key — or take
+  /// [signedPsbt], that build signed elsewhere — and broadcast it; the
+  /// session becomes `cancelled`. After a failed broadcast the session is
+  /// unchanged, and a call without [signedPsbt] sends the signed copy again
+  /// without a new signature. Returns the txid.
+  Future<String> payjoinCancel(
+    String walletId,
+    String id, {
+    String? signedPsbt,
+  });
+
   /// The relays a v2 payjoin goes through (one is picked per session) and
   /// where they come from. Read-only. The on/off switch is an app
   /// preference (`AppState.payjoinEnabled`), like the other feature

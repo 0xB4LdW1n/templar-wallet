@@ -2435,6 +2435,14 @@ class MockWalletBridge implements WalletBridge {
     }
     if (state == PayjoinState.completed) p.txid = p.payjoinTxid;
     if (state == PayjoinState.fallback) p.txid = p.originalTxid;
+    if (state == PayjoinState.cancelled) {
+      p
+        ..txid = p.cancelTxid
+        ..cancelBuilt = true
+        ..cancelSigned = true
+        ..cancelFee = p.cancelMinFee
+        ..reasonCode ??= kPayjoinCancelled;
+    }
     _payjoins[p.id] = p;
     return p.id;
   }
@@ -2458,6 +2466,26 @@ class MockWalletBridge implements WalletBridge {
   }
 
   Transaction _payjoinTx(_MockPayjoin p) {
+    if (p.state == PayjoinState.cancelled) {
+      // The cancellation: the payment's coins back to this wallet, an
+      // ordinary transfer to itself that costs its fee.
+      return Transaction(
+        txid: p.txid!,
+        direction: TxDirection.self,
+        chain: TxChain.bitcoin,
+        amount: '-${(p.cancelFee / 1e8).toStringAsFixed(8)} BTC',
+        ticker: 'BTC',
+        timestamp: payjoinNow(),
+        confirmations: 0,
+        fee: '${p.cancelFee} sats',
+        feeSats: p.cancelFee,
+        feeRate: p.cancelFee / _MockPayjoin.cancelVsize,
+        vsize: _MockPayjoin.cancelVsize,
+        isReplaceable: true,
+        canRbf: true,
+        canCpfp: true,
+      );
+    }
     final paid = p.state == PayjoinState.completed;
     final fee = paid ? p.payjoinFee : p.originalFee;
     final out = p.amountSats + fee;
@@ -2585,7 +2613,12 @@ class MockWalletBridge implements WalletBridge {
   Future<PayjoinSession> payjoinStep(String walletId, String id) async {
     payjoinCalls.add(('payjoin_step', {'wallet_id': walletId, 'id': id}));
     final p = _payjoin(walletId, id);
-    await Future.delayed(payjoinRoundDelay);
+    _payjoinInflight.add(id);
+    try {
+      await Future.delayed(payjoinRoundDelay);
+    } finally {
+      _payjoinInflight.remove(id);
+    }
     if (payjoinOriginalSeen) _settleOriginalSeen(p);
     if (!p.state.isOpen ||
         p.state == PayjoinState.proposalReady ||
@@ -2714,6 +2747,109 @@ class MockWalletBridge implements WalletBridge {
       );
     }
     _payjoins.remove(id);
+  }
+
+  /// The sessions a round is running for (`PAYJOIN_BUSY` to a cancel).
+  final Set<String> _payjoinInflight = {};
+
+  /// The next cancellations whose broadcast fails (the session kept, the
+  /// signed copy kept), counted down.
+  int payjoinCancelBroadcastFailures = 0;
+
+  /// What the engine refuses a cancellation of [p] for, as it would.
+  void _refuseCancel(_MockPayjoin p) {
+    if (_payjoinInflight.contains(p.id)) {
+      throw Exception(
+        '${PayjoinErrors.busy}: a round of this session is still running',
+      );
+    }
+    if (payjoinOriginalSeen) _settleOriginalSeen(p);
+    final why = switch (p.state) {
+      PayjoinState.completed =>
+        'the payjoin was broadcast: the payment went out',
+      PayjoinState.fallback =>
+        'the Original is on the network: the payment went out',
+      PayjoinState.cancelled => 'the session is already cancelled',
+      _ when !p.originalExposed =>
+        'the Original never left this device: payjoin_forget ends the '
+            'session and frees its coins at no cost',
+      _ when p.reasonCode == kPayjoinSpentElsewhere =>
+        'another transaction spent a coin of the Original',
+      _ => null,
+    };
+    if (why != null) throw Exception('${PayjoinErrors.state}: $why');
+  }
+
+  @override
+  Future<PayjoinCancelPreview> payjoinCancelPreview(
+    String walletId,
+    String id, {
+    double? feeRate,
+  }) async {
+    payjoinCalls.add((
+      'payjoin_cancel_preview',
+      {'wallet_id': walletId, 'id': id, 'fee_rate': feeRate},
+    ));
+    final p = _payjoin(walletId, id);
+    await Future.delayed(const Duration(milliseconds: 200));
+    _refuseCancel(p);
+    if (!p.cancelSigned) {
+      final rate = feeRate;
+      p
+        ..cancelBuilt = true
+        ..cancelFee = rate == null
+            ? p.cancelMinFee
+            : math.max(
+                p.cancelMinFee,
+                (rate * _MockPayjoin.cancelVsize).ceil(),
+              );
+    }
+    return p.cancelPreview;
+  }
+
+  @override
+  Future<String> payjoinCancel(
+    String walletId,
+    String id, {
+    String? signedPsbt,
+  }) async {
+    payjoinCalls.add((
+      'payjoin_cancel',
+      {'wallet_id': walletId, 'id': id, 'signed_psbt': signedPsbt},
+    ));
+    final p = _payjoin(walletId, id);
+    await Future.delayed(const Duration(milliseconds: 300));
+    _refuseCancel(p);
+    if (!p.cancelBuilt) {
+      throw Exception(
+        '${PayjoinErrors.state}: no cancellation was built; call '
+        'payjoin_cancel_preview first',
+      );
+    }
+    if (signedPsbt == null && !p.cancelSigned && !_signsAlone(walletId)) {
+      throw Exception(
+        '${PayjoinErrors.needsSignedPsbt}: this wallet cannot sign alone: '
+        'sign the preview\'s psbt and pass it as signed_psbt',
+      );
+    }
+    // Kept before it leaves: a retry sends the same transaction.
+    p.cancelSigned = true;
+    if (payjoinCancelBroadcastFailures > 0) {
+      payjoinCancelBroadcastFailures--;
+      p.lastError = 'the Electrum server refused the transaction';
+      throw Exception(
+        'Broadcast failed: the Electrum server refused the transaction',
+      );
+    }
+    p
+      ..state = PayjoinState.cancelled
+      ..txid = p.cancelTxid
+      ..lastError = null
+      ..reasonCode = kPayjoinCancelled
+      ..reason =
+          'cancelled: transaction ${p.cancelTxid} spends the Original\'s '
+          'coins back to this wallet';
+    return p.txid!;
   }
 
   @override
@@ -3619,6 +3755,11 @@ class _MockPayjoin {
   int rounds = 0;
   bool hasProposal = false;
   bool originalExposed = false;
+
+  /// A cancellation was previewed (built and kept), and later signed.
+  bool cancelBuilt = false;
+  bool cancelSigned = false;
+  int cancelFee = 0;
   String? lastError;
   String? reason;
   String? reasonCode;
@@ -3637,6 +3778,24 @@ class _MockPayjoin {
 
   String get originalTxid => _hex('0f1a');
   String get payjoinTxid => _hex('9a7e');
+  String get cancelTxid => _hex('ca9c');
+
+  /// One input, one output back to this wallet; it must pay at least the
+  /// payment's fee plus its own size at 1 sat/vB to replace it.
+  static const int cancelVsize = 110;
+  int get cancelMinFee => originalFee + cancelVsize;
+
+  PayjoinCancelPreview get cancelPreview => PayjoinCancelPreview(
+    feeSats: cancelFee,
+    feeRate: cancelFee / cancelVsize,
+    minFeeRate: (cancelMinFee / cancelVsize * 100).ceil() / 100,
+    vsize: cancelVsize,
+    amountSats: amountSats + originalFee + _change - cancelFee,
+    address: 'tb1qmockcancelback000000000000000000000000',
+    inputs: inputs,
+    psbt: 'cHNidP8BAH0mockCANCEL',
+    signed: cancelSigned,
+  );
 
   PayjoinProposal get proposal => PayjoinProposal(
     inputs: [

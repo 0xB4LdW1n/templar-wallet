@@ -206,6 +206,32 @@ void main() {
     });
   });
 
+  group('Cancelled', () {
+    testWidgets('no open row; the cancellation is a row of its own, said '
+        'so, and its detail names the payment it voided', (t) async {
+      final bridge = MockWalletBridge();
+      bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.cancelled,
+      );
+      _app.setPayjoinsUnderWay('wallet-1', ['stale']);
+      await _pumpActivity(t, bridge);
+      expect(_payjoinRow, findsNothing);
+      expect(_app.payjoinUnderWay, isFalse);
+      final row = find.textContaining(
+        'Pending · Payjoin cancelled',
+        findRichText: true,
+      );
+      expect(row, findsOneWidget);
+      await t.tap(row);
+      for (var i = 0; i < 10; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Payjoin payment cancelled'), findsOneWidget);
+      expect(find.text('The payment as you signed it'), findsOneWidget);
+    });
+  });
+
   group('After a sync', () {
     Future<void> sync(WidgetTester t, MockWalletBridge bridge) async {
       final done = syncActiveWallet(_app, bridge);

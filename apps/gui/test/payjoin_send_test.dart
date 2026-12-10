@@ -23,6 +23,7 @@ import 'package:templar_wallet/features/send/payjoin_send_dialog.dart';
 import 'package:templar_wallet/shared/widgets/app_dialog.dart';
 import 'package:templar_wallet/features/send/send_screen.dart';
 import 'package:templar_wallet/shared/widgets/buttons.dart';
+import 'package:templar_wallet/shared/widgets/hex_text.dart';
 import 'package:templar_wallet/shared/widgets/list_rows.dart';
 import 'package:templar_wallet/shared/widgets/live_edge.dart';
 import 'package:templar_wallet/shared/widgets/phase_steps.dart';
@@ -136,6 +137,14 @@ List<String> _signedOutputs(WidgetTester t) {
   // Review's own diagram first, then the dialog's pair.
   final pair = t.widgetList<TxFlowDiagram>(find.byType(TxFlowDiagram)).toList();
   return [for (final e in pair[pair.length - 2].outputs) e.title];
+}
+
+/// The mock engine's sessions of wallet-1, read in fake time (its answer
+/// waits a little, so the clock has to move).
+Future<List<PayjoinSession>> _sessions(WidgetTester t) async {
+  final answer = _bridge.payjoinList('wallet-1');
+  await t.pump(const Duration(milliseconds: 100));
+  return answer;
 }
 
 /// Let the pending engine timers (post-broadcast sync, mock delays) run
@@ -615,6 +624,229 @@ void main() {
     });
   });
 
+  // The owner's choice, "Annulla vero, anche dopo": after the first
+  // signature, Cancel is the quiet way out in every phase. A payment that
+  // never left this device is dropped for free; one the receiver may hold
+  // is voided by a transaction of its own, after a question with the
+  // engine's figures.
+  group('Cancel', () {
+    Finder inDialog(Finder f) =>
+        find.descendant(of: find.byType(AppDialog), matching: f);
+    Finder cancelButton() =>
+        inDialog(find.widgetWithText(GhostButton, 'Cancel'));
+
+    testWidgets('waiting: the question with the engine\'s figures; the '
+        'minute does not send behind it; the cancellation goes out', (t) async {
+      final app = _app();
+      _bridge.payjoinProposalAfterRounds = null;
+      await _startSoftware(t, app: app);
+      expect(cancelButton(), findsOneWidget);
+      await t.tap(cancelButton());
+      await _wait(t, 600);
+      expect(find.text('Cancel this payment?'), findsOneWidget);
+      expect(_calls('payjoin_forget'), 0);
+      expect(_calls('payjoin_cancel_preview'), 1);
+      // The mock's build: 65,450 sats in, 450 + 110 sats to replace it.
+      expect(find.text('0.00064890 BTC'), findsOneWidget);
+      expect(find.text('560 sats · 5.09 sat/vB'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is HexText &&
+              w.value == 'tb1qmockcancelback000000000000000000000000',
+        ),
+        findsOneWidget,
+      );
+      // Nothing runs while the question is open.
+      final edge = t.widget<LiveEdge>(inDialog(find.byType(LiveEdge)));
+      expect(edge.mode, LiveEdgeMode.off);
+
+      // The minute runs out behind the question: nothing is sent.
+      await _seconds(t, 70);
+      expect(_calls('payjoin_fallback'), 0);
+      expect(find.text('Cancel this payment?'), findsOneWidget);
+
+      await t.tap(find.widgetWithText(PrimaryButton, 'Cancel payment'));
+      await _passGate(t, 'Sign and send');
+      await _wait(t, 500);
+      expect(_calls('payjoin_cancel'), 1);
+      expect(_lastCall('payjoin_cancel')['signed_psbt'], isNull);
+      expect(_calls('payjoin_fallback'), 0);
+      expect(find.text('Payment cancelled'), findsOneWidget);
+      expect(find.text('Back to you'), findsOneWidget);
+      expect(find.text('0.00064890 BTC'), findsOneWidget);
+      expect(find.text('560 sats'), findsOneWidget);
+      expect((await _sessions(t)).single.state, PayjoinState.cancelled);
+      // A transaction went out: the outline closes, in green.
+      final s = AppScheme.of(t.element(find.byType(SendScreen)));
+      final done = t.widget<LiveEdge>(inDialog(find.byType(LiveEdge)));
+      expect(done.mode, LiveEdgeMode.done);
+      expect(done.color, s.success);
+      expect(app.payjoinUnderWay, isFalse);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
+      await _drain(t);
+      await _wait(t, 300);
+      // The draft is gone with it: Review is left for Compose.
+      expect(find.byType(AppDialog), findsNothing);
+      expect(find.text('Check every address before you sign'), findsNothing);
+    });
+
+    testWidgets('"Close, keep it" leaves the session open, for later', (
+      t,
+    ) async {
+      final app = _app();
+      _bridge.payjoinProposalAfterRounds = null;
+      await _startSoftware(t, app: app);
+      await t.tap(cancelButton());
+      await _wait(t, 600);
+      await t.tap(find.widgetWithText(SecondaryButton, 'Close, keep it'));
+      await _wait(t, 600);
+      expect(find.byType(AppDialog), findsNothing);
+      expect(_calls('payjoin_cancel'), 0);
+      expect(_calls('payjoin_fallback'), 0);
+      final open = (await _sessions(t)).single;
+      expect(open.state, PayjoinState.waiting);
+      expect(app.payjoinUnderWay, isTrue);
+      await _drain(t);
+    });
+
+    testWidgets('never left this device: dropped at once, for free', (t) async {
+      final app = _app();
+      // The round that would hand the payment over does not get through.
+      _bridge.payjoinTransientRounds = 1;
+      await _startSoftware(t, app: app);
+      expect((await _sessions(t)).single.originalExposed, isFalse);
+      await t.tap(cancelButton());
+      await _wait(t, 600);
+      expect(_calls('payjoin_forget'), 1);
+      expect(_calls('payjoin_cancel_preview'), 0);
+      expect(find.text('Payment cancelled'), findsOneWidget);
+      expect(
+        find.text(
+          'Nothing left this device. Its coins are free again; it cost '
+          'nothing',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('TxID'), findsNothing);
+      expect(await _sessions(t), isEmpty);
+      expect(app.payjoinUnderWay, isFalse);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
+      await _drain(t);
+    });
+
+    testWidgets('a round under way is let land first: the payment it '
+        'handed over takes a cancellation', (t) async {
+      _bridge
+        ..payjoinProposalAfterRounds = null
+        ..payjoinRoundDelay = const Duration(milliseconds: 900);
+      await _pump(t, _app());
+      await _typeLink(t, _v2Link);
+      await _review(t);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Sign'));
+      await _passGate(t, 'Sign');
+      // payjoin_start, and the round that hands the payment over is still
+      // running.
+      await _wait(t, 500);
+      expect((await _sessions(t)).single.originalExposed, isFalse);
+      await t.tap(cancelButton());
+      await _wait(t, 1500);
+      expect(_calls('payjoin_forget'), 0);
+      expect(find.text('Cancel this payment?'), findsOneWidget);
+      await t.tap(find.widgetWithText(SecondaryButton, 'Close, keep it'));
+      await _drain(t);
+    });
+
+    testWidgets('a broadcast that fails: the engine\'s words, and "Try '
+        'again" sends it with no new signature', (t) async {
+      _bridge
+        ..payjoinProposalAfterRounds = null
+        ..payjoinCancelBroadcastFailures = 1;
+      await _startSoftware(t);
+      await t.tap(cancelButton());
+      await _wait(t, 600);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Cancel payment'));
+      await _passGate(t, 'Sign and send');
+      await _wait(t, 800);
+      expect(find.text('Not cancelled yet'), findsOneWidget);
+      expect(
+        find.text(
+          'Broadcast failed: the Electrum server refused the transaction',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('The cancellation is signed and waits to be sent'),
+        findsOneWidget,
+      );
+      expect(find.widgetWithText(SecondaryButton, 'Close, keep it'), findsOne);
+      expect((await _sessions(t)).single.state, PayjoinState.waiting);
+
+      await t.tap(find.widgetWithText(PrimaryButton, 'Try again'));
+      await _wait(t, 600);
+      // No password this time: nothing is signed again.
+      expect(find.text('Confirm with your app password'), findsNothing);
+      expect(_calls('payjoin_cancel'), 2);
+      expect(find.text('Payment cancelled'), findsOneWidget);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
+      await _drain(t);
+    });
+
+    testWidgets('the payment already went out: said so, settled as sent', (
+      t,
+    ) async {
+      _bridge.payjoinProposalAfterRounds = null;
+      await _startSoftware(t);
+      _bridge.payjoinOriginalSeen = true;
+      await t.tap(cancelButton());
+      await _wait(t, 800);
+      expect(_calls('payjoin_cancel'), 0);
+      expect(find.text('Sent without payjoin'), findsOneWidget);
+      expect(
+        find.text('The receiver sent the payment as you signed it'),
+        findsOneWidget,
+      );
+      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
+      await _drain(t);
+    });
+
+    testWidgets('offered at the second review', (t) async {
+      await _startSoftware(t);
+      await t.pump(kPayjoinPollInterval);
+      await _wait(t, 300);
+      expect(find.text('The receiver added a coin'), findsOneWidget);
+      await t.tap(cancelButton());
+      await _wait(t, 600);
+      expect(find.text('Cancel this payment?'), findsOneWidget);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Cancel payment'));
+      await _passGate(t, 'Sign and send');
+      await _wait(t, 500);
+      expect(_calls('payjoin_finish'), 0);
+      expect(find.text('Payment cancelled'), findsOneWidget);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
+      await _drain(t);
+    });
+
+    testWidgets('offered when the send as signed failed ("Not sent yet")', (
+      t,
+    ) async {
+      _bridge
+        ..payjoinProposalAfterRounds = null
+        ..payjoinFallbackBroadcastFailures = 1;
+      await _startSoftware(t);
+      await _seconds(t, 61);
+      expect(find.text('Not sent yet'), findsOneWidget);
+      await t.tap(cancelButton());
+      await _wait(t, 600);
+      expect(find.text('Cancel this payment?'), findsOneWidget);
+      // Still nothing sends by itself behind the question.
+      await _seconds(t, 5);
+      expect(_calls('payjoin_fallback'), 1);
+      await t.tap(find.widgetWithText(SecondaryButton, 'Close, keep it'));
+      await _drain(t);
+    });
+  });
+
   group('Signed elsewhere', () {
     Future<void> runDialog(
       WidgetTester t,
@@ -645,6 +877,10 @@ void main() {
                       signProposal: (psbt) async {
                         log.add('proposal:$psbt');
                         return 'SIGNED-PROPOSAL';
+                      },
+                      signCancel: (psbt) async {
+                        log.add('cancel:$psbt');
+                        return 'SIGNED-CANCEL';
                       },
                     ),
                     start: const PayjoinStartRequest(
@@ -690,6 +926,32 @@ void main() {
         expect(log.last, 'proposal:cHNidP8BAH0mockPAYJOIN');
         expect(_lastCall('payjoin_finish')['signed_psbt'], 'SIGNED-PROPOSAL');
         expect(find.text('Sent'), findsOneWidget);
+        await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
+        await _drain(t);
+      });
+    }
+
+    for (final kind in [
+      PayjoinSignerKind.device,
+      PayjoinSignerKind.airgap,
+      PayjoinSignerKind.multisig,
+    ]) {
+      testWidgets('${kind.name}: the cancellation goes through its signer '
+          'and signed_psbt', (t) async {
+        final log = <String>[];
+        await runDialog(t, kind, log);
+        await t.tap(
+          find.descendant(
+            of: find.byType(AppDialog),
+            matching: find.widgetWithText(GhostButton, 'Cancel'),
+          ),
+        );
+        await _wait(t, 600);
+        await t.tap(find.widgetWithText(PrimaryButton, 'Cancel payment'));
+        await _wait(t, 600);
+        expect(log.last, 'cancel:cHNidP8BAH0mockCANCEL');
+        expect(_lastCall('payjoin_cancel')['signed_psbt'], 'SIGNED-CANCEL');
+        expect(find.text('Payment cancelled'), findsOneWidget);
         await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
         await _drain(t);
       });

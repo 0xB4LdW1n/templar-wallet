@@ -1011,7 +1011,9 @@ class _SendScreenState extends State<SendScreen> {
           signOnly: true,
           approveLabel: 'Approve on the device · 1 of 2',
         ),
-        signProposal: _signProposalOnDevice,
+        signProposal: (psbt) =>
+            _signPayjoinOnDevice(psbt, _PayjoinSig.proposal),
+        signCancel: (psbt) => _signPayjoinOnDevice(psbt, _PayjoinSig.cancel),
       );
     }
     if (_isAirgapWallet) {
@@ -1020,9 +1022,10 @@ class _SendScreenState extends State<SendScreen> {
         signOriginal: () async {
           final psbt = await unsigned();
           if (!mounted) return null;
-          return _payjoinHandoff(psbt, first: true);
+          return _payjoinHandoff(psbt, _PayjoinSig.payment);
         },
-        signProposal: (psbt) => _payjoinHandoff(psbt, first: false),
+        signProposal: (psbt) => _payjoinHandoff(psbt, _PayjoinSig.proposal),
+        signCancel: (psbt) => _payjoinHandoff(psbt, _PayjoinSig.cancel),
       );
     }
     if (_isMultisigWallet) {
@@ -1031,25 +1034,31 @@ class _SendScreenState extends State<SendScreen> {
         signOriginal: () async {
           final psbt = await unsigned();
           if (!mounted) return null;
-          return _payjoinQuorum(walletId, psbt, first: true);
+          return _payjoinQuorum(walletId, psbt, _PayjoinSig.payment);
         },
-        signProposal: (psbt) => _payjoinQuorum(walletId, psbt, first: false),
+        signProposal: (psbt) =>
+            _payjoinQuorum(walletId, psbt, _PayjoinSig.proposal),
+        signCancel: (psbt) =>
+            _payjoinQuorum(walletId, psbt, _PayjoinSig.cancel),
       );
     }
     return const PayjoinSigner.software();
   }
 
-  /// The device's second approval: the receiver's proposal. The device may
-  /// have been unplugged since the first (a session picked up after a
-  /// restart), so it is asked for again when it is not known to be there.
-  Future<String?> _signProposalOnDevice(String proposalPsbt) async {
+  /// The device's approval of the receiver's proposal, or of the
+  /// cancellation. The device may have been unplugged since the first (a
+  /// session picked up after a restart), so it is asked for again when it
+  /// is not known to be there.
+  Future<String?> _signPayjoinOnDevice(String psbt, _PayjoinSig sig) async {
     final app = context.read<AppState>();
     var fingerprint = fingerprintFromTypeLabel(app.activeWalletType);
     if (fingerprint == null || app.hwWatchOnly) {
       final device = await showHwDevicePickerDialog(
         context,
         expectedFingerprint: fingerprint,
-        title: 'Connect your device to sign again',
+        title: sig == _PayjoinSig.cancel
+            ? 'Connect your device to sign the cancellation'
+            : 'Connect your device to sign again',
         confirmLabel: 'Continue',
       );
       if (device == null || !mounted) return null;
@@ -1059,31 +1068,41 @@ class _SendScreenState extends State<SendScreen> {
     final fp = fingerprint;
     return showLedgerSigningDialog(
       context,
-      task: () => _bridge.signPsbtHw(fp, proposalPsbt),
+      task: () => _bridge.signPsbtHw(fp, psbt),
       formatError: _friendlyHwError,
       signOnly: true,
-      approveLabel: 'Approve on the device · 2 of 2',
+      approveLabel: sig == _PayjoinSig.cancel
+          ? 'Approve the cancellation on the device'
+          : 'Approve on the device · 2 of 2',
     );
   }
 
   /// This wallet's key behind the password gate, then — when the policy
   /// needs more — the co-signers through the hand-off sheet. The payment
-  /// goes to the receiver only once the quorum has signed it, and so does
-  /// the proposal to the network.
+  /// goes to the receiver only once the quorum has signed it, and so do the
+  /// proposal and the cancellation to the network.
   Future<String?> _payjoinQuorum(
     String walletId,
-    String psbt, {
-    required bool first,
-  }) async {
+    String psbt,
+    _PayjoinSig sig,
+  ) async {
     final ok = await showSpendPasswordGate(
       context,
-      message: first
-          ? 'Templar is about to sign this payment with this wallet\'s '
-                'key. It goes to the receiver once the quorum has signed; you '
-                'sign once more after they answer.'
-          : 'Templar is about to sign the receiver\'s proposal with this '
-                'wallet\'s key: your payment, with their coin added. It is '
-                'sent once the quorum has signed.',
+      message: switch (sig) {
+        _PayjoinSig.payment =>
+          'Templar is about to sign this payment with this wallet\'s '
+              'key. It goes to the receiver once the quorum has signed; you '
+              'sign once more after they answer.',
+        _PayjoinSig.proposal =>
+          'Templar is about to sign the receiver\'s proposal with this '
+              'wallet\'s key: your payment, with their coin added. It is '
+              'sent once the quorum has signed.',
+        _PayjoinSig.cancel =>
+          'Templar is about to sign, with this wallet\'s key, a transaction '
+              'that sends this payment\'s coins back to you. It is sent once '
+              'the quorum has signed; once it confirms, the payment you '
+              'signed can no longer go out.',
+      },
     );
     if (!ok || !mounted) return null;
     final signed = await _bridge.signPsbt(walletId, psbt);
@@ -1096,26 +1115,31 @@ class _SendScreenState extends State<SendScreen> {
     if (!mounted) return null;
     return _payjoinHandoff(
       signed,
-      first: first,
+      sig,
       have: inspection.sigsPresent,
       needed: needed,
     );
   }
 
   /// The QR round trip (air-gap) or the co-signers' (multisig, with [have]
-  /// of [needed]) for one of a payjoin's two signatures. Null when the sheet
+  /// of [needed]) for one of a payjoin's signatures. Null when the sheet
   /// was closed without a signed copy.
   Future<String?> _payjoinHandoff(
-    String psbt, {
-    required bool first,
+    String psbt,
+    _PayjoinSig sig, {
     int? have,
     int? needed,
   }) {
     final done = Completer<String?>();
     final quorum = needed != null;
-    final what = first
-        ? 'the payment as you reviewed it'
-        : 'the receiver\'s proposal: your payment, with their coin added';
+    final first = sig == _PayjoinSig.payment;
+    final what = switch (sig) {
+      _PayjoinSig.payment => 'the payment as you reviewed it',
+      _PayjoinSig.proposal =>
+        'the receiver\'s proposal: your payment, with their coin added',
+      _PayjoinSig.cancel =>
+        'the transaction that sends this payment\'s coins back to you',
+    };
     showAppDialog<void>(
       context,
       builder: (ctx) => PsbtHandoffSheet(
@@ -1123,9 +1147,11 @@ class _SendScreenState extends State<SendScreen> {
         bridge: _bridge,
         title: quorum
             ? 'Co-signatures needed'
-            : first
-            ? 'Sign the payment'
-            : 'Sign the proposal',
+            : switch (sig) {
+                _PayjoinSig.payment => 'Sign the payment',
+                _PayjoinSig.proposal => 'Sign the proposal',
+                _PayjoinSig.cancel => 'Sign the cancellation',
+              },
         progressNote: quorum
             ? '$have of $needed signatures. The quorum signs $what'
                   '${first ? ' before it goes to the receiver' : ' before it is sent'}; '
@@ -3280,3 +3306,7 @@ class _SummaryRow extends StatelessWidget {
     );
   }
 }
+
+/// Which of a payjoin's signatures a signer outside the engine is asked
+/// for: the payment, the receiver's proposal, or the cancellation.
+enum _PayjoinSig { payment, proposal, cancel }

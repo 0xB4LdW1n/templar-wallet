@@ -91,7 +91,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
   String? _feeBumpBusyTxid;
 
   /// The wallet's payjoin sessions that ended in a broadcast, by the txid
-  /// they broadcast: the payjoin, or the payment as signed. Their detail
+  /// they broadcast: the payjoin, the payment as signed, or the transaction
+  /// that cancelled it. Their detail
   /// says which.
   Map<String, PayjoinSession> _payjoins = const {};
 
@@ -283,7 +284,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
       final sessions = await _bridge.payjoinList(walletId);
       final byTxid = {
         for (final p in sessions)
-          if (p.state.isSent && p.txid != null) p.txid!: p,
+          if ((p.state.isSent || p.state == PayjoinState.cancelled) &&
+              p.txid != null)
+            p.txid!: p,
       };
       final underWay = [
         for (final p in sessions)
@@ -807,6 +810,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       PaymentEntry(:final tx) => _TxRow(
         tx: tx,
         useSats: useSats,
+        cancelsPayjoin: _payjoins[tx.txid]?.state == PayjoinState.cancelled,
         onTap: () => _showDetail(context, tx),
         showPendingActions: !tx.isConfirmed && tx.chain == TxChain.bitcoin,
         onSpeedUp: tx.canSpeedUp
@@ -1372,6 +1376,7 @@ class _TxRow extends StatefulWidget {
   const _TxRow({
     required this.tx,
     required this.useSats,
+    this.cancelsPayjoin = false,
     required this.onTap,
     required this.showPendingActions,
     required this.onSpeedUp,
@@ -1381,6 +1386,10 @@ class _TxRow extends StatefulWidget {
   });
   final Transaction tx;
   final bool useSats;
+
+  /// The transaction a cancelled payjoin payment ended in: its coins back
+  /// to this wallet (the engine's session names it).
+  final bool cancelsPayjoin;
   final VoidCallback onTap;
   final bool showPendingActions;
   final VoidCallback? onSpeedUp;
@@ -1443,6 +1452,8 @@ class _TxRowState extends State<_TxRow> {
           // A payjoin says so; a payment sent without one does not (its
           // detail does).
           if (tx.payjoin) TextSpan(text: ' · Payjoin', style: faint),
+          if (widget.cancelsPayjoin)
+            TextSpan(text: ' · Payjoin cancelled', style: faint),
           // The fee bump folded into this row: the double bolt, the method
           // and — where there is room — what it cost.
           if (bumpWords != null) ...[
@@ -2005,6 +2016,36 @@ class _PayjoinSection extends StatelessWidget {
     final title = AppTypography.sectionTitle.copyWith(color: s.ink);
     final caption = AppTypography.caption.copyWith(color: s.inkSecondary);
     final proposal = session.proposal;
+    if (session.state == PayjoinState.cancelled) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('Payjoin payment cancelled', style: title),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            'This transaction sends the coins of a payment you had signed '
+            'back to your wallet, so that the receiver cannot send it. Once '
+            'it confirms, that payment can no longer go out.',
+            style: caption,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          KvRow(
+            label: 'The payment cancelled',
+            value: maskAmount(
+              context,
+              PriceService.formatUnit(session.amountSats, sat: useSats),
+            ),
+            divider: true,
+          ),
+          const SizedBox(height: AppSpacing.md),
+          CodeBox(
+            value: session.originalTxid,
+            label: 'The payment as you signed it',
+          ),
+        ],
+      );
+    }
     if (session.state == PayjoinState.fallback || proposal == null) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

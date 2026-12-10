@@ -31,9 +31,14 @@ import 'payjoin_settle.dart';
 // receiver's directory for a proposal; when one comes and passes the
 // engine's checks, the user sees the payment as signed beside the payment
 // as it will go out, and signs again. At any point after the hand-over the
-// one way out is "Send without payjoin", which broadcasts the payment as it
-// was signed — and that is also what happens by itself when the minute runs
-// out. The engine does every step; this dialog only drives them.
+// way on is "Send without payjoin", which broadcasts the payment as it was
+// signed — and that is also what happens by itself when the minute runs
+// out. "Cancel" is there too (the owner's choice, "Annulla vero, anche
+// dopo"): a payment that never left this device is dropped for free; one
+// the receiver may hold is voided by a transaction that spends its coins
+// back to this wallet, for a small fee, after a confirmation with the
+// engine's figures. The engine does every step; this dialog only drives
+// them.
 
 /// How the wallet signs, which decides the route of both signatures.
 enum PayjoinSignerKind {
@@ -58,12 +63,14 @@ class PayjoinSigner {
   const PayjoinSigner.software()
     : kind = PayjoinSignerKind.software,
       signOriginal = null,
-      signProposal = null;
+      signProposal = null,
+      signCancel = null;
 
   const PayjoinSigner.external({
     required this.kind,
     required Future<String?> Function() this.signOriginal,
     required Future<String?> Function(String proposalPsbt) this.signProposal,
+    required Future<String?> Function(String cancelPsbt) this.signCancel,
   }) : assert(kind != PayjoinSignerKind.software);
 
   final PayjoinSignerKind kind;
@@ -75,6 +82,10 @@ class PayjoinSigner {
   /// Signs the receiver's proposal and returns it fully signed. Null: the
   /// user backed out.
   final Future<String?> Function(String proposalPsbt)? signProposal;
+
+  /// Signs the transaction that cancels the payment (the engine's preview)
+  /// and returns it fully signed. Null: the user backed out.
+  final Future<String?> Function(String cancelPsbt)? signCancel;
 
   bool get isSoftware => kind == PayjoinSignerKind.software;
 
@@ -105,19 +116,33 @@ class PayjoinStartRequest {
 /// How the dialog closed.
 class PayjoinResult {
   const PayjoinResult.sent({required String this.txid, required this.payjoin})
-    : deferred = false;
+    : deferred = false,
+      cancelled = false;
 
+  /// Left for later — the second signature, or the choice "Close, keep it"
+  /// — the session stays open.
   const PayjoinResult.deferred()
     : txid = null,
       payjoin = false,
-      deferred = true;
+      deferred = true,
+      cancelled = false;
 
   /// The session ended unsent after the hand-over (its coins were spent by
   /// another transaction) and was forgotten: the draft is gone too.
   const PayjoinResult.notSent()
     : txid = null,
       payjoin = false,
-      deferred = false;
+      deferred = false,
+      cancelled = false;
+
+  /// The user cancelled the payment after the first signature: dropped
+  /// before it left this device, or voided by a transaction of this
+  /// wallet's. The draft is gone too.
+  const PayjoinResult.cancelled()
+    : txid = null,
+      payjoin = false,
+      deferred = false,
+      cancelled = true;
 
   /// The broadcast transaction; null when the session was left for later.
   final String? txid;
@@ -127,6 +152,9 @@ class PayjoinResult {
 
   /// The second signature was left for later; the session stays open.
   final bool deferred;
+
+  /// The payment was cancelled.
+  final bool cancelled;
 }
 
 /// Run a payjoin: [start] a new one, or pick up [resume] where it stands.
@@ -179,6 +207,14 @@ enum _Phase {
   /// Nothing went out and nothing can: another transaction spent the
   /// payment's coins.
   ended,
+
+  /// "Cancel" after the first signature: the transaction that voids the
+  /// payment, the question with its figures, its signature and broadcast.
+  cancel,
+
+  /// The payment was cancelled: dropped before it left this device, or
+  /// voided by a transaction of this wallet's ([_txid]).
+  cancelled,
 }
 
 class PayjoinSendDialog extends StatefulWidget {
@@ -236,6 +272,13 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
   Timer? _ticker;
   Timer? _nextRound;
   bool _roundInFlight = false;
+
+  /// The round in flight: a cancel lets it land first (it may be the one
+  /// that hands the payment over).
+  Future<void>? _roundCall;
+
+  /// The transaction that cancels the payment, as the engine built it.
+  PayjoinCancelPreview? _voiding;
 
   // The receipt.
   String? _txid;
@@ -364,6 +407,8 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       case PayjoinState.fallback:
         _cause ??= PayjoinFallbackCause.session;
         _receipt(session.txid ?? session.originalTxid, payjoin: false);
+      case PayjoinState.cancelled:
+        _cancelled(session.txid);
       case PayjoinState.unknown:
         setState(() {
           _phase = _Phase.wait;
@@ -431,17 +476,22 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
   Future<bool> _reread() async {
     final s = _session;
     if (s == null) return false;
+    final now = await _fresh(s.id);
+    // Nothing new: the call's own error stands.
+    if (now == null || now.state == s.state || !mounted) return false;
+    _settling = false;
+    _enter(now);
+    return true;
+  }
+
+  /// The session as the engine has it now; null when it cannot say.
+  Future<PayjoinSession?> _fresh(String id) async {
     try {
-      final now = (await widget.bridge.payjoinList(
+      return (await widget.bridge.payjoinList(
         widget.walletId,
-      )).where((p) => p.id == s.id).firstOrNull;
-      // Nothing new: the call's own error stands.
-      if (now == null || now.state == s.state || !mounted) return false;
-      _settling = false;
-      _enter(now);
-      return true;
+      )).where((p) => p.id == id).firstOrNull;
     } catch (_) {
-      return false;
+      return null;
     }
   }
 
@@ -470,7 +520,9 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     }
     _roundInFlight = true;
     try {
-      final next = await widget.bridge.payjoinStep(widget.walletId, s.id);
+      final call = widget.bridge.payjoinStep(widget.walletId, s.id);
+      _roundCall = call.then<void>((_) {}, onError: (_) {});
+      final next = await call;
       if (!mounted || _phase != _Phase.wait || _settling) return;
       // A round that did not get through leaves the session as it was:
       // the wait goes on.
@@ -489,6 +541,7 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       }
     } finally {
       _roundInFlight = false;
+      _roundCall = null;
     }
     if (mounted && _phase == _Phase.wait && !_settling) {
       _nextRound = Timer(kPayjoinPollInterval, _round);
@@ -601,6 +654,170 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     _fallback(cause);
   }
 
+  // ── Cancel ──────────────────────────────────────────────────────────────────
+
+  /// "Cancel", after the first signature. The countdown and the rounds stop
+  /// first, so nothing goes out behind the question; a round already
+  /// running is let land (it may be the one that hands the payment over),
+  /// then the session is read afresh. A payment that never left this device
+  /// is dropped at once, for free; one the receiver may hold needs the
+  /// transaction that spends its coins back, which the engine builds.
+  Future<void> _cancel() async {
+    final s = _session;
+    if (s == null || _busy) return;
+    _stopWaiting();
+    setState(() {
+      _phase = _Phase.cancel;
+      _busy = true;
+      _error = null;
+      _voiding = null;
+    });
+    await _roundCall;
+    final now = await _fresh(s.id) ?? s;
+    if (!mounted) return;
+    _session = now;
+    if (_settled(now)) return;
+    if (!now.originalExposed) {
+      try {
+        await widget.bridge.payjoinForget(widget.walletId, now.id);
+        if (mounted) _cancelled(null);
+        return;
+      } catch (e) {
+        // Handed over after all: then it takes a cancellation.
+        if (!PayjoinErrors.hasTag(e, PayjoinErrors.originalExposed)) {
+          if (mounted) {
+            setState(() {
+              _busy = false;
+              _error = PayjoinErrors.text(e);
+            });
+          }
+          return;
+        }
+      }
+    }
+    if (!mounted) return;
+    try {
+      final voiding = await widget.bridge.payjoinCancelPreview(
+        widget.walletId,
+        now.id,
+      );
+      if (!mounted) return;
+      setState(() {
+        _voiding = voiding;
+        _busy = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      if (PayjoinErrors.hasTag(e, PayjoinErrors.state) &&
+          _settled(await _fresh(now.id))) {
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = PayjoinErrors.text(e);
+      });
+    }
+  }
+
+  /// The session moved on meanwhile — the payment went out, it was
+  /// cancelled, or another transaction spent its coins: show that, as for
+  /// any other session in that state. False: still open, the cancel goes on.
+  bool _settled(PayjoinSession? now) {
+    if (now == null || !mounted) return false;
+    if (now.state.isOpen && now.reasonCode != kPayjoinSpentElsewhere) {
+      return false;
+    }
+    _settling = false;
+    // Its own reason, not an earlier send's that failed.
+    _cause = null;
+    _enter(now);
+    return true;
+  }
+
+  /// "Cancel payment": sign the cancellation (behind the password, or by
+  /// the wallet's own signer) and send it. A signed copy the engine kept
+  /// from an earlier try is sent again as it is, with no new signature.
+  Future<void> _voidPayment() async {
+    final s = _session;
+    final voiding = _voiding;
+    if (s == null || voiding == null || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      String? signed;
+      if (!voiding.signed) {
+        if (widget.signer.isSoftware) {
+          final ok = await showSpendPasswordGate(
+            context,
+            message:
+                'Templar is about to sign a transaction that sends this '
+                'payment\'s coins back to you, with the key stored on '
+                '$_computer. It is sent right after; once it confirms, the '
+                'payment you signed can no longer go out.',
+            confirmLabel: 'Sign and send',
+          );
+          if (!ok) {
+            if (mounted) setState(() => _busy = false);
+            return;
+          }
+        } else {
+          signed = await widget.signer.signCancel!(voiding.psbt);
+          if (signed == null) {
+            if (mounted) setState(() => _busy = false);
+            return;
+          }
+        }
+      }
+      if (!mounted) return;
+      final txid = await widget.bridge.payjoinCancel(
+        widget.walletId,
+        s.id,
+        signedPsbt: signed,
+      );
+      widget.onBroadcast?.call(txid);
+      if (!mounted) return;
+      _cancelled(txid);
+    } catch (e) {
+      if (!mounted) return;
+      if (PayjoinErrors.hasTag(e, PayjoinErrors.state) &&
+          _settled(await _fresh(s.id))) {
+        return;
+      }
+      final error = PayjoinErrors.text(e);
+      // Whether the signed cancellation was kept — "Try again" then sends
+      // it with no new signature — is the engine's to say.
+      PayjoinCancelPreview? kept;
+      try {
+        kept = await widget.bridge.payjoinCancelPreview(widget.walletId, s.id);
+      } catch (_) {}
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = error;
+        if (kept != null) _voiding = kept;
+      });
+    }
+  }
+
+  void _cancelled(String? txid) {
+    _stopWaiting();
+    unawaited(_syncUnderWay());
+    setState(() {
+      _busy = false;
+      _error = null;
+      _phase = _Phase.cancelled;
+      _txid = txid;
+      _sentAsPayjoin = false;
+    });
+  }
+
+  /// "Close, keep it": the session stays as it is, the open row in
+  /// Activity, to be decided later.
+  void _keep() => Navigator.of(context).pop(const PayjoinResult.deferred());
+
   void _receipt(String txid, {required bool payjoin}) {
     _stopWaiting();
     unawaited(_syncUnderWay());
@@ -619,7 +836,9 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
   void _close() {
     final txid = _txid;
     Navigator.of(context).pop(
-      txid == null
+      _phase == _Phase.cancelled
+          ? const PayjoinResult.cancelled()
+          : txid == null
           ? null
           : PayjoinResult.sent(txid: txid, payjoin: _sentAsPayjoin),
     );
@@ -651,14 +870,19 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     _Phase.proposal => 'The receiver answered; sign again next',
     _Phase.done => 'Sent',
     _Phase.ended => 'Not sent',
+    _Phase.cancel => 'Cancelling the payment',
+    _Phase.cancelled => 'Payment cancelled',
   };
 
   int get _stepIndex => switch (_phase) {
     _Phase.sign => 0,
     _Phase.wait => 1,
     _Phase.proposal => 2,
-    _Phase.done || _Phase.ended => 4,
+    _Phase.done || _Phase.ended || _Phase.cancel || _Phase.cancelled => 4,
   };
+
+  /// The engine kept the signed cancellation and its broadcast failed.
+  bool get _voidUnsent => _error != null && (_voiding?.signed ?? false);
 
   @override
   Widget build(BuildContext context) {
@@ -671,6 +895,8 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       _Phase.proposal => _proposalBody(s, phone),
       _Phase.done => _receiptBody(s, phone),
       _Phase.ended => _endedBody(s),
+      _Phase.cancel => _cancelBody(s),
+      _Phase.cancelled => _cancelledBody(s, phone),
     };
     final content = Column(
       mainAxisSize: MainAxisSize.min,
@@ -689,7 +915,8 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
             semanticLabel: _semantic,
           ),
           const SizedBox(height: AppSpacing.lg),
-        ] else if (_phase != _Phase.done && _phase != _Phase.ended) ...[
+        ] else if (_phase
+            case _Phase.sign || _Phase.wait || _Phase.proposal) ...[
           PhaseSteps(
             steps: const [
               PhaseStep('Sign', signature: true),
@@ -712,12 +939,20 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       // In between the way out is "Send without payjoin".
       canPop: false,
       child: AppDialog(
-        title: _phase == _Phase.done ? null : Text(_title),
+        title: _phase == _Phase.done || _phase == _Phase.cancelled
+            ? null
+            : Text(_title),
         maxWidth: wide ? 960 : 560,
         // Working while something runs: a call, or the wait for the
-        // receiver — not a send that failed and waits for "Try again".
-        edge: _phase == _Phase.done
+        // receiver — not a send that failed and waits for "Try again", nor
+        // a question. Closed once a transaction went out (a payment
+        // dropped before it left this device sent none).
+        edge:
+            _phase == _Phase.done ||
+                (_phase == _Phase.cancelled && _txid != null)
             ? LiveEdgeMode.done
+            : _phase == _Phase.cancelled
+            ? LiveEdgeMode.off
             : (_busy || (_phase == _Phase.wait && !_settling))
             ? LiveEdgeMode.working
             : LiveEdgeMode.off,
@@ -746,6 +981,8 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     _Phase.proposal => 'The receiver added a coin',
     _Phase.done => '',
     _Phase.ended => 'Not sent',
+    _Phase.cancel => _voidUnsent ? 'Not cancelled yet' : 'Cancel this payment?',
+    _Phase.cancelled => '',
   };
 
   /// "Payjoin · to tb1q… · 0.00040000 BTC": what this is about, under the
@@ -921,6 +1158,97 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     );
   }
 
+  Widget _cancelBody(AppScheme s) {
+    final voiding = _voiding;
+    final body = AppTypography.bodyOf(context).copyWith(color: s.inkSecondary);
+    final caption = AppTypography.caption.copyWith(color: s.inkSecondary);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _subject(s),
+        const SizedBox(height: AppSpacing.md),
+        if (voiding == null)
+          Text(
+            _error ?? 'Preparing the transaction that cancels it…',
+            style: _error == null
+                ? body
+                : AppTypography.body.copyWith(color: s.ink),
+          )
+        else ...[
+          Text(
+            'The receiver may already hold your signed payment and could '
+            'still send it. To void it, the wallet sends these coins back to '
+            'you.',
+            style: body,
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          _Fact(label: 'Comes back to you', value: _coin(voiding.amountSats)),
+          _Fact(label: 'To your address', value: voiding.address, mono: true),
+          _Fact(
+            label: 'Fee',
+            value:
+                '${groupSats(voiding.feeSats)} sats · '
+                '${_rate(voiding.feeRate)} sat/vB',
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: AppSpacing.md),
+            Text(_error!, style: AppTypography.caption.copyWith(color: s.ink)),
+          ],
+          if (_voidUnsent) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              'The cancellation is signed and waits to be sent',
+              style: caption,
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  Widget _cancelledBody(AppScheme s, bool phone) {
+    final voiding = _voiding;
+    final txid = _txid;
+    final app = maybeAppState(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'Payment cancelled',
+          textAlign: TextAlign.center,
+          style: AppTypography.sectionTitle.copyWith(color: s.ink),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          txid == null
+              ? 'Nothing left this device. Its coins are free again; it '
+                    'cost nothing'
+              : 'Its coins are on their way back to you. Once this confirms, '
+                    'the payment you signed can no longer go out',
+          textAlign: TextAlign.center,
+          style: AppTypography.bodyOf(context).copyWith(color: s.inkSecondary),
+        ),
+        if (txid != null) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            'Broadcast to the Bitcoin ${app?.bitcoinNetworkName ?? 'testnet'}',
+            textAlign: TextAlign.center,
+            style: AppTypography.caption.copyWith(color: s.inkFaint),
+          ),
+          SizedBox(height: phone ? AppSpacing.lg : AppSpacing.xl),
+          if (voiding != null) ...[
+            _Fact(label: 'Back to you', value: _coin(voiding.amountSats)),
+            _Fact(label: 'Fee', value: '${groupSats(voiding.feeSats)} sats'),
+            const SizedBox(height: AppSpacing.md),
+          ],
+          CodeBox(value: txid, label: 'TxID'),
+        ],
+      ],
+    );
+  }
+
   Widget _receiptBody(AppScheme s, bool phone) {
     final session = _session;
     final proposal = session?.proposal;
@@ -997,6 +1325,12 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
 
   List<Widget> _actions(bool phone) {
     final s = _session;
+    // After the first signature: the quiet way out, never the primary.
+    final cancel = GhostButton(
+      label: 'Cancel',
+      isFullWidth: phone,
+      onPressed: s == null || _busy ? null : _cancel,
+    );
     switch (_phase) {
       case _Phase.sign:
         if (_busy) return const [];
@@ -1017,15 +1351,18 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       case _Phase.wait:
         if (_settling) {
           return [
-            if (_error != null)
+            if (_error != null) ...[
+              cancel,
               PrimaryButton(
                 label: 'Try again',
                 isFullWidth: phone,
                 onPressed: _retryFallback,
               ),
+            ],
           ];
         }
         return [
+          cancel,
           SecondaryButton(
             label: 'Send without payjoin',
             isFullWidth: phone,
@@ -1037,12 +1374,14 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       case _Phase.proposal:
         if (_settling) {
           return [
-            if (_error != null)
+            if (_error != null) ...[
+              cancel,
               PrimaryButton(
                 label: 'Try again',
                 isFullWidth: phone,
                 onPressed: _retryFallback,
               ),
+            ],
           ];
         }
         return [
@@ -1052,6 +1391,7 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
               isFullWidth: phone,
               onPressed: _busy ? null : _finishLater,
             ),
+          cancel,
           SecondaryButton(
             label: 'Send without payjoin',
             isFullWidth: phone,
@@ -1074,7 +1414,30 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
                 Navigator.of(context).pop(const PayjoinResult.notSent()),
           ),
         ];
+      case _Phase.cancel:
+        final voiding = _voiding;
+        return [
+          SecondaryButton(
+            label: 'Close, keep it',
+            isFullWidth: phone,
+            onPressed: _busy ? null : _keep,
+          ),
+          if (voiding != null)
+            PrimaryButton(
+              label: _voidUnsent ? 'Try again' : 'Cancel payment',
+              isLoading: _busy,
+              isFullWidth: phone,
+              onPressed: _busy ? null : _voidPayment,
+            )
+          else if (_error != null)
+            PrimaryButton(
+              label: 'Try again',
+              isFullWidth: phone,
+              onPressed: _busy ? null : _cancel,
+            ),
+        ];
       case _Phase.done:
+      case _Phase.cancelled:
         final txid = _txid;
         final app = maybeAppState(context);
         final explorer = app?.btcExplorerBase;
@@ -1367,3 +1730,13 @@ String groupSats(int n) {
 
 /// `+204 sats`, `−204 sats`.
 String signedSats(int n) => '${n >= 0 ? '+' : '−'}${groupSats(n.abs())} sats';
+
+/// `2.56`, `3`, `10.5` — a fee rate without trailing zeros.
+String _rate(double r) {
+  var t = r.toStringAsFixed(2);
+  if (t.contains('.')) {
+    t = t.replaceFirst(RegExp(r'0+$'), '');
+    if (t.endsWith('.')) t = t.substring(0, t.length - 1);
+  }
+  return t;
+}

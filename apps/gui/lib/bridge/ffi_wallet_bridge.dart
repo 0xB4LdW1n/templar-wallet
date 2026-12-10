@@ -810,6 +810,38 @@ class FfiWalletBridge implements WalletBridge {
   }
 
   @override
+  Future<PayjoinCancelPreview> payjoinCancelPreview(
+    String walletId,
+    String id, {
+    double? feeRate,
+  }) async {
+    final raw =
+        await _ok('payjoin_cancel_preview', {
+              'wallet_id': walletId,
+              'id': id,
+              'fee_rate': ?feeRate,
+            })
+            as Map<String, dynamic>;
+    return PayjoinCancelPreview.fromJson(raw);
+  }
+
+  @override
+  Future<String> payjoinCancel(
+    String walletId,
+    String id, {
+    String? signedPsbt,
+  }) async {
+    final raw =
+        await _ok('payjoin_cancel', {
+              'wallet_id': walletId,
+              'id': id,
+              'signed_psbt': ?signedPsbt,
+            })
+            as Map<String, dynamic>;
+    return raw['txid'] as String;
+  }
+
+  @override
   Future<PayjoinRelays> payjoinRelays() async {
     final raw = await _ok('payjoin_relays', {}) as Map<String, dynamic>;
     return PayjoinRelays.fromJson(raw);

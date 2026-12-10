@@ -56,6 +56,9 @@ abstract final class PayjoinErrors {
   /// No session with that id for this wallet.
   static const String notFound = 'PAYJOIN_NOT_FOUND';
 
+  /// A PSBT signed elsewhere is not the transaction the engine built.
+  static const String invalidPsbt = 'PAYJOIN_INVALID_PSBT';
+
   /// The answer to a call that does not exist in this engine build.
   static bool isUnsupported(Object error) {
     final t = error.toString();
@@ -256,6 +259,12 @@ enum PayjoinState {
   /// The receiver's link expired before its proposal came.
   expired,
 
+  /// The user cancelled the payment after the receiver may have got it: a
+  /// transaction of this wallet's spends its coins back to it (`txid`).
+  /// Should the payment as signed confirm instead, the engine makes the
+  /// session `fallback` after all.
+  cancelled,
+
   /// A state this build does not know.
   unknown;
 
@@ -267,11 +276,13 @@ enum PayjoinState {
     'fallback' => fallback,
     'failed' => failed,
     'expired' => expired,
+    'cancelled' => cancelled,
     _ => unknown,
   };
 
   /// Nothing more will happen to the session.
-  bool get isFinal => this == completed || this == fallback;
+  bool get isFinal =>
+      this == completed || this == fallback || this == cancelled;
 
   /// A transaction left the wallet.
   bool get isSent => this == completed || this == fallback;
@@ -446,8 +457,8 @@ class PayjoinSession {
   /// payjoin, or the payment as signed. From the engine.
   final bool originalExposed;
 
-  /// The signed payment went to the receiver: a cancel is no longer
-  /// possible, only sending it without payjoin.
+  /// The signed payment went to the receiver: ending it now takes a
+  /// transaction — the payment as signed, or one that cancels it.
   bool get handedOver => originalExposed || state != PayjoinState.created;
 
   factory PayjoinSession.fromJson(Map<String, dynamic> j) => PayjoinSession(
@@ -476,6 +487,66 @@ class PayjoinSession {
     feeAllowanceSats: (j['fee_allowance_sats'] as num?)?.toInt() ?? 0,
     originalExposed: j['original_exposed'] as bool? ?? false,
   );
+}
+
+/// The transaction that cancels a payment the receiver may already hold
+/// (`payjoin_cancel_preview`): every coin of the payment as signed, back
+/// to an address of this wallet, at a fee that replaces it. The engine
+/// keeps this build for `payjoin_cancel`.
+class PayjoinCancelPreview {
+  const PayjoinCancelPreview({
+    required this.feeSats,
+    required this.feeRate,
+    required this.minFeeRate,
+    required this.vsize,
+    required this.amountSats,
+    required this.address,
+    required this.inputs,
+    required this.psbt,
+    required this.signed,
+  });
+
+  final int feeSats;
+
+  /// sat/vB.
+  final double feeRate;
+
+  /// The least it may pay to replace the payment, sat/vB.
+  final double minFeeRate;
+  final int vsize;
+
+  /// What comes back to this wallet.
+  final int amountSats;
+
+  /// The address of this wallet it comes back to.
+  final String address;
+
+  /// The coins it spends (`txid:vout`): the payment's own.
+  final List<String> inputs;
+
+  /// Unsigned, for a signer outside the engine. Never logged.
+  final String psbt;
+
+  /// A signed copy is kept from an earlier attempt: `payjoin_cancel` sends
+  /// it again without a new signature.
+  final bool signed;
+
+  factory PayjoinCancelPreview.fromJson(Map<String, dynamic> j) =>
+      PayjoinCancelPreview(
+        feeSats: (j['fee_sats'] as num?)?.toInt() ?? 0,
+        feeRate: (j['fee_rate'] as num?)?.toDouble() ?? 0,
+        minFeeRate: (j['min_fee_rate'] as num?)?.toDouble() ?? 0,
+        vsize: (j['vsize'] as num?)?.toInt() ?? 0,
+        amountSats: (j['amount_sats'] as num?)?.toInt() ?? 0,
+        address: j['address'] as String? ?? '',
+        inputs: [
+          if (j['inputs'] is List)
+            for (final i in j['inputs'] as List)
+              if (i is String) i,
+        ],
+        psbt: j['psbt'] as String? ?? '',
+        signed: j['signed'] as bool? ?? false,
+      );
 }
 
 /// The OHTTP relays the engine sends a v2 payjoin through — one picked per
@@ -564,6 +635,9 @@ String _reasonTimeout(PayjoinSession session) => session.handedOver
     : 'The receiver could not be reached within '
           '${kPayjoinWait.inMinutes} min';
 
+/// The engine's code on a session the user cancelled.
+const String kPayjoinCancelled = 'cancelled';
+
 /// The one session that ends unsent after the hand-over: another
 /// transaction of this wallet spent a coin of the payment as signed, so
 /// neither it nor the payjoin can ever confirm.
@@ -586,6 +660,8 @@ String? payjoinSessionReason(PayjoinSession session) {
       return 'The receiver\'s link expired before they answered';
     case 'original_seen':
       return _reasonOriginalSeen;
+    case kPayjoinCancelled:
+      return 'You cancelled it: its coins went back to your wallet';
     case 'user':
       return _reasonUser;
     case 'timeout':
@@ -620,6 +696,8 @@ String payjoinStateWords(PayjoinSession session) {
     case PayjoinState.completed:
     case PayjoinState.fallback:
       return 'Sent';
+    case PayjoinState.cancelled:
+      return 'Cancelled';
     case PayjoinState.unknown:
       return 'In a state this app does not know';
   }
