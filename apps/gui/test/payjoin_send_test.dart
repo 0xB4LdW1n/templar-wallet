@@ -424,6 +424,18 @@ void main() {
       expect(find.text('Sent'), findsOneWidget);
       expect(dialogEdge().mode, LiveEdgeMode.done);
       expect(dialogEdge().color, s.success);
+      // Nothing runs behind the green outline: the flow on Review stopped.
+      expect(
+        t
+            .widget<LiveEdge>(
+              find.descendant(
+                of: find.byType(SendScreen),
+                matching: find.byType(LiveEdge),
+              ),
+            )
+            .mode,
+        LiveEdgeMode.off,
+      );
       await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
       await _drain(t);
     });
@@ -682,6 +694,17 @@ void main() {
       final done = t.widget<LiveEdge>(inDialog(find.byType(LiveEdge)));
       expect(done.mode, LiveEdgeMode.done);
       expect(done.color, s.success);
+      expect(
+        t
+            .widget<LiveEdge>(
+              find.descendant(
+                of: find.byType(SendScreen),
+                matching: find.byType(LiveEdge),
+              ),
+            )
+            .mode,
+        LiveEdgeMode.off,
+      );
       expect(app.payjoinUnderWay, isFalse);
       await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
       await _drain(t);
@@ -991,6 +1014,182 @@ void main() {
       await _wait(t, 600);
       await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
       await _drain(t);
+    });
+  });
+
+  // A payment the user stopped from the Cancel question and then kept
+  // ("Close, keep it", the engine's `cancel_pending`) waits for the user:
+  // never sent by itself — not by the minute, not when it is reopened.
+  group('Kept', () {
+    Finder inDialog(Finder f) =>
+        find.descendant(of: find.byType(AppDialog), matching: f);
+    const keptLine =
+        'You stopped this payment; it is still signed. Cancel it, or send '
+        'it as you signed it';
+
+    Future<void> reopen(WidgetTester t, String id, {AppState? app}) async {
+      t.view.physicalSize = const Size(1280, 2000);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.reset);
+      // Continue in Activity opens Send on the session.
+      await t.pumpWidget(_host(app ?? _app(), payjoinId: id));
+      await _wait(t, 1200);
+    }
+
+    testWidgets('stopped and kept, the minute runs out, reopened: nothing '
+        'is sent by itself, the two ways are offered', (t) async {
+      final app = _app();
+      _bridge.payjoinProposalAfterRounds = null;
+      await _startSoftware(t, app: app);
+      await t.tap(inDialog(find.widgetWithText(GhostButton, 'Cancel')));
+      await _wait(t, 600);
+      await t.tap(find.widgetWithText(SecondaryButton, 'Close, keep it'));
+      await _wait(t, 600);
+      final kept = (await _sessions(t)).single;
+      expect(kept.cancelPending, isTrue);
+      await _seconds(t, 70);
+      final steps = _calls('payjoin_step');
+
+      await reopen(t, kept.id, app: app);
+      expect(_calls('payjoin_fallback'), 0);
+      expect(find.text('Not sent yet'), findsOneWidget);
+      expect(find.text(keptLine), findsOneWidget);
+      expect(
+        inDialog(find.widgetWithText(SecondaryButton, 'Cancel')),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(SecondaryButton, 'Send it as signed'),
+        findsOneWidget,
+      );
+      // Nothing runs: no rounds, no countdown, no send.
+      await _seconds(t, 70);
+      expect(_calls('payjoin_fallback'), 0);
+      expect(_calls('payjoin_step'), steps);
+      expect(
+        t.widget<LiveEdge>(inDialog(find.byType(LiveEdge))).mode,
+        LiveEdgeMode.off,
+      );
+      await t.tap(find.widgetWithText(GhostButton, 'Close, keep it'));
+      await _drain(t);
+      expect(app.payjoinUnderWay, isTrue);
+    });
+
+    testWidgets('"Send it as signed" sends it, by the user\'s own choice', (
+      t,
+    ) async {
+      final id = _bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.waiting,
+        createdAt: _clock.subtract(const Duration(minutes: 5)),
+        cancelPending: true,
+      );
+      await reopen(t, id);
+      expect(_calls('payjoin_fallback'), 0);
+      await t.tap(find.widgetWithText(SecondaryButton, 'Send it as signed'));
+      await _wait(t, 600);
+      expect(_calls('payjoin_fallback'), 1);
+      expect(_lastCall('payjoin_fallback')['cause'], 'user');
+      expect(find.text('Sent without payjoin'), findsOneWidget);
+      expect(find.text('You chose to send it without payjoin'), findsOne);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
+      await _drain(t);
+    });
+
+    testWidgets('"Cancel" leads to the question, then the password', (t) async {
+      final id = _bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.waiting,
+        createdAt: _clock.subtract(const Duration(minutes: 5)),
+        cancelPending: true,
+      );
+      await reopen(t, id);
+      await t.tap(inDialog(find.widgetWithText(SecondaryButton, 'Cancel')));
+      await _wait(t, 600);
+      expect(find.text('Cancel this payment?'), findsOneWidget);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Cancel payment'));
+      await _passGate(t, 'Sign and send');
+      await _wait(t, 500);
+      expect(find.text('Payment cancelled'), findsOneWidget);
+      expect(_calls('payjoin_fallback'), 0);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
+      await _drain(t);
+    });
+
+    testWidgets('a cancellation already signed (its broadcast failed) goes '
+        'out with no new password', (t) async {
+      final id = _bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.waiting,
+        createdAt: _clock.subtract(const Duration(minutes: 5)),
+        cancelSigned: true,
+      );
+      await reopen(t, id);
+      expect(find.text('Not sent yet'), findsOneWidget);
+      await t.tap(inDialog(find.widgetWithText(SecondaryButton, 'Cancel')));
+      await _wait(t, 600);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Cancel payment'));
+      await _wait(t, 600);
+      expect(find.text('Confirm with your app password'), findsNothing);
+      expect(_lastCall('payjoin_cancel')['signed_psbt'], isNull);
+      expect(find.text('Payment cancelled'), findsOneWidget);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
+      await _drain(t);
+    });
+
+    testWidgets('kept after the receiver\'s link expired: not sent either', (
+      t,
+    ) async {
+      final id = _bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.expired,
+        originalExposed: true,
+        cancelPending: true,
+      );
+      await reopen(t, id);
+      expect(_calls('payjoin_fallback'), 0);
+      expect(find.text('Not sent yet'), findsOneWidget);
+      expect(find.text(keptLine), findsOneWidget);
+      await t.tap(find.widgetWithText(GhostButton, 'Close, keep it'));
+      await _drain(t);
+    });
+
+    testWidgets('kept with a proposal ready: the second review as it is, '
+        'nothing sent by itself', (t) async {
+      final id = _bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.proposalReady,
+        cancelPending: true,
+      );
+      await reopen(t, id);
+      expect(find.text('The receiver added a coin'), findsOneWidget);
+      await _seconds(t, 70);
+      expect(_calls('payjoin_fallback'), 0);
+      expect(_calls('payjoin_finish'), 0);
+      await _drain(t);
+    });
+
+    test('the wallet opens on a payjoin under way, never on a kept one', () {
+      PayjoinSession pj(String id, String state, {bool? pending}) =>
+          PayjoinSession.fromJson({
+            'id': id,
+            'state': state,
+            'cancel_pending': ?pending,
+          });
+      // Absent from an engine that does not send it: false.
+      expect(pj('a', 'waiting').cancelPending, isFalse);
+      expect(
+        payjoinToOpenOn([
+          pj('a', 'waiting', pending: true),
+          pj('b', 'proposal_ready'),
+        ])?.id,
+        'b',
+      );
+      expect(payjoinToOpenOn([pj('a', 'expired', pending: true)]), isNull);
+      expect(
+        payjoinToOpenOn([pj('a', 'completed'), pj('b', 'waiting')])?.id,
+        'b',
+      );
     });
   });
 

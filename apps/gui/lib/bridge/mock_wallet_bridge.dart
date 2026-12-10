@@ -2411,6 +2411,8 @@ class MockWalletBridge implements WalletBridge {
     String? reason,
     String? reasonCode,
     bool? originalExposed,
+    bool cancelPending = false,
+    bool cancelSigned = false,
   }) {
     final p = _MockPayjoin(
       id: 'pj-${++_payjoinSeq}',
@@ -2435,6 +2437,14 @@ class MockWalletBridge implements WalletBridge {
     }
     if (state == PayjoinState.completed) p.txid = p.payjoinTxid;
     if (state == PayjoinState.fallback) p.txid = p.originalTxid;
+    // The user asked to cancel it, then kept it: the engine keeps the
+    // cancellation it built (signed after a failed broadcast).
+    if (cancelPending || cancelSigned) {
+      p
+        ..cancelBuilt = true
+        ..cancelSigned = cancelSigned
+        ..cancelFee = p.cancelMinFee;
+    }
     if (state == PayjoinState.cancelled) {
       p
         ..txid = p.cancelTxid
@@ -2446,6 +2456,10 @@ class MockWalletBridge implements WalletBridge {
     _payjoins[p.id] = p;
     return p.id;
   }
+
+  /// Forget every send session at once: tests that seed the app's shared
+  /// mock leave it as they found it.
+  void dropPayjoinSessions() => _payjoins.clear();
 
   bool _signsAlone(String walletId) => !_isMultisigWallet(walletId);
 
@@ -2468,10 +2482,11 @@ class MockWalletBridge implements WalletBridge {
   Transaction _payjoinTx(_MockPayjoin p) {
     if (p.state == PayjoinState.cancelled) {
       // The cancellation: the payment's coins back to this wallet, an
-      // ordinary transfer to itself that costs its fee.
+      // ordinary transfer to itself, listed like an RBF cancel: outgoing,
+      // minus its fee.
       return Transaction(
         txid: p.txid!,
-        direction: TxDirection.self,
+        direction: TxDirection.outgoing,
         chain: TxChain.bitcoin,
         amount: '-${(p.cancelFee / 1e8).toStringAsFixed(8)} BTC',
         ticker: 'BTC',
@@ -3871,6 +3886,8 @@ class _MockPayjoin {
     reasonCode: reasonCode,
     feeAllowanceSats: feeAllowance,
     originalExposed: originalExposed,
+    // A kept cancellation, while the session is not settled.
+    cancelPending: cancelBuilt && state.isOpen,
   );
 }
 

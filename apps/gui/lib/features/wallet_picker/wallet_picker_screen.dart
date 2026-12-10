@@ -15,6 +15,7 @@ import '../../shared/widgets/buttons.dart';
 import '../../shared/widgets/app_dialog.dart';
 import '../../shared/widgets/wallet_plate.dart';
 import '../hardware/ledger_connect_dialog.dart';
+import '../send/models/payjoin.dart';
 import '../vault/lock_action.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_motion.dart';
@@ -432,20 +433,23 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
     );
   }
 
-  /// The newest payjoin of [walletId] still under way, or null. Best
+  /// The newest payjoin of [walletId] still under way that the wallet opens
+  /// on ([payjoinToOpenOn]), or null. Best
   /// effort: an engine without payjoin, or one that cannot answer now, opens
   /// the wallet as always. A watch-only wallet has none (it cannot sign).
   Future<String?> _openPayjoin(String walletId) async {
     final app = context.read<AppState>();
     if (app.isActiveWalletWatchOnly) return null;
     try {
-      final open = [
-        for (final p in await _bridge.payjoinList(walletId))
-          if (p.state.isOpen) p.id,
-      ];
+      final sessions = await _bridge.payjoinList(walletId);
       // The dot beside Send, from the first frame of the wallet.
-      app.setPayjoinsUnderWay(walletId, open);
-      return open.firstOrNull;
+      app.setPayjoinsUnderWay(walletId, [
+        for (final p in sessions)
+          if (p.state.isOpen) p.id,
+      ]);
+      // One the user stopped and kept is not opened on: it waits for the
+      // user's decision in Activity.
+      return payjoinToOpenOn(sessions)?.id;
     } catch (_) {
       return null;
     }

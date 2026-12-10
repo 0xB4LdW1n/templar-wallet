@@ -182,6 +182,11 @@ class _SendScreenState extends State<SendScreen> {
   TxPreview? _preview;
   bool _previewing = false;
   bool _sending = false;
+
+  /// The payjoin dialog over Review reached its end (sent, cancelled, or
+  /// it cannot go out): the flow behind it stops running, though the dialog
+  /// is still open.
+  bool _payjoinSettled = false;
   String? _error;
 
   /// A device-signed PSBT whose broadcast has not succeeded yet. Held so a
@@ -948,6 +953,7 @@ class _SendScreenState extends State<SendScreen> {
     setState(() {
       _error = null;
       _sending = true;
+      _payjoinSettled = false;
     });
     final result = await showPayjoinSendDialog(
       context,
@@ -962,6 +968,9 @@ class _SendScreenState extends State<SendScreen> {
       ),
       now: _now,
       onBroadcast: (_) => _syncAfterBroadcast(),
+      onSettled: () {
+        if (mounted) setState(() => _payjoinSettled = true);
+      },
       onViewInActivity: _viewInActivity,
     );
     if (!mounted) return;
@@ -2584,9 +2593,12 @@ class _SendScreenState extends State<SendScreen> {
       ],
       // While the transaction is being signed and sent, a stroke in the
       // wallet's colour runs round the flow: this is the thing being worked
-      // on. Green is for what landed (the receipt).
+      // on. Green is for what landed (the receipt); once it did, nothing
+      // runs here behind it.
       LiveEdge(
-        mode: _sending ? LiveEdgeMode.working : LiveEdgeMode.off,
+        mode: _sending && !_payjoinSettled
+            ? LiveEdgeMode.working
+            : LiveEdgeMode.off,
         color: s.accent,
         borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
         width: 2,

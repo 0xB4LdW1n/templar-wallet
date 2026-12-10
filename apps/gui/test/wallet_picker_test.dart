@@ -12,6 +12,9 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:templar_wallet/app/app_state.dart';
 import 'package:templar_wallet/app/routes.dart';
+import 'package:templar_wallet/bridge/bridge_provider.dart';
+import 'package:templar_wallet/bridge/mock_wallet_bridge.dart';
+import 'package:templar_wallet/features/send/models/payjoin.dart';
 import 'package:templar_wallet/features/wallet_picker/wallet_picker_screen.dart';
 import 'package:templar_wallet/services/wallet_customization_store.dart';
 
@@ -32,6 +35,11 @@ Future<AppState> _open(WidgetTester t) async {
       GoRoute(
         path: AppRoutes.dashboard,
         builder: (_, _) => const Scaffold(body: Text('inside the wallet')),
+      ),
+      GoRoute(
+        path: AppRoutes.send,
+        builder: (_, s) =>
+            Scaffold(body: Text('send · ${s.uri.queryParameters['payjoin']}')),
       ),
     ],
   );
@@ -139,5 +147,38 @@ void main() {
     expect(c.nameOverride, 'Vault');
     expect(c.accentColor, 0xFF3B82F6);
     expect(c.lastOpenedAt, isNotNull);
+  });
+
+  // A payjoin left under way is where the wallet opens — except one the
+  // user stopped and kept: that one waits for the user's decision in
+  // Activity, and is never reopened (and so never sent) by itself.
+  group('a payjoin under way', () {
+    final mock = walletBridge as MockWalletBridge;
+    tearDown(mock.dropPayjoinSessions);
+
+    testWidgets('opens the wallet on it', (t) async {
+      final id = mock.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.waiting,
+      );
+      await _open(t);
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pumpAndSettle();
+      expect(find.text('send · $id'), findsOneWidget);
+    });
+
+    testWidgets('one the user stopped and kept does not: the wallet opens '
+        'as always, the dot stays', (t) async {
+      mock.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.waiting,
+        cancelPending: true,
+      );
+      final app = await _open(t);
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pumpAndSettle();
+      expect(find.text('inside the wallet'), findsOneWidget);
+      expect(app.payjoinUnderWay, isTrue);
+    });
   });
 }

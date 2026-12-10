@@ -37,8 +37,10 @@ import 'payjoin_settle.dart';
 // dopo"): a payment that never left this device is dropped for free; one
 // the receiver may hold is voided by a transaction that spends its coins
 // back to this wallet, for a small fee, after a confirmation with the
-// engine's figures. The engine does every step; this dialog only drives
-// them.
+// engine's figures. A payment stopped that way and then kept ("Close, keep
+// it": the engine says `cancel_pending`) is never sent by itself again —
+// not by the minute, not when it is reopened: it waits for the user's
+// decision. The engine does every step; this dialog only drives them.
 
 /// How the wallet signs, which decides the route of both signatures.
 enum PayjoinSignerKind {
@@ -162,7 +164,9 @@ class PayjoinResult {
 /// backed out before the first signature, or it could not start).
 ///
 /// [onBroadcast] runs the moment a transaction is on the network, before the
-/// receipt is closed. [now] is the clock the one-minute wait is read on.
+/// receipt is closed; [onSettled] once the dialog reached an end — a
+/// transaction went out, the payment was cancelled, or it cannot go out.
+/// [now] is the clock the one-minute wait is read on.
 Future<PayjoinResult?> showPayjoinSendDialog(
   BuildContext context, {
   required WalletBridge bridge,
@@ -172,6 +176,7 @@ Future<PayjoinResult?> showPayjoinSendDialog(
   PayjoinSession? resume,
   DateTime Function() now = DateTime.now,
   void Function(String txid)? onBroadcast,
+  VoidCallback? onSettled,
   void Function(String txid)? onViewInActivity,
 }) {
   assert((start == null) != (resume == null));
@@ -186,6 +191,7 @@ Future<PayjoinResult?> showPayjoinSendDialog(
       resume: resume,
       now: now,
       onBroadcast: onBroadcast,
+      onSettled: onSettled,
       onViewInActivity: onViewInActivity,
     ),
   );
@@ -215,6 +221,11 @@ enum _Phase {
   /// The payment was cancelled: dropped before it left this device, or
   /// voided by a transaction of this wallet's ([_txid]).
   cancelled,
+
+  /// The user stopped this payment and kept it (`cancel_pending`): still
+  /// signed, sent by nothing but the user's own choice — cancel it, or
+  /// send it as signed.
+  kept,
 }
 
 class PayjoinSendDialog extends StatefulWidget {
@@ -227,6 +238,7 @@ class PayjoinSendDialog extends StatefulWidget {
     this.resume,
     this.now = DateTime.now,
     this.onBroadcast,
+    this.onSettled,
     this.onViewInActivity,
   });
 
@@ -237,6 +249,7 @@ class PayjoinSendDialog extends StatefulWidget {
   final PayjoinSession? resume;
   final DateTime Function() now;
   final void Function(String txid)? onBroadcast;
+  final VoidCallback? onSettled;
   final void Function(String txid)? onViewInActivity;
 
   @override
@@ -379,6 +392,8 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     switch (session.state) {
       case PayjoinState.created:
       case PayjoinState.waiting:
+        // Stopped by the user and kept: no wait, no minute, no send.
+        if (session.cancelPending) return _keep(session);
         if (_left <= Duration.zero) {
           // The minute ran out while the app was closed: the payment goes
           // out as it was signed, as it would have at zero.
@@ -396,7 +411,9 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
         _endSpentElsewhere(session);
       case PayjoinState.failed:
       case PayjoinState.expired:
-        if (session.originalExposed) {
+        if (session.originalExposed && session.cancelPending) {
+          _keep(session);
+        } else if (session.originalExposed) {
           // The receiver holds the signed payment: it must go out.
           _fallback(PayjoinFallbackCause.session);
         } else {
@@ -456,6 +473,7 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
   /// engine allows it), so Activity drops its row.
   Future<void> _endSpentElsewhere(PayjoinSession session) async {
     _stopWaiting();
+    widget.onSettled?.call();
     setState(() {
       _session = session;
       _busy = false;
@@ -805,6 +823,7 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
   void _cancelled(String? txid) {
     _stopWaiting();
     unawaited(_syncUnderWay());
+    widget.onSettled?.call();
     setState(() {
       _busy = false;
       _error = null;
@@ -816,11 +835,31 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
 
   /// "Close, keep it": the session stays as it is, the open row in
   /// Activity, to be decided later.
-  void _keep() => Navigator.of(context).pop(const PayjoinResult.deferred());
+  void _closeKept() =>
+      Navigator.of(context).pop(const PayjoinResult.deferred());
+
+  /// A session the user stopped and kept: shown as it stands, with the two
+  /// ways on. Nothing runs and nothing is sent until the user picks one.
+  void _keep(PayjoinSession session) {
+    _stopWaiting();
+    setState(() {
+      _session = session;
+      _phase = _Phase.kept;
+      _busy = false;
+      _error = null;
+    });
+  }
+
+  /// "Send it as signed", from a kept session: the user's own choice.
+  void _sendKept() {
+    _settling = false;
+    _fallback(PayjoinFallbackCause.chosen);
+  }
 
   void _receipt(String txid, {required bool payjoin}) {
     _stopWaiting();
     unawaited(_syncUnderWay());
+    widget.onSettled?.call();
     setState(() {
       _busy = false;
       _error = null;
@@ -872,13 +911,18 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     _Phase.ended => 'Not sent',
     _Phase.cancel => 'Cancelling the payment',
     _Phase.cancelled => 'Payment cancelled',
+    _Phase.kept => 'Signed once; you stopped it, not sent yet',
   };
 
   int get _stepIndex => switch (_phase) {
     _Phase.sign => 0,
     _Phase.wait => 1,
     _Phase.proposal => 2,
-    _Phase.done || _Phase.ended || _Phase.cancel || _Phase.cancelled => 4,
+    _Phase.done ||
+    _Phase.ended ||
+    _Phase.cancel ||
+    _Phase.cancelled ||
+    _Phase.kept => 4,
   };
 
   /// The engine kept the signed cancellation and its broadcast failed.
@@ -897,6 +941,7 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       _Phase.ended => _endedBody(s),
       _Phase.cancel => _cancelBody(s),
       _Phase.cancelled => _cancelledBody(s, phone),
+      _Phase.kept => _keptBody(s),
     };
     final content = Column(
       mainAxisSize: MainAxisSize.min,
@@ -983,6 +1028,7 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     _Phase.ended => 'Not sent',
     _Phase.cancel => _voidUnsent ? 'Not cancelled yet' : 'Cancel this payment?',
     _Phase.cancelled => '',
+    _Phase.kept => 'Not sent yet',
   };
 
   /// "Payjoin · to tb1q… · 0.00040000 BTC": what this is about, under the
@@ -1207,6 +1253,26 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     );
   }
 
+  Widget _keptBody(AppScheme s) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      _subject(s),
+      const SizedBox(height: AppSpacing.md),
+      Text(
+        _busy
+            ? 'Sending it as you signed it…'
+            : 'You stopped this payment; it is still signed. Cancel it, or '
+                  'send it as you signed it',
+        style: AppTypography.bodyOf(context).copyWith(color: s.ink),
+      ),
+      if (_error != null) ...[
+        const SizedBox(height: AppSpacing.sm),
+        Text(_error!, style: AppTypography.caption.copyWith(color: s.ink)),
+      ],
+    ],
+  );
+
   Widget _cancelledBody(AppScheme s, bool phone) {
     final voiding = _voiding;
     final txid = _txid;
@@ -1420,7 +1486,7 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
           SecondaryButton(
             label: 'Close, keep it',
             isFullWidth: phone,
-            onPressed: _busy ? null : _keep,
+            onPressed: _busy ? null : _closeKept,
           ),
           if (voiding != null)
             PrimaryButton(
@@ -1435,6 +1501,25 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
               isFullWidth: phone,
               onPressed: _busy ? null : _cancel,
             ),
+        ];
+      case _Phase.kept:
+        // The two ways on, alike: neither is pressed for the user.
+        return [
+          GhostButton(
+            label: 'Close, keep it',
+            isFullWidth: phone,
+            onPressed: _busy ? null : _closeKept,
+          ),
+          SecondaryButton(
+            label: 'Cancel',
+            isFullWidth: phone,
+            onPressed: _busy ? null : _cancel,
+          ),
+          SecondaryButton(
+            label: 'Send it as signed',
+            isFullWidth: phone,
+            onPressed: _busy ? null : _sendKept,
+          ),
         ];
       case _Phase.done:
       case _Phase.cancelled:

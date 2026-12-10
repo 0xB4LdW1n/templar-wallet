@@ -408,6 +408,7 @@ class PayjoinSession {
     this.reasonCode,
     this.feeAllowanceSats = 0,
     this.originalExposed = false,
+    this.cancelPending = false,
   });
 
   final String id;
@@ -457,6 +458,13 @@ class PayjoinSession {
   /// payjoin, or the payment as signed. From the engine.
   final bool originalExposed;
 
+  /// The user asked to cancel this payment (the engine keeps the
+  /// cancellation it built, signed or not) and kept it instead; the session
+  /// is not settled. The app never sends such a payment by itself: it
+  /// waits for the user's decision. From the engine (`cancel_pending`,
+  /// false when absent).
+  final bool cancelPending;
+
   /// The signed payment went to the receiver: ending it now takes a
   /// transaction — the payment as signed, or one that cancels it.
   bool get handedOver => originalExposed || state != PayjoinState.created;
@@ -486,8 +494,15 @@ class PayjoinSession {
     reasonCode: j['reason_code'] as String?,
     feeAllowanceSats: (j['fee_allowance_sats'] as num?)?.toInt() ?? 0,
     originalExposed: j['original_exposed'] as bool? ?? false,
+    cancelPending: j['cancel_pending'] as bool? ?? false,
   );
 }
+
+/// The session a wallet opens on, from its sessions newest first: the
+/// newest still under way — never one the user stopped and kept, which
+/// waits for the user's decision in Activity.
+PayjoinSession? payjoinToOpenOn(List<PayjoinSession> sessions) =>
+    sessions.where((p) => p.state.isOpen && !p.cancelPending).firstOrNull;
 
 /// The transaction that cancels a payment the receiver may already hold
 /// (`payjoin_cancel_preview`): every coin of the payment as signed, back
@@ -676,6 +691,11 @@ String? payjoinSessionReason(PayjoinSession session) {
 
 /// Where an open session stands, in a few plain words (Activity's row).
 String payjoinStateWords(PayjoinSession session) {
+  if (session.cancelPending &&
+      session.state.isOpen &&
+      session.reasonCode != kPayjoinSpentElsewhere) {
+    return 'Not sent yet · you stopped it, it waits for your decision';
+  }
   switch (session.state) {
     case PayjoinState.created:
       return session.originalExposed

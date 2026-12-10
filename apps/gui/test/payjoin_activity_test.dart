@@ -206,6 +206,28 @@ void main() {
     });
   });
 
+  group('Kept', () {
+    testWidgets('a payment the user stopped and kept says it waits for the '
+        'user\'s decision, and keeps Continue', (t) async {
+      final bridge = MockWalletBridge();
+      bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.waiting,
+        cancelPending: true,
+      );
+      await _pumpActivity(t, bridge);
+      expect(_payjoinRow, findsOneWidget);
+      expect(
+        find.textContaining(
+          'Not sent yet · you stopped it, it waits for your decision',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      expect(find.widgetWithText(SecondaryButton, 'Continue'), findsOneWidget);
+    });
+  });
+
   group('Cancelled', () {
     testWidgets('no open row; the cancellation is a row of its own, said '
         'so, and its detail names the payment it voided', (t) async {
