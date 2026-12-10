@@ -373,13 +373,13 @@ class _PsbtSignFlowDialogState extends State<_PsbtSignFlowDialog> {
       canPop: !_busy,
       child: AppDialog(
         // The dialog's own edge says what is happening to the transaction
-        // in it: a green stroke runs round it while it is being signed or
-        // broadcast, and closes into a full outline once the signature has
-        // landed — the same moment the seal stamps.
+        // in it: a stroke in the wallet's colour runs round it while it is
+        // being signed or broadcast, and closes into a full green outline
+        // once the signature has landed — the same moment the seal stamps
+        // (the dialog's default colours).
         edge: _busy
             ? LiveEdgeMode.working
             : (sealed ? LiveEdgeMode.done : LiveEdgeMode.off),
-        edgeColor: s.success,
         title: Text(widget.title),
         // The sheet scrolls its own content; the desktop dialog needs a width
         // and a scroll view of its own.

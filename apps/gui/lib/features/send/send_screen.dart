@@ -2556,11 +2556,12 @@ class _SendScreenState extends State<SendScreen> {
         DangerBanner(message: _error!),
         const SizedBox(height: AppSpacing.lg),
       ],
-      // While the transaction is being signed and sent, a green stroke runs
-      // round the flow: this is the thing being worked on.
+      // While the transaction is being signed and sent, a stroke in the
+      // wallet's colour runs round the flow: this is the thing being worked
+      // on. Green is for what landed (the receipt).
       LiveEdge(
         mode: _sending ? LiveEdgeMode.working : LiveEdgeMode.off,
-        color: s.success,
+        color: s.accent,
         borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
         width: 2,
         child: _TxDiagram(

@@ -116,7 +116,8 @@ read it as `AppScheme.accent`, with `onAccent` for ink on top of it).
 - `success` and `warning` carry meaning only, as a 6 px dot or as the ink of
   a short status. Never a filled pill, never a tinted panel. `success` is
   also the check a copy turns into, a step that landed, and the live edge
-  of a signature and a broadcast; `pending` — orange, apart from the
+  closed once a signature or a broadcast landed (while it runs, the edge is
+  the accent); `pending` — orange, apart from the
   warning's amber — is a wait: the dot of a pending status and the
   breathing edge of its row (see "Motion").
 - Chains own a hue for identification only — Bitcoin orange, Liquid teal —
@@ -492,11 +493,12 @@ about a multisig and nothing has been signed, the mark is the key ring
   *Breathing* — it waits on the network: the row of a pending transaction
   or operation in Activity, in `pending` orange, swelling and fading
   slowly. *Working* — the app is doing something to it now: a stroke runs
-  round the dialog while a transaction is signed or broadcast (in
-  `success`), round the flow on Send's review while it is sent, round a
-  coin that is on its way (in the secondary ink). *Done* — it landed: the
-  outline draws itself closed, once, and stays — the signed transaction's
-  dialog, the "Sent" receipt.
+  round the dialog while a transaction is signed, answered or broadcast
+  and round the flow on Send's review while it is sent (in the accent, the
+  colour chosen in Settings), round a coin that is on its way (in the
+  secondary ink). *Done* — it landed: the outline draws itself closed, in
+  `success`, once, and stays — the signed transaction's dialog, the "Sent"
+  receipt. Green only once it landed.
 - Animate colour, opacity and transform. Never width, height or position.
 - Small rewards, each tied to something true: the chart draws itself and
   lands a dot on "now"; a copy turns into a green check; the seal stamps

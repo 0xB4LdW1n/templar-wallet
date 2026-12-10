@@ -24,8 +24,12 @@ import 'package:templar_wallet/shared/widgets/app_dialog.dart';
 import 'package:templar_wallet/features/send/send_screen.dart';
 import 'package:templar_wallet/shared/widgets/buttons.dart';
 import 'package:templar_wallet/shared/widgets/list_rows.dart';
+import 'package:templar_wallet/shared/widgets/live_edge.dart';
+import 'package:templar_wallet/shared/widgets/phase_steps.dart';
 import 'package:templar_wallet/shared/widgets/tx_flow.dart';
 import 'package:templar_wallet/shared/widgets/ur_qr.dart';
+import 'package:templar_wallet/theme/app_colors.dart';
+import 'package:templar_wallet/theme/app_scheme.dart';
 
 const _address = 'tb1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l';
 
@@ -359,6 +363,58 @@ void main() {
       expect(_calls('payjoin_fallback'), 0);
       expect(find.text('Sent'), findsOneWidget);
       expect(find.text('Payjoin · the receiver added 1 coin'), findsOneWidget);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
+      await _drain(t);
+    });
+
+    // The owner's rule: the line that runs while the payment is signed,
+    // answered or sent is the wallet's colour (here a blue one); it turns
+    // green only once the payment went out.
+    testWidgets('the running edges wear the wallet\'s colour, green only '
+        'once sent', (t) async {
+      const blue = Color(0xFF2563EB);
+      AppColors.applyAccent(blue);
+      addTearDown(() => AppColors.applyAccent(null));
+      await _startSoftware(t);
+      final s = AppScheme.of(t.element(find.byType(SendScreen)));
+      expect(s.accent, blue);
+      LiveEdge dialogEdge() => t.widget<LiveEdge>(
+        find.descendant(
+          of: find.byType(AppDialog),
+          matching: find.byType(LiveEdge),
+        ),
+      );
+
+      // Waiting for the receiver: the dialog's edge, the flow on Review
+      // behind it and the step under way, all in the accent.
+      expect(find.text('Waiting for the receiver'), findsOneWidget);
+      expect(dialogEdge().mode, LiveEdgeMode.working);
+      expect(dialogEdge().color, s.accent);
+      final review = t.widget<LiveEdge>(
+        find.descendant(
+          of: find.byType(SendScreen),
+          matching: find.byType(LiveEdge),
+        ),
+      );
+      expect(review.mode, LiveEdgeMode.working);
+      expect(review.color, s.accent);
+      final spinner = t.widget<CircularProgressIndicator>(
+        find.descendant(
+          of: find.byType(PhaseSteps),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+      );
+      expect(spinner.valueColor?.value, s.accentGlyph);
+
+      // Answered, signed again, sent: the outline closes in green.
+      await t.pump(kPayjoinPollInterval);
+      await _wait(t, 300);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Sign again'));
+      await _passGate(t, 'Sign and send');
+      await _wait(t, 500);
+      expect(find.text('Sent'), findsOneWidget);
+      expect(dialogEdge().mode, LiveEdgeMode.done);
+      expect(dialogEdge().color, s.success);
       await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
       await _drain(t);
     });

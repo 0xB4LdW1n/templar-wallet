@@ -58,9 +58,11 @@ class PhaseSteps extends StatelessWidget {
         mark = SizedBox(
           width: 12,
           height: 12,
+          // A spinner is a small glyph: the wallet's accent (design.md, "The
+          // accent"). Green is for a step that landed.
           child: CircularProgressIndicator(
             strokeWidth: 1.5,
-            valueColor: AlwaysStoppedAnimation(s.success),
+            valueColor: AlwaysStoppedAnimation(s.accentGlyph),
           ),
         );
       } else {

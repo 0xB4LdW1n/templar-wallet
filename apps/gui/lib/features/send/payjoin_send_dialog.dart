@@ -721,7 +721,8 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
             : (_busy || (_phase == _Phase.wait && !_settling))
             ? LiveEdgeMode.working
             : LiveEdgeMode.off,
-        edgeColor: s.success,
+        // Running in the wallet's colour, green only once it was sent
+        // (the dialog's default).
         content: phone
             ? content
             : SizedBox(

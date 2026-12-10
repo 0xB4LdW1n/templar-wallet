@@ -185,7 +185,7 @@ class _DialogFrame extends StatelessWidget {
     // What is happening to what the dialog shows, drawn over its own edge.
     frame = LiveEdge(
       mode: edge,
-      color: edgeColor ?? s.success,
+      color: liveEdgeColor(s, edge, edgeColor),
       borderRadius: BorderRadius.circular(AppSpacing.radiusXl),
       width: 2,
       child: frame,
@@ -422,7 +422,8 @@ class AppDialog extends StatelessWidget {
   /// default — a dialog's edge is a hairline.
   final LiveEdgeMode edge;
 
-  /// The hue of [edge]; the success green when null.
+  /// The hue of [edge]; when null, [liveEdgeColor]: the wallet's accent
+  /// while it runs, the success green once it landed.
   final Color? edgeColor;
 
   /// A glyph before the title, in the secondary ink.
@@ -553,7 +554,7 @@ class AppSheet extends StatelessWidget {
       top: false,
       child: LiveEdge(
         mode: edge,
-        color: edgeColor ?? s.success,
+        color: liveEdgeColor(s, edge, edgeColor),
         borderRadius: corners,
         width: 2,
         child: _sheetBody(context, s, maxHeight, corners, head, stacked),
@@ -630,3 +631,10 @@ class AppSheet extends StatelessWidget {
     );
   }
 }
+
+/// The hue of a dialog's live edge (design.md, "Motion"): while it runs —
+/// a transaction being signed, answered or broadcast — the wallet's accent,
+/// the colour chosen in Settings; once it landed, the closed outline in the
+/// success green. [given] wins when a dialog names its own.
+Color liveEdgeColor(AppScheme s, LiveEdgeMode mode, [Color? given]) =>
+    given ?? (mode == LiveEdgeMode.done ? s.success : s.accent);
