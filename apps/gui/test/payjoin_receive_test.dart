@@ -244,7 +244,7 @@ void main() {
       await _wait(t, 1500);
       expect(_calls('payjoin_receive_finish'), 1);
       expect(
-        find.textContaining('the directory did not take the answer'),
+        find.textContaining('The directory did not take the answer'),
         findsOneWidget,
       );
       await _wait(t, 2500);
@@ -350,6 +350,88 @@ void main() {
       await _wait(t, 2000);
       expect(_qr(t), plain);
       expect(_app.payjoinReceiveUnderWay, isFalse);
+      await _windDown(t);
+    });
+
+    testWidgets('off in the middle of a poll: asked again until the poll '
+        'returns, the link out of the QR at once', (t) async {
+      _bridge
+        ..payjoinReceivePayerAfterRounds = null
+        ..payjoinReceiveRoundDelay = const Duration(seconds: 5);
+      await _pumpReceive(t);
+      final plain = _qr(t);
+      await t.tap(_switch);
+      await _passGate(t, 'Turn on');
+      await _wait(t, 600);
+      expect(_qr(t), contains('pj='));
+
+      // The first poll holds the session for 5 s: PAYJOIN_BUSY.
+      await t.tap(_switch);
+      await _wait(t, 300);
+      expect(_qr(t), plain);
+      expect(find.text('Cancelling the payjoin link…'), findsOneWidget);
+      expect(_switchEnabled(t), isFalse);
+      await _wait(t, 6000);
+      expect(_calls('payjoin_receive_forget'), greaterThan(1));
+      expect(find.text('Cancelling the payjoin link…'), findsNothing);
+      expect(_switchOn(t), isFalse);
+      expect(_switchEnabled(t), isTrue);
+      expect(PayjoinReceiver.instance.sessionsOf('wallet-1'), isEmpty);
+      await _windDown(t);
+    });
+
+    testWidgets('off just as the payment came: the link stays, and is '
+        'answered', (t) async {
+      _bridge.payjoinReceiveRoundDelay = const Duration(seconds: 2);
+      await _pumpReceive(t);
+      await t.tap(_switch);
+      await _passGate(t, 'Turn on');
+      await _wait(t, 600);
+      // The poll under way brings the payment; the forget is refused.
+      await t.tap(_switch);
+      await _wait(t, 5000);
+      expect(_calls('payjoin_receive_finish'), 1);
+      expect(find.textContaining('PAYJOIN'), findsNothing);
+      await _windDown(t);
+    });
+
+    testWidgets('a finish whose checks fail ends the session, once', (t) async {
+      _bridge.payjoinReceiveFinishRefuses = true;
+      await _pumpReceive(t);
+      await t.tap(_switch);
+      await _passGate(t, 'Turn on');
+      await _wait(t, 6000);
+      expect(_calls('payjoin_receive_finish'), 1);
+      expect(
+        _rich(
+          'Nothing received by payjoin · the answer to the payer could '
+          'not be built or sent',
+        ),
+        findsOneWidget,
+      );
+      // The payer's payment passed its checks: it can still come in.
+      await t.tap(
+        find.widgetWithText(SecondaryButton, 'Receive as a normal payment'),
+      );
+      await _wait(t, 3000);
+      expect(_calls('payjoin_receive_fallback'), 1);
+      expect(_rich('Received as a normal payment'), findsOneWidget);
+      await _windDown(t);
+    });
+
+    testWidgets('a poll that does not get through says so and tries again', (
+      t,
+    ) async {
+      _bridge
+        ..payjoinReceivePayerAfterRounds = null
+        ..payjoinReceivePollMisses = 1;
+      await _pumpReceive(t);
+      await t.tap(_switch);
+      await _passGate(t, 'Turn on');
+      await _wait(t, 800);
+      expect(find.text('No relay answered · trying again'), findsOneWidget);
+      await _wait(t, 4000);
+      expect(find.textContaining('trying again'), findsNothing);
       await _windDown(t);
     });
 

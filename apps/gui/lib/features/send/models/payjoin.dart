@@ -680,6 +680,17 @@ enum PayjoinReceiveState {
   bool get isPaid => this == completed || this == paidOriginal;
 }
 
+/// An ended session that still holds the payer's payment as they signed it,
+/// which `payjoin_receive_fallback` can broadcast: the link expired or the
+/// payjoin failed after the payment passed the checks, and no other
+/// transaction spent its coins.
+bool payjoinReceiveCanFallBack(PayjoinReceiveSession s) =>
+    (s.state == PayjoinReceiveState.expired ||
+        s.state == PayjoinReceiveState.failed) &&
+    s.originalTxid != null &&
+    s.reasonCode != 'original_rejected' &&
+    s.reasonCode != 'spent_elsewhere';
+
 /// The coin of this wallet the answer added.
 class PayjoinContribution {
   const PayjoinContribution({required this.outpoint, required this.amountSats});
@@ -828,7 +839,9 @@ class PayjoinReceiveSession {
 String? payjoinReceiveReason(PayjoinReceiveSession session) {
   switch (session.reasonCode) {
     case 'expired':
-      return 'No payment came before the link expired';
+      return session.originalTxid == null
+          ? 'No payment came before the link expired'
+          : 'The link expired before the answer went out';
     case 'original_rejected':
       return 'The payer\'s payment did not pass the checks';
     case 'proposal_failed':
@@ -840,7 +853,7 @@ String? payjoinReceiveReason(PayjoinReceiveSession session) {
     case 'user':
       return 'You chose to receive it as a normal payment';
     case 'spent_elsewhere':
-      return 'The coin you added was spent by another transaction';
+      return 'Another transaction spent a coin of this payment';
   }
   final r = session.reason?.trim();
   if (r == null || r.isEmpty) return null;

@@ -76,6 +76,9 @@ class PayjoinReceiver extends ChangeNotifier {
   /// Sessions the user asked to receive as a normal payment, until done.
   final Set<String> _plainWanted = {};
 
+  /// Links being cancelled: no longer shown, not yet forgotten.
+  final Set<String> _cancelling = {};
+
   /// Why the last call of a session's loop failed, until one succeeds.
   final Map<String, String> _errors = {};
 
@@ -99,9 +102,13 @@ class PayjoinReceiver extends ChangeNotifier {
   ];
 
   /// What the Receive screen shows: the newest session still under way, else
-  /// the newest made or acted on in this run (its outcome, as facts).
+  /// the newest made or acted on in this run (its outcome, as facts). A link
+  /// being cancelled is not shown.
   PayjoinReceiveSession? shownOf(String walletId) {
-    final all = sessionsOf(walletId);
+    final all = [
+      for (final s in sessionsOf(walletId))
+        if (!_cancelling.contains(s.id)) s,
+    ];
     for (final s in all) {
       if (s.state.isOpen) return s;
     }
@@ -118,6 +125,10 @@ class PayjoinReceiver extends ChangeNotifier {
 
   /// The user asked to receive it as a normal payment; it is under way.
   bool receivingAsNormal(String id) => _plainWanted.contains(id);
+
+  /// A link of [walletId] is being cancelled.
+  bool cancellingIn(String walletId) =>
+      walletId == _walletId && _cancelling.isNotEmpty;
 
   String? errorOf(String id) => _errors[id];
 
@@ -191,6 +202,7 @@ class PayjoinReceiver extends ChangeNotifier {
     _made.clear();
     _fellBack.clear();
     _plainWanted.clear();
+    _cancelling.clear();
     _errors.clear();
     _walletId = null;
     _loading = null;
@@ -233,20 +245,74 @@ class PayjoinReceiver extends ChangeNotifier {
     return s;
   }
 
-  /// Close a link nobody paid yet (`payjoin_receive_forget`).
+  /// Close a link nobody paid yet (`payjoin_receive_forget`). Its loop
+  /// stops first; a poll already under way holds the session (the engine
+  /// answers `PAYJOIN_BUSY`) until it returns, so the forget is tried again
+  /// until then. Should a payment have come in that poll, the forget is
+  /// refused (`PAYJOIN_STATE`) and the session goes on: it is answered.
   Future<void> cancel(String id) async {
     final walletId = _walletId;
     final bridge = _bridge;
     if (walletId == null || bridge == null) return;
     final epoch = _epoch;
-    await bridge.payjoinReceiveForget(walletId, id);
+    _cancelling.add(id);
+    _loops.remove(id)?.stop();
+    notifyListeners();
+    try {
+      for (var attempt = 1; ; attempt++) {
+        try {
+          await bridge.payjoinReceiveForget(walletId, id);
+          break;
+        } catch (e) {
+          if (epoch != _epoch ||
+              !PayjoinErrors.hasTag(e, PayjoinErrors.busy) ||
+              attempt >= cancelAttempts) {
+            rethrow;
+          }
+          await Future<void>.delayed(busyGap);
+        }
+      }
+    } catch (e) {
+      if (epoch == _epoch) {
+        _cancelling.remove(id);
+        if (PayjoinErrors.hasTag(e, PayjoinErrors.state)) await _reread(id);
+        if (_sessions[id]?.state.isOpen ?? false) _drive(id);
+        notifyListeners();
+      }
+      rethrow;
+    }
     if (epoch != _epoch) return;
+    _cancelling.remove(id);
+    _drop(id);
+  }
+
+  /// How many times a cancel asks while a poll holds the session: a poll
+  /// lasts 45 s at most, [busyGap] apart.
+  static const int cancelAttempts = 30;
+
+  void _drop(String id) {
     _loops.remove(id)?.stop();
     _sessions.remove(id);
     _authorised.remove(id);
     _made.remove(id);
+    _plainWanted.remove(id);
     _errors.remove(id);
     _publish();
+  }
+
+  /// Read the session again from the engine's files (offline).
+  Future<void> _reread(String id) async {
+    final walletId = _walletId;
+    final bridge = _bridge;
+    if (walletId == null || bridge == null) return;
+    final epoch = _epoch;
+    try {
+      for (final s in await bridge.payjoinReceiveList(walletId)) {
+        if (s.id == id) _put(epoch, s);
+      }
+    } catch (_) {
+      // The next turn reads it again.
+    }
   }
 
   /// Replace a link nobody paid yet with one for another amount or note,
@@ -286,20 +352,39 @@ class PayjoinReceiver extends ChangeNotifier {
     }
   }
 
-  /// Receive the payer's payment as they signed it, now: the session's loop
-  /// does it at its next turn, after the call it may be in.
+  /// Receive the payer's payment as they signed it, now: an open session's
+  /// loop does it at its next turn, after the call it may be in; an ended
+  /// one that still holds the payment ([payjoinReceiveCanFallBack]) at
+  /// once. Nothing is signed: the payment is the payer's.
   void receiveAsNormal(String id) {
     final s = _sessions[id];
-    if (s == null || !s.state.requestLive) return;
+    if (s == null) return;
+    final open = s.state.requestLive;
+    if (!open && !payjoinReceiveCanFallBack(s)) return;
     _plainWanted.add(id);
     _made.add(id);
     _errors.remove(id);
     notifyListeners();
+    if (!open) {
+      unawaited(_fallbackOnce(id));
+      return;
+    }
     final loop = _loops[id];
     if (loop != null) {
       loop.wake();
     } else {
       _drive(id);
+    }
+  }
+
+  Future<void> _fallbackOnce(String id) async {
+    try {
+      await _fallback(id);
+    } catch (e) {
+      _errors[id] = PayjoinErrors.text(e);
+    } finally {
+      _plainWanted.remove(id);
+      notifyListeners();
     }
   }
 
@@ -351,8 +436,13 @@ class PayjoinReceiver extends ChangeNotifier {
         switch (s.state) {
           case PayjoinReceiveState.waiting:
             final after = await _step(id);
-            // A payment arrived: no pause before answering it.
-            if (after?.state == PayjoinReceiveState.waiting) rest = pollGap;
+            if (after?.state == PayjoinReceiveState.waiting) {
+              // A poll that did not get through: the next tries another
+              // relay, after a pause.
+              if (after?.lastError case final error?) throw _Transient(error);
+              rest = pollGap;
+            }
+          // A payment arrived: no pause before answering it.
           case PayjoinReceiveState.requestReady:
             if (_authorised.contains(id)) {
               final after = await _finish(id);
@@ -386,9 +476,17 @@ class PayjoinReceiver extends ChangeNotifier {
         loop.failures = 0;
         if (_errors.remove(id) != null) notifyListeners();
       } catch (e) {
+        if (PayjoinErrors.hasTag(e, PayjoinErrors.notFound)) {
+          // Forgotten elsewhere: nothing left to drive.
+          _drop(id);
+          return;
+        }
         if (PayjoinErrors.hasTag(e, PayjoinErrors.busy)) {
           rest = busyGap;
         } else {
+          // The state moved under the call (a finish whose checks failed
+          // leaves the session `failed`): read where it stands.
+          if (PayjoinErrors.hasTag(e, PayjoinErrors.state)) await _reread(id);
           loop.failures++;
           rest = backoff(loop.failures);
           _errors[id] = e is _Transient ? e.message : PayjoinErrors.text(e);

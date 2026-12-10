@@ -2745,6 +2745,15 @@ class MockWalletBridge implements WalletBridge {
   /// `request_ready`), counted down.
   int payjoinReceiveFinishFailures = 0;
 
+  /// The next finish finds the proposal fails its checks before signing:
+  /// the session becomes `failed` (`proposal_failed`) and the call answers
+  /// `PAYJOIN_STATE`.
+  bool payjoinReceiveFinishRefuses = false;
+
+  /// The next polls that do not get through (the session unchanged, with
+  /// `last_error`), counted down.
+  int payjoinReceivePollMisses = 0;
+
   /// The engine refuses this wallet kind. The mock's multisig wallets are
   /// refused too.
   bool payjoinReceiveUnsupported = false;
@@ -2813,6 +2822,7 @@ class MockWalletBridge implements WalletBridge {
     String? label,
     DateTime? createdAt,
     String? reasonCode,
+    bool? withPayment,
   }) {
     final r = _newReceive(
       walletId: walletId,
@@ -2820,7 +2830,7 @@ class MockWalletBridge implements WalletBridge {
       label: label,
       createdAt: createdAt,
     );
-    if (state.requestLive || state.isPaid) r.paid();
+    if (withPayment ?? (state.requestLive || state.isPaid)) r.paid();
     r.sentAtSync = syncCount;
     r.state = state;
     if (state == PayjoinReceiveState.completed) r.txid = r.payjoinTxid;
@@ -2896,8 +2906,15 @@ class MockWalletBridge implements WalletBridge {
       {'wallet_id': walletId, 'id': id},
     ));
     final r = _receive(walletId, id);
-    if (r.state == PayjoinReceiveState.waiting) {
-      await Future.delayed(payjoinReceiveRoundDelay);
+    if (!r.busy.add(id)) {
+      throw Exception('${PayjoinErrors.busy}: a round of this session runs');
+    }
+    try {
+      if (r.state == PayjoinReceiveState.waiting) {
+        await Future.delayed(payjoinReceiveRoundDelay);
+      }
+    } finally {
+      r.busy.remove(id);
     }
     if (payjoinReceiveFailingSteps > 0) {
       payjoinReceiveFailingSteps--;
@@ -2911,6 +2928,12 @@ class MockWalletBridge implements WalletBridge {
             ..reasonCode = 'expired';
           break;
         }
+        if (payjoinReceivePollMisses > 0) {
+          payjoinReceivePollMisses--;
+          r.lastError = 'no relay answered';
+          return r.toSession();
+        }
+        r.lastError = null;
         r.rounds++;
         final after = payjoinReceivePayerAfterRounds;
         if (after != null && r.rounds >= after) {
@@ -2945,6 +2968,15 @@ class MockWalletBridge implements WalletBridge {
     if (r.state != PayjoinReceiveState.requestReady) {
       throw Exception('PAYJOIN_STATE: there is no answer to send');
     }
+    if (payjoinReceiveFinishRefuses) {
+      payjoinReceiveFinishRefuses = false;
+      r
+        ..state = PayjoinReceiveState.failed
+        ..reasonCode = 'proposal_failed';
+      throw Exception(
+        'PAYJOIN_STATE: the proposal no longer passes the checks',
+      );
+    }
     if (payjoinReceiveFinishFailures > 0) {
       payjoinReceiveFinishFailures--;
       r.lastError = 'the directory did not take the answer';
@@ -2965,7 +2997,8 @@ class MockWalletBridge implements WalletBridge {
     ));
     final r = _receive(walletId, id);
     await Future.delayed(const Duration(milliseconds: 300));
-    if (!r.state.requestLive) {
+    final s = r.toSession();
+    if (!r.state.requestLive && !payjoinReceiveCanFallBack(s)) {
       throw Exception('PAYJOIN_STATE: there is no payment to broadcast');
     }
     r
@@ -2990,6 +3023,9 @@ class MockWalletBridge implements WalletBridge {
       {'wallet_id': walletId, 'id': id},
     ));
     final r = _receive(walletId, id);
+    if (r.busy.isNotEmpty) {
+      throw Exception('${PayjoinErrors.busy}: a round of this session runs');
+    }
     if (r.state.requestLive) {
       throw Exception(
         'PAYJOIN_STATE: a payment to this wallet is in the session',
@@ -3683,6 +3719,9 @@ class _MockReceive {
   final bool canContribute;
 
   PayjoinReceiveState state = PayjoinReceiveState.waiting;
+
+  /// A round of this session is running (`PAYJOIN_BUSY` for the others).
+  final Set<String> busy = {};
   int rounds = 0;
   bool hasPayment = false;
   int sentAtSync = 0;
@@ -3774,11 +3813,8 @@ class _MockReceive {
     endpoint: 'https://payjo.in',
     canContribute: canContribute,
     originalTxid: hasPayment ? originalTxid : null,
-    receivedSats: state.isPaid
-        ? (state == PayjoinReceiveState.completed
-              ? proposal.receiveSats
-              : paidSats)
-        : null,
+    // What the payer's payment pays this wallet, once it came.
+    receivedSats: hasPayment ? paidSats : null,
     original: hasPayment ? original : null,
     proposal: hasPayment && state != PayjoinReceiveState.paidOriginal
         ? proposal

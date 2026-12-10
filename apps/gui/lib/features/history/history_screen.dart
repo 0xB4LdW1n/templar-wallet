@@ -2107,7 +2107,8 @@ class _PayjoinReceiveSection extends StatelessWidget {
         const SizedBox(height: AppSpacing.sm),
         KvRow(
           label: 'Received',
-          value: coin(session.receivedSats ?? proposal.receiveSats),
+          // What the wallet gained: the coin added comes back whole.
+          value: coin(proposal.receiveSats),
           divider: true,
         ),
         if (added != null)

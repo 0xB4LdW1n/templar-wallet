@@ -152,6 +152,9 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
     try {
       await _receiver.cancel(s.id);
     } catch (e) {
+      // A payment came in the last poll: the status line says so, and it
+      // is answered — nothing went wrong.
+      if (PayjoinErrors.hasTag(e, PayjoinErrors.state)) return;
       if (mounted) setState(() => _error = PayjoinErrors.text(e));
     }
   }
@@ -233,9 +236,10 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
     final session = supported ? _receiver.shownOf(widget.walletId) : null;
     final open = session != null && session.state.isOpen;
     final on = _starting || open;
+    final cancelling = _receiver.cancellingIn(widget.walletId);
 
     final ValueChanged<bool>? onChanged;
-    if (!supported || _starting) {
+    if (!supported || _starting || cancelling) {
       onChanged = null;
     } else if (session != null && session.state.requestLive) {
       // A payment is in it: it cannot be dropped now.
@@ -251,6 +255,8 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
         Text(_unsupported, style: caption)
       else if (_starting)
         Text('Making the payjoin link…', style: caption)
+      else if (cancelling)
+        Text('Cancelling the payjoin link…', style: caption)
       else if (session != null)
         ..._sessionLines(context, session),
       if (_error case final error?)
@@ -344,10 +350,16 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
         ),
       ),
     );
-    final error = _receiver.errorOf(session.id);
-    final retrying = error == null
+    // A call that failed, or a round that did not get through (the engine's
+    // `last_error`): the loop tries again by itself.
+    final error = _receiver.errorOf(session.id) ?? session.lastError;
+    final retrying = error == null || error.isEmpty
         ? null
-        : Text('$error · trying again', style: caption);
+        : Text(
+            '${error[0].toUpperCase()}${error.substring(1)} · trying again',
+            style: caption,
+          );
+    final plain = _receiver.receivingAsNormal(session.id);
 
     switch (session.state) {
       case PayjoinReceiveState.waiting:
@@ -436,7 +448,6 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
           ?retrying,
         ];
       case PayjoinReceiveState.proposalSent:
-        final plain = _receiver.receivingAsNormal(session.id);
         return [
           status(plain ? 'Receiving it as a normal payment…' : words),
           Text(
@@ -459,7 +470,9 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
         ];
       case PayjoinReceiveState.completed:
         final p = session.proposal;
-        final received = session.receivedSats ?? p?.receiveSats;
+        // What the wallet gained: the payment less the fee share (the coin
+        // added comes back whole).
+        final received = p?.receiveSats ?? session.receivedSats;
         final coin = p?.contributed;
         return [
           status(words, wait: false),
@@ -490,6 +503,36 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
         ];
       case PayjoinReceiveState.expired:
       case PayjoinReceiveState.failed:
+        // The payer's payment passed the checks and is still held: it can
+        // come in the normal way. Nothing to sign — it is the payer's.
+        final held = payjoinReceiveCanFallBack(session);
+        final why = payjoinReceiveReason(session);
+        return [
+          if (plain)
+            status('Receiving it as a normal payment…')
+          else
+            status(words, wait: false),
+          if (why != null && session.state == PayjoinReceiveState.expired)
+            Text(why, style: caption),
+          if (held && !plain) ...[
+            Text(
+              'The payer\'s payment can still come in as a normal one',
+              style: caption,
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: SecondaryButton(
+                label: 'Receive as a normal payment',
+                dense: !AppLayout.isPhone(context),
+                isFullWidth: AppLayout.isPhone(context),
+                onPressed: () => _receiver.receiveAsNormal(session.id),
+              ),
+            ),
+          ],
+          if (_receiver.errorOf(session.id) case final e?)
+            Text(e, style: AppTypography.caption.copyWith(color: s.danger)),
+        ];
       case PayjoinReceiveState.unknown:
         return [status(words, wait: false)];
     }
