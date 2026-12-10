@@ -181,6 +181,7 @@ class AppState extends ChangeNotifier {
   static const _kLiquidDexEnabled = 'pref_advanced_liquiddex_enabled';
   static const _kPegEnabled = 'pref_advanced_peg_enabled';
   static const _kLoansEnabled = 'pref_advanced_loans_enabled';
+  static const _kPayjoinEnabled = 'pref_payjoin_enabled';
   static const _kBtcExplorerDefault = 'https://mempool.space/testnet';
   static const _kLiquidExplorerDefault =
       'https://blockstream.info/liquidtestnet';
@@ -245,6 +246,21 @@ class AppState extends ChangeNotifier {
   bool _loansEnabled = false;
   bool get loansEnabled => _loansEnabled;
 
+  /// Payjoin on payment links that ask for it (Settings › Network ›
+  /// Privacy). On in a fresh install: it changes nothing until a link
+  /// carries a payjoin endpoint, and the payment goes out either way. Off,
+  /// such links are paid as normal payments and Review shows no Payjoin row.
+  bool _payjoinEnabled = true;
+  bool get payjoinEnabled => _payjoinEnabled;
+
+  Future<void> setPayjoinEnabled(bool value) async {
+    if (_payjoinEnabled == value) return;
+    _payjoinEnabled = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kPayjoinEnabled, value);
+  }
+
   Future<void> setLiquidDexEnabled(bool value) async {
     if (_liquidDexEnabled == value) return;
     _liquidDexEnabled = value;
@@ -293,6 +309,7 @@ class AppState extends ChangeNotifier {
     _liquidDexEnabled = prefs.getBool(_kLiquidDexEnabled) ?? false;
     _pegEnabled = prefs.getBool(_kPegEnabled) ?? false;
     _loansEnabled = prefs.getBool(_kLoansEnabled) ?? false;
+    _payjoinEnabled = prefs.getBool(_kPayjoinEnabled) ?? true;
     // Keep the price feed aligned with the saved currency.
     PriceService.instance.setCurrency(_fiatCurrency);
     notifyListeners();

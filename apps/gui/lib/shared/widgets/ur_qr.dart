@@ -36,6 +36,12 @@ bool get cameraScanSupported =>
 @visibleForTesting
 bool? debugCameraScanSupportedOverride;
 
+/// Test seam: answers [showUrScannerDialog] in place of the camera while
+/// set, so a widget test can hand a screen what a scan would read.
+@visibleForTesting
+Future<UrScanOutcome?> Function({required bool expectPsbt})?
+debugUrScanOverride;
+
 /// Cycles through UR fragments as a QR animation (~6 fps). A single fragment
 /// renders as a static QR.
 ///
@@ -202,6 +208,8 @@ Future<UrScanOutcome?> showUrScannerDialog(
   required bool expectPsbt,
   String? title,
 }) async {
+  final override = debugUrScanOverride;
+  if (override != null) return override(expectPsbt: expectPsbt);
   if (!cameraScanSupported) {
     await showCameraUnsupportedDialog(context);
     return null;

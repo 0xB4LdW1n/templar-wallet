@@ -420,7 +420,29 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
     // GlobalObjectKey: "Multiple widgets used the same GlobalKey". So a tap
     // that lands mid-transition waits for it to end.
     await _untilRouteSettled();
-    if (mounted) context.go(AppRoutes.dashboard);
+    if (!mounted) return;
+    // A payjoin left under way — the app closed mid-wait, or a second
+    // signature still to make — is where the wallet opens: on it.
+    final payjoin = await _openPayjoin(wallet.id);
+    if (!mounted) return;
+    context.go(
+      payjoin == null
+          ? AppRoutes.dashboard
+          : '${AppRoutes.send}?payjoin=$payjoin',
+    );
+  }
+
+  /// The newest payjoin of [walletId] still under way, or null. Best
+  /// effort: an engine without payjoin, or one that cannot answer now, opens
+  /// the wallet as always. A watch-only wallet has none (it cannot sign).
+  Future<String?> _openPayjoin(String walletId) async {
+    if (context.read<AppState>().isActiveWalletWatchOnly) return null;
+    try {
+      final sessions = await _bridge.payjoinList(walletId);
+      return sessions.where((p) => p.state.isOpen).firstOrNull?.id;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _untilRouteSettled() async {

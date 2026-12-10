@@ -21,7 +21,9 @@ import '../hardware/ledger_connect_dialog.dart';
 import '../hardware/ledger_signing_dialog.dart';
 import '../psbt/cosign_handoff.dart';
 import '../psbt/cosign_view.dart';
+import 'models/payjoin.dart';
 import 'own_address_dialog.dart';
+import 'payjoin_send_dialog.dart';
 import '../utxos/models/utxo.dart';
 import '../../services/asset_registry_service.dart';
 import '../../services/price_service.dart';
@@ -33,6 +35,7 @@ import '../../shared/widgets/chain_switch.dart';
 import '../../shared/widgets/code_box.dart';
 import '../../shared/widgets/app_dialog.dart';
 import '../../shared/widgets/hybrid_kit.dart';
+import '../../shared/widgets/list_rows.dart';
 import '../../shared/widgets/live_edge.dart';
 import '../../shared/widgets/app_password_gate.dart';
 import '../../shared/widgets/page_header.dart';
@@ -97,6 +100,18 @@ class _OutputDraft {
   int? flipSats;
   String? flipText;
 
+  /// The payment link this row was filled from, whole, and what the engine
+  /// read in it. Dropped the moment the address is edited: a link speaks
+  /// for its own address only. A payjoin starts from [link] as it was
+  /// pasted or scanned, never from a copy rebuilt here.
+  String? link;
+  PaymentLink? linkInfo;
+
+  void dropLink() {
+    link = null;
+    linkInfo = null;
+  }
+
   void dispose() {
     addressCtrl.dispose();
     amountCtrl.dispose();
@@ -104,10 +119,23 @@ class _OutputDraft {
 }
 
 class SendScreen extends StatefulWidget {
-  const SendScreen({super.key, this.startInCosign = false, this.bridge});
+  const SendScreen({
+    super.key,
+    this.startInCosign = false,
+    this.bridge,
+    this.payjoinId,
+    this.now,
+  });
 
   /// Open directly in co-sign mode (used by the legacy /cosign deep link).
   final bool startInCosign;
+
+  /// Open the payjoin with this id where it stands: the wallet was opened
+  /// with one under way.
+  final String? payjoinId;
+
+  /// Test seam: the clock a payjoin's one-minute wait is read on.
+  final DateTime Function()? now;
 
   /// Test seam. Null in the app, where the global engine is used; a widget
   /// test hands in a stub so the wizard can be pumped without the native
@@ -171,11 +199,21 @@ class _SendScreenState extends State<SendScreen> {
   /// copy the artifact out instead of losing the collected signatures.
   (String, String)? _failedBroadcast;
 
+  // Payjoin
+  /// The per-payment switch on Review's Payjoin row: on by default.
+  bool _payjoinWanted = true;
+
+  /// This wallet's payjoins still under way (the banner on Compose).
+  List<PayjoinSession> _openPayjoins = const [];
+
+  DateTime Function() get _now => widget.now ?? DateTime.now;
+
   @override
   void initState() {
     super.initState();
     BackHandler.instance.push(_systemBack);
     _loadAssets();
+    _loadPayjoins(resumeId: widget.payjoinId);
     // The amount field can be typed in fiat; make sure a price is there by
     // the time the user reaches it, and follow it while the screen is up.
     PriceService.instance
@@ -446,6 +484,80 @@ class _SendScreenState extends State<SendScreen> {
       ? _selectedUtxos.map((u) => u.outpoint).toList()
       : null;
 
+  // ── payjoin ─────────────────────────────────────────────────────────────────
+
+  /// What the link a row was filled from says about payjoin, for the
+  /// payment as it stands on Compose.
+  PayjoinCheck _payjoinCheckOf(_OutputDraft o) {
+    final link = o.linkInfo;
+    if (link == null || !_isBtc) return PayjoinCheck.none;
+    return PayjoinCheck.of(
+      link: link,
+      enabled: context.read<AppState>().payjoinEnabled,
+      recipients: _outputs.length,
+      address: o.addressCtrl.text.trim(),
+      amountSats: _amountSatsOf(o),
+      sendMax: o.sendMax,
+      now: _now(),
+    );
+  }
+
+  /// The row a payjoin can ride on — the only recipient, filled from a
+  /// payjoin link it still matches — or null.
+  _OutputDraft? get _payjoinRow {
+    if (_outputs.length != 1) return null;
+    final o = _outputs.single;
+    return _payjoinCheckOf(o).usable ? o : null;
+  }
+
+  /// This payment goes through payjoin: it can, and Review's switch is on.
+  bool get _payjoinActive => _payjoinRow != null && _payjoinWanted;
+
+  /// The coins Review showed, pinned, so the payment signed is the payment
+  /// reviewed. Null: the engine picks (it showed none).
+  List<String>? _payjoinUtxos(TxPreview preview) {
+    final picked = _spendOutpoints;
+    if (picked != null) return picked;
+    final shown = [
+      for (final i in preview.inputs)
+        if (i.outpoint != null) i.outpoint!,
+    ];
+    return shown.isEmpty ? null : shown;
+  }
+
+  /// This wallet's payjoins still under way: the one [resumeId] names opens
+  /// at once, the others are offered on Compose. Best effort: an engine
+  /// without payjoin has none.
+  Future<void> _loadPayjoins({String? resumeId}) async {
+    final List<PayjoinSession> open;
+    try {
+      open = [
+        for (final p in await _bridge.payjoinList(_walletId))
+          if (p.state.isOpen) p,
+      ];
+    } catch (_) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _openPayjoins = open);
+    final resume = open.where((p) => p.id == resumeId).firstOrNull;
+    if (resume != null) await _resumePayjoin(resume);
+  }
+
+  Future<void> _resumePayjoin(PayjoinSession session) async {
+    await showPayjoinSendDialog(
+      context,
+      bridge: _bridge,
+      walletId: _walletId,
+      signer: _payjoinSigner(_walletId),
+      resume: session,
+      now: _now,
+      onBroadcast: (_) => _syncAfterBroadcast(),
+      onViewInActivity: _viewInActivity,
+    );
+    if (mounted) await _loadPayjoins();
+  }
+
   String _fmtAmount(int sats) {
     if (_isBtcLike) {
       return '${(sats / 1e8).toStringAsFixed(8)} ${_selectedAsset?.ticker ?? 'BTC'}';
@@ -528,6 +640,7 @@ class _SendScreenState extends State<SendScreen> {
       _error = null;
       _failedBroadcast = null;
       _utxos = [];
+      _payjoinWanted = true;
     });
   }
 
@@ -553,6 +666,9 @@ class _SendScreenState extends State<SendScreen> {
         assetId: asset.assetId,
         feeRate: _isBtc ? _feeRate : 0.1,
         utxos: _spendOutpoints,
+        // A payjoin link: the preview also says how much the fee may grow
+        // if the receiver joins (Review's Payjoin row).
+        payjoinUri: _payjoinRow?.link,
       );
       if (mounted) {
         setState(() {
@@ -604,6 +720,13 @@ class _SendScreenState extends State<SendScreen> {
     final asset = _selectedAsset;
     final preview = _preview;
     if (specs == null || asset == null || preview == null) return;
+
+    // A payjoin is its own flow, start to end: its dialog shows each step,
+    // both signatures and the wait between them.
+    if (_isBtc && _payjoinActive) {
+      await _doSendPayjoin(specs, preview);
+      return;
+    }
 
     // The two-phase path opens with its own summary of the built PSBT — the
     // same numbers, plus the QR and the signature state. Showing the confirm
@@ -661,6 +784,9 @@ class _SendScreenState extends State<SendScreen> {
       : _isAirgapWallet
       ? 'Export PSBT'
       : _isMultisigWallet
+      ? 'Sign'
+      // A payjoin is signed twice: the first signature sends nothing.
+      : _payjoinActive && _isBtc
       ? 'Sign'
       : 'Sign and send';
 
@@ -780,6 +906,236 @@ class _SendScreenState extends State<SendScreen> {
         });
       }
     }
+  }
+
+  /// A payjoin send (BIP 77), every wallet kind. The dialog drives the
+  /// steps; how this wallet signs — twice — is [_payjoinSigner]'s.
+  Future<void> _doSendPayjoin(
+    List<TxOutputSpec> specs,
+    TxPreview preview,
+  ) async {
+    final o = _payjoinRow;
+    final link = o?.link;
+    final sats = o == null ? null : _amountSatsOf(o);
+    if (o == null || link == null || sats == null) return;
+    if (_isHardwareWallet) {
+      if (!await _ensureDeviceConnected()) return;
+      if (!mounted) return;
+    }
+    final walletId = _walletId;
+    final utxos = _payjoinUtxos(preview);
+    setState(() {
+      _error = null;
+      _sending = true;
+    });
+    final result = await showPayjoinSendDialog(
+      context,
+      bridge: _bridge,
+      walletId: walletId,
+      signer: _payjoinSigner(walletId, specs: specs, utxos: utxos),
+      start: PayjoinStartRequest(
+        uri: link,
+        feeRate: _feeRate,
+        amountSats: sats,
+        utxos: utxos,
+      ),
+      now: _now,
+      onBroadcast: (_) => _syncAfterBroadcast(),
+      onViewInActivity: _viewInActivity,
+    );
+    if (!mounted) return;
+    setState(() => _sending = false);
+    // Null: nothing was handed to the receiver, Review stays as it was.
+    if (result == null) return;
+    // Sent, or left for later: either way this payment is no longer a
+    // draft.
+    _resetWizard();
+    await _loadPayjoins();
+  }
+
+  /// How this wallet makes the two signatures of a payjoin. [specs] and
+  /// [utxos] describe the payment as reviewed; a resumed session never
+  /// signs it again.
+  PayjoinSigner _payjoinSigner(
+    String walletId, {
+    List<TxOutputSpec>? specs,
+    List<String>? utxos,
+  }) {
+    final assetId = _selectedAsset?.assetId ?? 'BTC';
+    List<TxOutputSpec> payment() =>
+        specs ?? (throw StateError('No payment to sign'));
+    Future<String> unsigned() => _bridge.buildUnsignedPsbt(
+      walletId: walletId,
+      outputs: payment(),
+      feeRate: _feeRate,
+      assetId: assetId,
+      utxos: utxos,
+    );
+    if (_isHardwareWallet) {
+      return PayjoinSigner.external(
+        kind: PayjoinSignerKind.device,
+        signOriginal: () => showLedgerSigningDialog(
+          context,
+          verifyTask: () => _bridge.verifyHwAddress(walletId),
+          verifyAddress: () async =>
+              (await _bridge.generateReceiveAddress(walletId, 'BTC')).address,
+          task: () => _bridge.signTransactionHw(
+            walletId: walletId,
+            outputs: payment(),
+            assetId: assetId,
+            feeRate: _feeRate,
+            utxos: utxos,
+          ),
+          formatError: _friendlyHwError,
+          signOnly: true,
+          approveLabel: 'Approve on the device · 1 of 2',
+        ),
+        signProposal: _signProposalOnDevice,
+      );
+    }
+    if (_isAirgapWallet) {
+      return PayjoinSigner.external(
+        kind: PayjoinSignerKind.airgap,
+        signOriginal: () async {
+          final psbt = await unsigned();
+          if (!mounted) return null;
+          return _payjoinHandoff(psbt, first: true);
+        },
+        signProposal: (psbt) => _payjoinHandoff(psbt, first: false),
+      );
+    }
+    if (_isMultisigWallet) {
+      return PayjoinSigner.external(
+        kind: PayjoinSignerKind.multisig,
+        signOriginal: () async {
+          final psbt = await unsigned();
+          if (!mounted) return null;
+          return _payjoinQuorum(walletId, psbt, first: true);
+        },
+        signProposal: (psbt) => _payjoinQuorum(walletId, psbt, first: false),
+      );
+    }
+    return const PayjoinSigner.software();
+  }
+
+  /// The device's second approval: the receiver's proposal. The device may
+  /// have been unplugged since the first (a session picked up after a
+  /// restart), so it is asked for again when it is not known to be there.
+  Future<String?> _signProposalOnDevice(String proposalPsbt) async {
+    final app = context.read<AppState>();
+    var fingerprint = fingerprintFromTypeLabel(app.activeWalletType);
+    if (fingerprint == null || app.hwWatchOnly) {
+      final device = await showHwDevicePickerDialog(
+        context,
+        expectedFingerprint: fingerprint,
+        title: 'Connect your device to sign again',
+        confirmLabel: 'Continue',
+      );
+      if (device == null || !mounted) return null;
+      fingerprint = device.fingerprint;
+    }
+    if (!mounted) return null;
+    final fp = fingerprint;
+    return showLedgerSigningDialog(
+      context,
+      task: () => _bridge.signPsbtHw(fp, proposalPsbt),
+      formatError: _friendlyHwError,
+      signOnly: true,
+      approveLabel: 'Approve on the device · 2 of 2',
+    );
+  }
+
+  /// This wallet's key behind the password gate, then — when the policy
+  /// needs more — the co-signers through the hand-off sheet. The payment
+  /// goes to the receiver only once the quorum has signed it, and so does
+  /// the proposal to the network.
+  Future<String?> _payjoinQuorum(
+    String walletId,
+    String psbt, {
+    required bool first,
+  }) async {
+    final ok = await showSpendPasswordGate(
+      context,
+      message: first
+          ? 'Templar is about to sign this payment with this wallet\'s '
+                'key. It goes to the receiver once the quorum has signed; you '
+                'sign once more after they answer.'
+          : 'Templar is about to sign the receiver\'s proposal with this '
+                'wallet\'s key: your payment, with their coin added. It is '
+                'sent once the quorum has signed.',
+    );
+    if (!ok || !mounted) return null;
+    final signed = await _bridge.signPsbt(walletId, psbt);
+    final inspection = await _bridge.inspectPsbt(signed);
+    final needed = inspection.sigsRequired;
+    if (inspection.finalized ||
+        (needed != null && inspection.sigsPresent >= needed)) {
+      return signed;
+    }
+    if (!mounted) return null;
+    return _payjoinHandoff(
+      signed,
+      first: first,
+      have: inspection.sigsPresent,
+      needed: needed,
+    );
+  }
+
+  /// The QR round trip (air-gap) or the co-signers' (multisig, with [have]
+  /// of [needed]) for one of a payjoin's two signatures. Null when the sheet
+  /// was closed without a signed copy.
+  Future<String?> _payjoinHandoff(
+    String psbt, {
+    required bool first,
+    int? have,
+    int? needed,
+  }) {
+    final done = Completer<String?>();
+    final quorum = needed != null;
+    final what = first
+        ? 'the payment as you reviewed it'
+        : 'the receiver\'s proposal: your payment, with their coin added';
+    showAppDialog<void>(
+      context,
+      builder: (ctx) => PsbtHandoffSheet(
+        unsignedPsbt: psbt,
+        bridge: _bridge,
+        title: quorum
+            ? 'Co-signatures needed'
+            : first
+            ? 'Sign the payment'
+            : 'Sign the proposal',
+        progressNote: quorum
+            ? '$have of $needed signatures. The quorum signs $what'
+                  '${first ? ' before it goes to the receiver' : ' before it is sent'}; '
+                  'nothing is broadcast yet.'
+            : null,
+        exportEyebrow: quorum
+            ? 'Hand it to your co-signers'
+            : 'Export the transaction',
+        intro: quorum
+            ? 'Send them this PSBT — by QR, clipboard or file. Each one '
+                  'loads it under Send › Cosign a transaction, signs, and '
+                  'returns it.'
+            : 'Scan this QR with your signer — it carries $what. Copy or '
+                  'save the file instead if your signer takes one.',
+        quorumHave: have,
+        quorumNeeded: needed,
+        finishLabel: first ? 'Review and hand over' : 'Review and send',
+        confirmLabel: first ? 'Hand to the receiver' : 'Send',
+        onBroadcast: (signed) {
+          Navigator.of(ctx).pop();
+          if (!done.isCompleted) done.complete(signed);
+        },
+      ),
+    ).then((_) {
+      if (!done.isCompleted) done.complete(null);
+    });
+    return done.future;
+  }
+
+  void _viewInActivity(String txid) {
+    if (mounted) context.go('${AppRoutes.history}?tx=$txid');
   }
 
   /// Make sure the wallet's own device is plugged in and unlocked before
@@ -1134,10 +1490,20 @@ class _SendScreenState extends State<SendScreen> {
   }
 
   void _showSuccess(String txid) {
-    // The wallet is stale the instant a broadcast succeeds — balances read
-    // wrong and the spent UTXOs could be re-selected on the next send. Kick
-    // off a background sync on the shell's footer/bumpSync path; a failure is
-    // tolerated (the footer shows the sync state).
+    _syncAfterBroadcast();
+
+    // Capture before the reset wipes it — the recap needs the preview data.
+    final preview = _preview;
+    _showSuccessDialog(txid, preview);
+    _resetWizard();
+  }
+
+  /// The wallet is stale the instant a broadcast succeeds — balances read
+  /// wrong and the spent UTXOs could be re-selected on the next send. Kick
+  /// off a background sync on the shell's footer/bumpSync path; a failure is
+  /// tolerated (the footer shows the sync state).
+  void _syncAfterBroadcast() {
+    if (!mounted) return;
     final appState = context.read<AppState>();
     final syncWalletId = appState.activeWalletId;
     if (syncWalletId != null) {
@@ -1153,9 +1519,9 @@ class _SendScreenState extends State<SendScreen> {
             }),
       );
     }
+  }
 
-    // Capture before the reset wipes it — the recap needs the preview data.
-    final preview = _preview;
+  void _showSuccessDialog(String txid, TxPreview? preview) {
     if (preview != null) {
       showTxSuccessDialog(
         context,
@@ -1188,7 +1554,6 @@ class _SendScreenState extends State<SendScreen> {
         ),
       );
     }
-    _resetWizard();
   }
 
   // ── build ───────────────────────────────────────────────────────────────────
@@ -1306,6 +1671,32 @@ class _SendScreenState extends State<SendScreen> {
     ),
   );
 
+  /// A payjoin of this wallet still under way, and the way back to it.
+  Widget _payjoinBanner(PayjoinSession p) {
+    final where = switch (p.state) {
+      PayjoinState.proposalReady => 'the receiver answered: sign again',
+      PayjoinState.failed ||
+      PayjoinState.expired => 'it goes out as you signed it',
+      _ => 'waiting for the receiver',
+    };
+    final to = p.address.length > 20
+        ? '${p.address.substring(0, 12)}…${p.address.substring(p.address.length - 6)}'
+        : p.address;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+      child: InfoBanner(
+        title: 'A payjoin is under way',
+        message:
+            'Payjoin · ${PriceService.formatUnit(p.amountSats, sat: context.read<AppState>().useSats)} '
+            'to $to · $where',
+        action: SecondaryButton(
+          label: 'Continue',
+          onPressed: _sending ? null : () => _resumePayjoin(p),
+        ),
+      ),
+    );
+  }
+
   // ── Cosign ──────────────────────────────────────────────────────────────────
 
   /// What the co-sign mode is called. One name on every wallet and both
@@ -1386,6 +1777,7 @@ class _SendScreenState extends State<SendScreen> {
           actions: [cosignLink, ?chainSwitch],
         ),
       if (watchOnly) _watchOnlyBanner(),
+      for (final p in _openPayjoins) _payjoinBanner(p),
       if (_loadingAssets)
         const Padding(
           padding: EdgeInsets.all(AppSpacing.xxl),
@@ -1527,10 +1919,25 @@ class _SendScreenState extends State<SendScreen> {
             // through the paste button) resolves to address + amount on the
             // spot. Setting the controller does not re-enter onChanged, so
             // this runs once: after it the field holds a bare address.
-            onChanged: (v) => PaymentUri.isPaymentUri(v)
-                ? _applyAddressInput(i, v)
-                : setState(() {}),
+            onChanged: (v) {
+              if (PaymentUri.isPaymentUri(v)) return _applyAddressInput(i, v);
+              setState(() {
+                // Edited away from the link's address: the link — and its
+                // payjoin — no longer applies.
+                if (o.linkInfo case final link? when v.trim() != link.address) {
+                  o.dropLink();
+                }
+              });
+            },
           ),
+          // What the link's payjoin will do with this payment — or why not.
+          if (_payjoinCheckOf(o).line case final line?) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              line,
+              style: AppTypography.caption.copyWith(color: s.inkSecondary),
+            ),
+          ],
           if (phone) ...[
             const SizedBox(height: AppSpacing.sm),
             Align(
@@ -1890,8 +2297,9 @@ class _SendScreenState extends State<SendScreen> {
               maxHeight: phone ? double.infinity : 420,
               onToggle: (i) {
                 // Frozen coins are listed so the total adds up, but are never
-                // spent (CLAUDE.md rule 3).
-                if (_utxos[i].isFrozen) return;
+                // spent (CLAUDE.md rule 3); nor is a coin an open payjoin
+                // holds.
+                if (_utxos[i].isFrozen || _utxos[i].reserved) return;
                 setState(
                   () => _utxos[i] = _utxos[i].copyWith(
                     isSelected: !_utxos[i].isSelected,
@@ -2142,10 +2550,24 @@ class _SendScreenState extends State<SendScreen> {
           isBtcLike: _isBtcLike,
           ticker: _selectedAsset?.ticker ?? 'BTC',
           liquid: !_isBtc,
+          payjoin: _isBtc && _payjoinActive,
         ),
       ),
       const SizedBox(height: AppSpacing.lg),
-      _ReviewSummary(preview: preview, isBtc: _isBtc),
+      _ReviewSummary(
+        preview: preview,
+        isBtc: _isBtc,
+        payjoin: _isBtc && _payjoinRow != null
+            ? _PayjoinRow(
+                on: _payjoinWanted,
+                allowanceSats: preview.payjoinFeeAllowanceSats,
+                deviceAsksTwice: _isHardwareWallet,
+                onChanged: _sending
+                    ? null
+                    : (v) => setState(() => _payjoinWanted = v),
+              )
+            : null,
+      ),
     ];
   }
 
@@ -2208,6 +2630,7 @@ class _SendScreenState extends State<SendScreen> {
     final o = _outputs[i];
     final req = PaymentUri.parse(text);
     setState(() {
+      o.dropLink();
       if (req == null) {
         o.addressCtrl.text = text.trim();
         return;
@@ -2218,6 +2641,33 @@ class _SendScreenState extends State<SendScreen> {
         o.fiatInput = false;
         o.amountCtrl.text = AmountUnits.coinText(sats);
       }
+    });
+    // A bitcoin: link can carry more than the address and the amount — a
+    // payjoin endpoint above all. The engine reads it whole, the way it
+    // will when the payment starts, and the row keeps the link as it came.
+    final raw = text.trim();
+    if (req != null &&
+        raw.toLowerCase().startsWith('${PaymentUri.bitcoinScheme}:')) {
+      unawaited(_readLink(o, raw));
+    }
+  }
+
+  /// The engine's reading of a bitcoin: link, kept on its row while the row
+  /// still pays the link's address. An engine that cannot read it leaves
+  /// the row a plain payment, as before.
+  Future<void> _readLink(_OutputDraft o, String raw) async {
+    final PaymentLink link;
+    try {
+      link = await _bridge.parseBitcoinUri(raw);
+    } catch (_) {
+      return;
+    }
+    if (!mounted || !_outputs.contains(o)) return;
+    if (o.addressCtrl.text.trim() != link.address) return;
+    setState(() {
+      o.link = raw;
+      o.linkInfo = link;
+      _payjoinWanted = true;
     });
   }
 
@@ -2253,7 +2703,11 @@ class _SendScreenState extends State<SendScreen> {
       useSats: context.read<AppState>().useSats,
     );
     if (address == null || !mounted) return;
-    setState(() => _outputs[i].addressCtrl.text = address);
+    setState(() {
+      _outputs[i]
+        ..addressCtrl.text = address
+        ..dropLink();
+    });
   }
 
   /// Phone: the address field keeps its whole width for the address and the
@@ -2573,12 +3027,17 @@ class _TxDiagram extends StatelessWidget {
     required this.isBtcLike,
     required this.ticker,
     required this.liquid,
+    this.payjoin = false,
   });
 
   final TxPreview preview;
   final bool isBtcLike;
   final String ticker;
   final bool liquid;
+
+  /// A payjoin: the receiver's coin, which joins after the payment is
+  /// signed, keeps its place among the inputs — dashed, not yet there.
+  final bool payjoin;
 
   String _fmt(int sats) {
     if (isBtcLike) return '${(sats / 1e8).toStringAsFixed(8)} $ticker';
@@ -2612,6 +3071,15 @@ class _TxDiagram extends StatelessWidget {
                 title: i.address,
                 amount: _fmt(i.amountSats),
               ),
+            if (payjoin)
+              const TxFlowEntry(
+                role: TxFlowRole.input,
+                tag: 'Receiver',
+                title: 'The receiver\'s coin',
+                amount: 'Joins after you sign',
+                mono: false,
+                placeholder: true,
+              ),
           ],
     outputs: [
       for (final o in preview.outputs)
@@ -2635,9 +3103,16 @@ class _TxDiagram extends StatelessWidget {
 /// The figures under the flow, one per row: amount, fee and its rate, size,
 /// the confirmation target, and the total set apart under a hairline.
 class _ReviewSummary extends StatelessWidget {
-  const _ReviewSummary({required this.preview, required this.isBtc});
+  const _ReviewSummary({
+    required this.preview,
+    required this.isBtc,
+    this.payjoin,
+  });
   final TxPreview preview;
   final bool isBtc;
+
+  /// The Payjoin row, when the payment's link asks for one.
+  final Widget? payjoin;
 
   /// The same thresholds as the fee presets: a target, not a promise.
   String get _eta {
@@ -2654,6 +3129,12 @@ class _ReviewSummary extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (payjoin != null) ...[
+            payjoin!,
+            const SizedBox(height: AppSpacing.sm),
+            Divider(height: 1, thickness: 1, color: s.edge),
+            const SizedBox(height: AppSpacing.sm),
+          ],
           _SummaryRow(label: 'Amount', value: preview.amountDisplay),
           _SummaryRow(
             label: 'Fee',
@@ -2670,6 +3151,68 @@ class _ReviewSummary extends StatelessWidget {
           _SummaryRow(label: 'Total', value: preview.totalDisplay, total: true),
         ],
       ),
+    );
+  }
+}
+
+/// Review's Payjoin row: the per-payment switch and what payjoin does to
+/// this payment — the receiver's coin, how much the fee may grow, and on a
+/// device, that it asks twice.
+class _PayjoinRow extends StatelessWidget {
+  const _PayjoinRow({
+    required this.on,
+    required this.allowanceSats,
+    required this.deviceAsksTwice,
+    required this.onChanged,
+  });
+
+  final bool on;
+
+  /// From the engine; null when it did not say.
+  final int? allowanceSats;
+  final bool deviceAsksTwice;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScheme.of(context);
+    final caption = AppTypography.caption.copyWith(color: s.inkSecondary);
+    final allowance = allowanceSats;
+    final facts = on
+        ? [
+            'The receiver can add one of their coins',
+            if (allowance != null)
+              'if they join: fee up to +${_groupDigits(allowance)} sats',
+          ].join(' · ')
+        : 'Off for this payment · paid as a normal payment';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 40),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Payjoin',
+                  style: AppTypography.label.copyWith(color: s.inkSecondary),
+                ),
+              ),
+              ListSwitch(
+                value: on,
+                onChanged: onChanged,
+                semanticLabel: 'Payjoin for this payment',
+              ),
+            ],
+          ),
+        ),
+        Text(facts, style: caption),
+        if (on && deviceAsksTwice) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Text('Your device asks twice', style: caption),
+        ],
+      ],
     );
   }
 }
