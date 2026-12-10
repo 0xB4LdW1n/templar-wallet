@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../app/app_state.dart';
 import '../../app/routes.dart';
+import '../../app/shell.dart' show applyWalletSync;
 import '../../app/back_handler.dart';
 import '../../bridge/bridge_provider.dart';
 import '../../bridge/wallet_bridge.dart';
@@ -1531,7 +1532,7 @@ class _SendScreenState extends State<SendScreen> {
       unawaited(
         _bridge
             .syncWallet(syncWalletId)
-            .then(appState.applySyncOutcomes)
+            .then((o) => applyWalletSync(appState, _bridge, syncWalletId, o))
             .catchError((Object e) {
               debugPrint('[send] post-broadcast sync failed: $e');
               appState.setSyncState(SyncState.error);

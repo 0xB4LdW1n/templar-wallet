@@ -21,6 +21,7 @@ import '../shared/widgets/segmented_switch.dart';
 import '../shared/widgets/wallet_plate.dart';
 import '../features/wallet_picker/wallet_flags.dart';
 import '../features/vault/lock_action.dart';
+import '../features/send/payjoin_settle.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 
@@ -1469,7 +1470,7 @@ Future<void> syncActiveWallet(AppState appState, WalletBridge bridge) async {
     final outcomes = await bridge.syncWallet(walletId);
     sw.stop();
     debugPrint('[sync] done in ${sw.elapsedMilliseconds}ms — $outcomes');
-    appState.applySyncOutcomes(outcomes);
+    await applyWalletSync(appState, bridge, walletId, outcomes);
   } catch (e) {
     sw.stop();
     debugPrint('[sync] failed after ${sw.elapsedMilliseconds}ms: $e');
@@ -1480,6 +1481,22 @@ Future<void> syncActiveWallet(AppState appState, WalletBridge bridge) async {
     // instead of staying on the shimmer.
     appState.bumpSync();
   }
+}
+
+/// Fold a finished sync of [walletId] into [appState]. When its Bitcoin
+/// chain went through, the engine first settles the payjoin sessions it can
+/// from the history just synced ([PayjoinSettle.afterSync]), so the reload
+/// [AppState.applySyncOutcomes] sets off shows them where they stand.
+Future<void> applyWalletSync(
+  AppState appState,
+  WalletBridge bridge,
+  String walletId,
+  Map<String, String> outcomes,
+) async {
+  if (outcomes['btc'] == 'ok') {
+    await PayjoinSettle.afterSync(bridge, appState, walletId);
+  }
+  appState.applySyncOutcomes(outcomes);
 }
 
 /// Start the first sync once the shell is up, if the user left auto-sync on.

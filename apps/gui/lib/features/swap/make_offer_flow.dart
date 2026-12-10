@@ -10,6 +10,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../shared/asset_amount.dart';
 import 'swap_screen.dart' show swapLegName;
 import '../../app/app_state.dart';
+import '../../app/shell.dart' show applyWalletSync;
 import '../../bridge/bridge_provider.dart';
 import '../../features/dashboard/models/dashboard_data.dart';
 import '../../features/utxos/models/utxo.dart';
@@ -269,7 +270,7 @@ class _MakeOfferFlowScreenState extends State<MakeOfferFlowScreen> {
       appState.setSyncState(SyncState.syncing);
       try {
         final outcomes = await _bridge.syncWallet(walletId);
-        appState.applySyncOutcomes(outcomes);
+        await applyWalletSync(appState, _bridge, walletId, outcomes);
       } catch (e) {
         debugPrint('[swap] post-prepare sync failed: $e');
         appState.setSyncState(SyncState.error);

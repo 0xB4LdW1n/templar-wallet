@@ -16,6 +16,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:templar_wallet/app/app_state.dart';
+import 'package:templar_wallet/app/shell.dart' show syncActiveWallet;
 import 'package:templar_wallet/bridge/mock_wallet_bridge.dart';
 import 'package:templar_wallet/features/send/models/payjoin.dart';
 import 'package:templar_wallet/features/send/payjoin_send_dialog.dart';
@@ -733,6 +734,31 @@ void main() {
       await _wait(t, 400);
       expect(find.text('Not sent'), findsNothing);
       expect(find.text('A payjoin is under way'), findsNothing);
+      await _drain(t);
+    });
+
+    testWidgets('a sync while the dialog holds a session leaves it to the '
+        'dialog', (t) async {
+      final id = _bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.proposalReady,
+      );
+      final app = _app();
+      t.view.physicalSize = const Size(1280, 2000);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(_host(app, payjoinId: id));
+      await _wait(t, 1000);
+      expect(find.text('The receiver added a coin'), findsOneWidget);
+      final stepsBefore = _calls('payjoin_step');
+      final sync = syncActiveWallet(app, _bridge);
+      await _wait(t, 2500);
+      await sync;
+      expect(_calls('payjoin_step'), stepsBefore);
+      expect(find.text('The receiver added a coin'), findsOneWidget);
+      await t.tap(find.widgetWithText(SecondaryButton, 'Send without payjoin'));
+      await _wait(t, 700);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
       await _drain(t);
     });
 

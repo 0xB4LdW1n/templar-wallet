@@ -16,6 +16,7 @@ import 'package:templar_wallet/bridge/mock_wallet_bridge.dart';
 import 'package:templar_wallet/features/history/history_screen.dart';
 import 'package:templar_wallet/features/history/models/transaction.dart';
 import 'package:templar_wallet/features/send/models/payjoin.dart';
+import 'package:templar_wallet/features/send/payjoin_settle.dart';
 import 'package:templar_wallet/shared/widgets/buttons.dart';
 import 'package:templar_wallet/shared/widgets/mobile_tab_bar.dart';
 
@@ -45,6 +46,14 @@ class _SeenBridge extends MockWalletBridge {
       ),
       ...txs,
     ];
+  }
+}
+
+class _FailedBtcSync extends MockWalletBridge {
+  @override
+  Future<Map<String, String>> syncWallet(String walletId) async {
+    await Future.delayed(const Duration(seconds: 2));
+    return {'btc': 'error: unreachable', 'liquid': 'ok'};
   }
 }
 
@@ -194,6 +203,101 @@ void main() {
         findsOneWidget,
       );
       expect(_app.payjoinUnderWay, isFalse);
+    });
+  });
+
+  group('After a sync', () {
+    Future<void> sync(WidgetTester t, MockWalletBridge bridge) async {
+      final done = syncActiveWallet(_app, bridge);
+      for (var i = 0; i < 30; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      await done;
+      for (var i = 0; i < 10; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    int steps(MockWalletBridge bridge, String id) => bridge.payjoinCalls
+        .where((c) => c.$1 == 'payjoin_step' && c.$2['id'] == id)
+        .length;
+
+    testWidgets('the receiver broadcast the payment as signed: the session '
+        'settles, its Pending row and the dot go, an ordinary row says how '
+        'it went out', (t) async {
+      final bridge = MockWalletBridge();
+      final id = bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.proposalReady,
+      );
+      await _pumpActivity(t, bridge);
+      expect(_payjoinRow, findsOneWidget);
+      expect(_app.payjoinUnderWay, isTrue);
+
+      bridge.payjoinOriginalSeen = true;
+      await sync(t, bridge);
+      expect(steps(bridge, id), 1);
+      expect(_payjoinRow, findsNothing);
+      expect(_app.payjoinUnderWay, isFalse);
+
+      final txid = (await t.runAsync(
+        () => bridge.payjoinList('wallet-1'),
+      ))!.single.txid!;
+      final row = find.textContaining(
+        '${txid.substring(0, 6)}…${txid.substring(txid.length - 6)}',
+        findRichText: true,
+      );
+      expect(row, findsOneWidget);
+      await t.tap(row);
+      for (var i = 0; i < 6; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Sent without payjoin'), findsOneWidget);
+      expect(
+        find.text('The receiver sent the payment as you signed it'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a session waiting for the receiver is never stepped from '
+        'here: that would start a round outside the dialog', (t) async {
+      final bridge = MockWalletBridge();
+      final id = bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.waiting,
+      );
+      await _pumpActivity(t, bridge);
+      bridge.payjoinOriginalSeen = true;
+      await sync(t, bridge);
+      expect(steps(bridge, id), 0);
+      expect(_payjoinRow, findsOneWidget);
+      expect(_app.payjoinUnderWay, isTrue);
+    });
+
+    testWidgets('a session its dialog drives is left to the dialog', (t) async {
+      final bridge = MockWalletBridge();
+      final id = bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.proposalReady,
+      );
+      PayjoinSettle.drive(id);
+      addTearDown(() => PayjoinSettle.release(id));
+      await _pumpActivity(t, bridge);
+      await sync(t, bridge);
+      expect(steps(bridge, id), 0);
+      expect(_app.payjoinUnderWay, isTrue);
+    });
+
+    testWidgets('a sync whose Bitcoin chain failed steps nothing', (t) async {
+      final bridge = _FailedBtcSync();
+      final id = bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.proposalReady,
+      );
+      await _pumpActivity(t, bridge);
+      await sync(t, bridge);
+      expect(steps(bridge, id), 0);
+      expect(_payjoinRow, findsOneWidget);
     });
   });
 

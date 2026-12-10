@@ -21,6 +21,7 @@ import '../../theme/app_scheme.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import 'models/payjoin.dart';
+import 'payjoin_settle.dart';
 
 // A payjoin send, start to end, in one dialog (the owner's decisions of
 // 2026-12-10): Sign → Receiver → Sign again → Send.
@@ -210,6 +211,9 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
   _Phase _phase = _Phase.sign;
   PayjoinSession? _session;
 
+  /// The session this dialog drives, kept from the sync hook's steps.
+  String? _driven;
+
   /// A signature or a call is under way.
   bool _busy = false;
 
@@ -255,6 +259,8 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
   void dispose() {
     _ticker?.cancel();
     _nextRound?.cancel();
+    final driven = _driven;
+    if (driven != null) PayjoinSettle.release(driven);
     super.dispose();
   }
 
@@ -321,6 +327,12 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
   /// Show [session] where it stands, and carry on from there.
   void _enter(PayjoinSession session) {
     _session = session;
+    // Left to this dialog by the sync hook while it is open.
+    if (_driven != session.id) {
+      final before = _driven;
+      if (before != null) PayjoinSettle.release(before);
+      PayjoinSettle.drive(_driven = session.id);
+    }
     switch (session.state) {
       case PayjoinState.created:
       case PayjoinState.waiting:

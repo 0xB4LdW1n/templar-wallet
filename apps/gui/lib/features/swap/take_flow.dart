@@ -15,6 +15,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/app_state.dart';
+import '../../app/shell.dart' show applyWalletSync;
 import '../../bridge/bridge_provider.dart';
 import '../../shared/widgets/asset_logo.dart';
 import '../../shared/widgets/banners.dart';
@@ -332,7 +333,7 @@ class _TakeFlowScreenState extends State<TakeFlowScreen> {
       unawaited(
         _bridge
             .syncWallet(walletId)
-            .then(appState.applySyncOutcomes)
+            .then((o) => applyWalletSync(appState, _bridge, walletId, o))
             .catchError((Object e) {
               debugPrint('[swap] post-take sync failed: $e');
               appState.setSyncState(SyncState.error);
