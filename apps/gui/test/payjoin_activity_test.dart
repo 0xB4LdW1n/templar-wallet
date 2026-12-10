@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:templar_wallet/shared/widgets/payjoin_mark.dart';
 import 'package:templar_wallet/app/app_state.dart';
 import 'package:templar_wallet/app/shell.dart';
 import 'package:templar_wallet/bridge/mock_wallet_bridge.dart';
@@ -199,9 +200,11 @@ void main() {
       await _pumpActivity(t, bridge);
       expect(_payjoinRow, findsNothing);
       expect(
-        find.textContaining('Pending · Payjoin', findRichText: true),
+        // The Payjoin mark is a placeholder in the line's text.
+        find.textContaining('Pending · \uFFFCPayjoin', findRichText: true),
         findsOneWidget,
       );
+      expect(find.byType(PayjoinMark), findsOneWidget);
       expect(_app.payjoinUnderWay, isFalse);
     });
   });

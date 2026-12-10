@@ -90,7 +90,8 @@ void main() {
     final facts = _rowOf(txid);
     expect(facts, findsOneWidget);
     final line = t.widget<RichText>(facts).text.toPlainText();
-    expect(line, endsWith('Pending · Payjoin'));
+    // The Payjoin mark is a placeholder in the line's text.
+    expect(line, endsWith('Pending · \uFFFCPayjoin'));
     // The engine answers no RBF and no Cancel on a payjoin (it also spends
     // the receiver's coin), a child (CPFP) when its change can pay for
     // one; the row follows its flags.

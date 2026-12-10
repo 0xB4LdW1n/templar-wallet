@@ -109,4 +109,7 @@ Please report vulnerabilities privately — see [SECURITY.md](SECURITY.md).
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at
 your option. The vendored `biometric_storage` plugin under `apps/gui/packages/`
 keeps its own MIT license, and the bundled fonts their SIL Open Font License
-(`apps/gui/assets/fonts/OFL-*.txt`).
+(`apps/gui/assets/fonts/OFL-*.txt`). The Payjoin mark
+(`apps/gui/assets/images/payjoin.svg`) is `static/monad.svg` of
+[payjoin/rust-payjoin](https://github.com/payjoin/rust-payjoin), unmodified,
+under the MIT license that repository's README states.

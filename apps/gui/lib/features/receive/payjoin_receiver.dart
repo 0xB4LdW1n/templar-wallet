@@ -122,8 +122,9 @@ class PayjoinReceiver extends ChangeNotifier {
       (payjoinReceiveCanFallBack(s) && !_heldFailed.contains(s.id));
 
   /// What the Receive screen shows: the newest session still under way, else
-  /// the newest made or acted on in this run (its outcome, as facts). A link
-  /// being cancelled is not shown.
+  /// the newest made or acted on in this run that ended unpaid (its outcome,
+  /// as facts). A payment received, with payjoin or not, is not repeated
+  /// here: Activity has it, flagged. A link being cancelled is not shown.
   PayjoinReceiveSession? shownOf(String walletId) {
     final all = [
       for (final s in sessionsOf(walletId))
@@ -133,7 +134,7 @@ class PayjoinReceiver extends ChangeNotifier {
       if (s.state.isOpen) return s;
     }
     for (final s in all) {
-      if (_made.contains(s.id)) return s;
+      if (_made.contains(s.id) && !s.state.isPaid) return s;
     }
     return null;
   }

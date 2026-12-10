@@ -21,6 +21,7 @@ import '../../shared/widgets/cards.dart';
 import '../../shared/widgets/hybrid_kit.dart';
 import '../../shared/widgets/list_rows.dart';
 import '../../shared/widgets/page_header.dart';
+import '../../shared/widgets/payjoin_mark.dart';
 import '../../shared/widgets/unit_chip.dart';
 import '../../theme/app_motion.dart';
 import '../../theme/app_scheme.dart';
@@ -623,13 +624,16 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Center(
-            child: _QrTile(data: _shareData, side: _qrSideDesktop),
+            child: _QrTile(
+              data: _shareData,
+              side: _qrSideDesktop,
+              payjoin: _payjoinLink != null,
+            ),
           ),
           const SizedBox(height: AppSpacing.lg),
-          // The well always holds the address: it is what a human reads back
-          // to check, and the link's query is machine business. What the QR
-          // adds on top is named by the request section under it.
-          _AddressWell(info: _current!),
+          // The well holds the address, or the whole payjoin link while one
+          // waits (the owner's call: the payer's wallet reads all of it).
+          _AddressWell(info: _current!, link: _payjoinLink),
           const SizedBox(height: AppSpacing.sm),
           Text(
             _caption,
@@ -732,10 +736,11 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                   child: _QrTile(
                     data: _shareData,
                     side: AppLayout.qrSide(context),
+                    payjoin: _payjoinLink != null,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.lg),
-                _AddressWell(info: _current!),
+                _AddressWell(info: _current!, link: _payjoinLink),
                 const SizedBox(height: AppSpacing.sm),
                 Text(
                   _caption,
@@ -1038,35 +1043,87 @@ String _plainError(String raw) {
 /// The QR on a white square in both themes: a code needs its quiet zone,
 /// and a camera reads dark modules on white. No glow, no shadow — the
 /// square is the frame.
+///
+/// A payjoin link wears the Payjoin mark in its centre, on a white plate
+/// so no module touches it. The plate covers [plateShare] of the side
+/// (about 3 % of the code's area), which error correction level Q (a
+/// quarter of the code words) rebuilds with room to spare. Turning payjoin
+/// on or off swaps the code with a short fade and scale; the payload
+/// changing within one mode (an amount typed) does not animate.
 class _QrTile extends StatelessWidget {
-  const _QrTile({required this.data, required this.side});
+  const _QrTile({required this.data, required this.side, this.payjoin = false});
 
   final String data;
   final double side;
+  final bool payjoin;
+
+  /// The plate's side over the code's side.
+  static const double plateShare = 0.18;
+
+  /// The mark's side over the code's side: inside the plate, with a margin.
+  static const double markShare = 0.14;
 
   @override
   Widget build(BuildContext context) {
+    // The payload is this QR's identity: a new one is a different code,
+    // not a repaint of the old. It is also the only way a test can read
+    // back what a payer's camera would — the package keeps `data` private.
+    //
+    // The frame is pinned to [side] on both axes: a longer payload means
+    // more modules inside the same square, never a bigger square.
+    final code = QrImageView(
+      key: ValueKey<String>(data),
+      data: data,
+      version: QrVersions.auto,
+      errorCorrectionLevel: payjoin
+          ? QrErrorCorrectLevel.Q
+          : QrErrorCorrectLevel.L,
+      size: side,
+      padding: EdgeInsets.zero,
+      semanticsLabel: payjoin
+          ? 'Payjoin link QR code'
+          : 'Receive address QR code',
+    );
     return Container(
       padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
       ),
-      // The payload is this QR's identity: a new one is a different code,
-      // not a repaint of the old. It is also the only way a test can read
-      // back what a payer's camera would — the package keeps `data` private.
-      //
-      // The frame is pinned to [side] on both axes: a longer payload means
-      // more modules inside the same square, never a bigger square.
       child: SizedBox.square(
         dimension: side,
-        child: QrImageView(
-          key: ValueKey<String>(data),
-          data: data,
-          version: QrVersions.auto,
-          size: side,
-          padding: EdgeInsets.zero,
-          semanticsLabel: 'Receive address QR code',
+        child: AnimatedSwitcher(
+          duration: AppMotion.of(context, AppMotion.emphasized),
+          switchInCurve: AppMotion.enter,
+          switchOutCurve: AppMotion.exit,
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.92, end: 1).animate(animation),
+              child: child,
+            ),
+          ),
+          child: payjoin
+              ? Stack(
+                  key: const ValueKey<bool>(true),
+                  alignment: Alignment.center,
+                  children: [
+                    code,
+                    Container(
+                      width: side * plateShare,
+                      height: side * plateShare,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.radiusSm,
+                        ),
+                      ),
+                      child: PayjoinMark(size: side * markShare),
+                    ),
+                  ],
+                )
+              : KeyedSubtree(key: const ValueKey<bool>(false), child: code),
         ),
       ),
     );
@@ -1137,8 +1194,12 @@ class _HwVerify extends StatelessWidget {
 /// address), with the copy control at the edge. The copy turns into a check
 /// for a moment.
 class _AddressWell extends StatefulWidget {
-  const _AddressWell({required this.info});
+  const _AddressWell({required this.info, this.link});
   final AddressInfo info;
+
+  /// The payjoin link while one waits: shown whole, the address in it in
+  /// the ink, the rest lighter; the copy control copies it.
+  final String? link;
 
   @override
   State<_AddressWell> createState() => _AddressWellState();
@@ -1148,7 +1209,9 @@ class _AddressWellState extends State<_AddressWell> {
   bool _copied = false;
 
   Future<void> _copy() async {
-    await Clipboard.setData(ClipboardData(text: widget.info.address));
+    await Clipboard.setData(
+      ClipboardData(text: widget.link ?? widget.info.address),
+    );
     if (!mounted) return;
     confirmCopyOnPhone(context);
     setState(() => _copied = true);
@@ -1210,10 +1273,16 @@ class _AddressWellState extends State<_AddressWell> {
                         tooltip: 'Edit label',
                       ),
                     SizedBox(height: phone ? 0 : AppSpacing.sm),
-                    SelectableText(
-                      widget.info.address,
-                      style: AppTypography.mono.copyWith(color: s.ink),
-                    ),
+                    if (widget.link case final link?)
+                      SelectableText.rich(
+                        _linkSpans(link, widget.info.address, s),
+                        style: AppTypography.monoSmall,
+                      )
+                    else
+                      SelectableText(
+                        widget.info.address,
+                        style: AppTypography.mono.copyWith(color: s.ink),
+                      ),
                     if (widget.info.unconfidentialAddress case final plain?)
                       _UnconfidentialLine(address: plain),
                   ],
@@ -1222,7 +1291,9 @@ class _AddressWellState extends State<_AddressWell> {
               const SizedBox(width: AppSpacing.xs),
               action(
                 _copied ? Icons.check_outlined : Icons.copy_outlined,
-                _copied ? 'Copied' : 'Copy address',
+                _copied
+                    ? 'Copied'
+                    : (widget.link == null ? 'Copy address' : 'Copy link'),
                 _copy,
               ),
             ],
@@ -1231,6 +1302,25 @@ class _AddressWellState extends State<_AddressWell> {
       },
     );
   }
+}
+
+/// [link] as spans: the [address] in it (found whatever its case — a
+/// payjoin link may carry it upper-cased) in the ink, the rest lighter.
+TextSpan _linkSpans(String link, String address, AppScheme s) {
+  final at = link.toLowerCase().indexOf(address.toLowerCase());
+  final rest = TextStyle(color: s.inkSecondary);
+  if (at < 0) return TextSpan(text: link, style: rest);
+  final end = at + address.length;
+  return TextSpan(
+    children: [
+      if (at > 0) TextSpan(text: link.substring(0, at), style: rest),
+      TextSpan(
+        text: link.substring(at, end),
+        style: TextStyle(color: s.ink),
+      ),
+      if (end < link.length) TextSpan(text: link.substring(end), style: rest),
+    ],
+  );
 }
 
 /// A Liquid address's unconfidential form, under the confidential one: the

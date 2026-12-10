@@ -98,7 +98,8 @@ a local templarlib override fails `--locked`; never commit it.
 
 The repository is licensed under `MIT OR Apache-2.0`
 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)); the vendored
-`apps/gui/packages/biometric_storage` keeps its MIT licence and the fonts
-their OFL.
+`apps/gui/packages/biometric_storage` keeps its MIT licence, the fonts
+their OFL, and the Payjoin mark (`apps/gui/assets/images/payjoin.svg`, from
+payjoin/rust-payjoin) its MIT licence.
 
 Security issues: not in a public issue — see [SECURITY.md](SECURITY.md).

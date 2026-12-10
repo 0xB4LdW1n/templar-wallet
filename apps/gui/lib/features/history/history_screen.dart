@@ -13,6 +13,7 @@ import '../../services/peg_tx_label_store.dart';
 import '../../services/fee_bump_store.dart';
 import '../../services/price_service.dart';
 import '../../shared/relative_time.dart';
+import '../../shared/widgets/payjoin_mark.dart';
 import '../../shared/widgets/app_password_gate.dart';
 import '../../shared/widgets/asset_logo.dart';
 import '../../shared/widgets/buttons.dart';
@@ -1449,9 +1450,23 @@ class _TxRowState extends State<_TxRow> {
           ),
           TextSpan(text: ' · ', style: faint),
           ...state,
-          // A payjoin says so; a payment sent without one does not (its
-          // detail does).
-          if (tx.payjoin) TextSpan(text: ' · Payjoin', style: faint),
+          // A payjoin, sent or received, says so in the accent with the
+          // Payjoin mark; a payment sent without one does not (its detail
+          // does).
+          if (tx.payjoin) ...[
+            TextSpan(text: ' · ', style: faint),
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Padding(
+                padding: const EdgeInsets.only(right: AppSpacing.xs),
+                child: PayjoinMark(size: AppSpacing.md, color: s.accent),
+              ),
+            ),
+            TextSpan(
+              text: 'Payjoin',
+              style: AppTypography.caption.copyWith(color: s.accent),
+            ),
+          ],
           if (widget.cancelsPayjoin)
             TextSpan(text: ' · Payjoin cancelled', style: faint),
           // The fee bump folded into this row: the double bolt, the method

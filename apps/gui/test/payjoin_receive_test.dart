@@ -61,7 +61,10 @@ Future<void> _windDown(WidgetTester t) async {
 
 /// The string the QR encodes (the tile keys the code by its payload).
 String _qr(WidgetTester t) =>
-    (t.widget<QrImageView>(find.byType(QrImageView)).key as ValueKey<String>)
+    // The newest code: while payjoin turns on or off, the old one fades out
+    // under it.
+    (t.widget<QrImageView>(find.byType(QrImageView).last).key
+            as ValueKey<String>)
         .value;
 
 Finder get _switch => find.descendant(
@@ -210,8 +213,8 @@ void main() {
       expect(_switchOn(t), isFalse);
     });
 
-    testWidgets('the payment arrives: the app answers by itself, then shows '
-        'what happened as facts', (t) async {
+    testWidgets('the payment arrives: the app answers by itself; Receive '
+        'goes back to the address, the payment is Activity\'s', (t) async {
       await _pumpReceive(t);
       await t.tap(_switch);
       await _passGate(t, 'Turn on');
@@ -221,13 +224,13 @@ void main() {
       expect(_calls('payjoin_receive_finish'), 1);
       // No dialog on the way: the password was given for this link.
       expect(find.text('Confirm with your app password'), findsNothing);
-      expect(_rich('Received with payjoin'), findsOneWidget);
-      expect(find.text('Received'), findsOneWidget);
-      expect(find.text('0.00024850 BTC'), findsOneWidget);
-      expect(find.text('Your coin added'), findsOneWidget);
-      expect(find.text('0.00600000 BTC'), findsOneWidget);
-      expect(find.text('Fee share'), findsOneWidget);
-      expect(find.text('150 sats'), findsOneWidget);
+      expect(
+        PayjoinReceiver.instance.sessionsOf('wallet-1').single.state,
+        PayjoinReceiveState.completed,
+      );
+      // Not repeated under the QR: Activity flags it.
+      expect(_rich('Received with payjoin'), findsNothing);
+      expect(find.text('Your coin added'), findsNothing);
       // The link is spent: the QR is the address again, the switch off.
       expect(_qr(t), isNot(contains('pj=')));
       expect(_switchOn(t), isFalse);
@@ -288,10 +291,12 @@ void main() {
       await _wait(t, 3000);
       expect(_calls('payjoin_receive_fallback'), 1);
       expect(_calls('payjoin_receive_finish'), 0);
-      expect(_rich('Received as a normal payment'), findsOneWidget);
+      expect(_rich('Received as a normal payment'), findsNothing);
+      final s = PayjoinReceiver.instance.sessionsOf('wallet-1').single;
+      expect(s.state, PayjoinReceiveState.paidOriginal);
       expect(
-        find.text('You chose to receive it as a normal payment'),
-        findsOneWidget,
+        payjoinReceiveReason(s),
+        'You chose to receive it as a normal payment',
       );
       await _windDown(t);
     });
@@ -337,7 +342,10 @@ void main() {
       await t.tap(find.widgetWithText(SecondaryButton, 'Receive it now'));
       await _wait(t, 5000);
       expect(_calls('payjoin_receive_fallback'), 1);
-      expect(_rich('Received as a normal payment'), findsOneWidget);
+      expect(
+        PayjoinReceiver.instance.sessionsOf('wallet-1').single.state,
+        PayjoinReceiveState.paidOriginal,
+      );
       await _windDown(t);
     });
 
@@ -425,11 +433,12 @@ void main() {
       await _wait(t, 5000);
       expect(_calls('payjoin_receive_fallback'), 1);
       expect(_calls('payjoin_receive_finish'), 1);
-      expect(_rich('Received as a normal payment'), findsOneWidget);
-      // The first cause stays the reason.
+      // The first cause stays the reason (Activity's detail says it).
+      final s = PayjoinReceiver.instance.sessionsOf('wallet-1').single;
+      expect(s.state, PayjoinReceiveState.paidOriginal);
       expect(
-        find.text('The answer to the payer could not be built or sent'),
-        findsOneWidget,
+        payjoinReceiveReason(s),
+        'The answer to the payer could not be built or sent',
       );
       expect(_app.payjoinReceiveUnderWay, isFalse);
       await _windDown(t);
@@ -451,13 +460,13 @@ void main() {
       final s = PayjoinReceiver.instance.sessionsOf('wallet-1').single;
       expect(s.state, PayjoinReceiveState.paidOriginal);
 
-      // Said on Receive as a fact, with the reason.
-      await _pumpReceive(t);
-      expect(_rich('Received as a normal payment'), findsOneWidget);
+      // Its reason is Activity's; Receive shows the address again.
       expect(
-        find.text('The link expired before the answer went out'),
-        findsOneWidget,
+        payjoinReceiveReason(s),
+        'The link expired before the answer went out',
       );
+      await _pumpReceive(t);
+      expect(_rich('Received as a normal payment'), findsNothing);
       expect(_switchOn(t), isFalse);
       await _windDown(t);
     });
@@ -755,9 +764,10 @@ void main() {
       );
       await pumpActivity(t);
       expect(find.text('Payjoin receive'), findsNothing);
-      expect(_rich(' · Payjoin'), findsWidgets);
+      // Flagged with the Payjoin mark (a placeholder in the text).
+      expect(_rich(' · \uFFFCPayjoin'), findsWidgets);
 
-      await t.tap(_rich(' · Payjoin').first);
+      await t.tap(_rich(' · \uFFFCPayjoin').first);
       await _wait(t, 500);
       expect(find.text('Your coin added'), findsOneWidget);
       expect(find.text('Fee share'), findsOneWidget);

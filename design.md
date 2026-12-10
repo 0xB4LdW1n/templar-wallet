@@ -349,6 +349,12 @@ Desktop metrics; the phone's follow below.
 - **Code box** (`CodeBox`, `CopyRow`, `DataWell`) — a `well` with a hairline,
   radius 8, `mono` in `ink`; copy and QR are icon buttons at its edge. Copy
   turns into a check for a moment.
+  A payjoin link on Receive is shown whole in `monoSmall`: the address in
+  it in `ink`, the rest in `inkSecondary`; its QR (correction level Q)
+  wears the Payjoin mark on a white plate in the centre, and turning
+  payjoin on or off swaps the code with a fade and a slight scale.
+  Activity flags a payjoin, sent or received, with the mark and the word
+  in the accent.
 
 ## Navigation
 
