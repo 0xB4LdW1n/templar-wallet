@@ -98,12 +98,16 @@ abstract class WalletBridge {
   /// Build a transaction preview (inputs/outputs/fee) without broadcasting.
   /// [utxos] restricts coin selection to those outpoints ("txid:vout");
   /// null = automatic selection. Multi-output is Bitcoin-only.
+  /// [payjoinUri]: the payment's payjoin link, whole; the preview then says
+  /// how much a payjoin may add to the fee
+  /// ([TxPreview.payjoinFeeAllowanceSats]).
   Future<TxPreview> previewTransaction({
     required String walletId,
     required List<TxOutputSpec> outputs,
     required String assetId,
     required double feeRate,
     List<String>? utxos,
+    String? payjoinUri,
   });
 
   /// Build, sign, and broadcast a transaction. Returns txid.
@@ -399,16 +403,6 @@ abstract class WalletBridge {
   /// needed, only the network the address must belong to.
   Future<PaymentLink> parseBitcoinUri(String uri);
 
-  /// What a payjoin of this payment may add to its fee at most, before
-  /// anything is signed. Offline. Contract request (`payjoin_preview`).
-  Future<PayjoinPreview> payjoinPreview({
-    required String walletId,
-    required String uri,
-    required double feeRate,
-    int? amountSats,
-    List<String>? utxos,
-  });
-
   /// Start a payjoin: the payment as it is signed (the fallback) becomes a
   /// session. Offline. Without [signedPsbt] the engine builds and signs with
   /// the wallet's own key, and answers `PAYJOIN_NEEDS_SIGNED_PSBT` when it
@@ -445,11 +439,11 @@ abstract class WalletBridge {
   /// payment was handed to the receiver and nothing was broadcast.
   Future<void> payjoinForget(String walletId, String id);
 
-  /// The relays a v2 payjoin goes through and where they come from.
-  /// Read-only. Contract request (`get_payjoin_settings`); the on/off switch
-  /// is an app preference (`AppState.payjoinEnabled`), like the other
-  /// feature switches.
-  Future<PayjoinRelays> getPayjoinSettings();
+  /// The relays a v2 payjoin goes through (one is picked per session) and
+  /// where they come from. Read-only. The on/off switch is an app
+  /// preference (`AppState.payjoinEnabled`), like the other feature
+  /// switches.
+  Future<PayjoinRelays> payjoinRelays();
 
   /// Consolidate selected UTXOs into a single output sent back to own wallet. Returns txid.
   Future<String> consolidateUtxos({

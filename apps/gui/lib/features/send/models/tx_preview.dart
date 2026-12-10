@@ -79,6 +79,7 @@ class TxPreview {
     this.vsizeEst = 0,
     this.inputs = const [],
     this.outputs = const [],
+    this.payjoinFeeAllowanceSats,
   });
 
   final String chain;
@@ -100,4 +101,9 @@ class TxPreview {
 
   /// All outputs including change (flagged via [TxIo.isChange]).
   final List<TxIo> outputs;
+
+  /// Asked with a payjoin link (`payjoin_uri`): the most the receiver may
+  /// add to the fee if they join — what the engine will offer them. Null
+  /// without a link, or from an engine that does not say.
+  final int? payjoinFeeAllowanceSats;
 }

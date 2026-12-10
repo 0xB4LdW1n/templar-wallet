@@ -713,8 +713,12 @@ class MockWalletBridge implements WalletBridge {
     required String assetId,
     required double feeRate,
     List<String>? utxos,
+    String? payjoinUri,
   }) async {
     await Future.delayed(const Duration(milliseconds: 500));
+    if (payjoinUri != null) {
+      payjoinCalls.add(('preview_transaction', {'payjoin_uri': payjoinUri}));
+    }
     final amountSats = outputs.fold(0, (s, o) => s + o.amountSats);
     final address = outputs.isNotEmpty ? outputs.first.address : '';
     final fee = (feeRate * 150).round();
@@ -752,6 +756,10 @@ class MockWalletBridge implements WalletBridge {
           : '${amountSats + fee} sats total',
       feeRate: feeRate,
       vsizeEst: 150,
+      // One P2WPKH input of the receiver's, at the payment's rate.
+      payjoinFeeAllowanceSats: payjoinUri == null
+          ? null
+          : (feeRate * 68).ceil(),
       inputs: inputs,
       outputs: [
         for (final o in outputs)
@@ -2379,6 +2387,7 @@ class MockWalletBridge implements WalletBridge {
         'aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa7777bbbb8888:0',
       ],
     )..state = state;
+    p.originalExposed = state != PayjoinState.created;
     p.reason = reason;
     p.reasonCode = reasonCode;
     if (state == PayjoinState.proposalReady ||
@@ -2463,20 +2472,6 @@ class MockWalletBridge implements WalletBridge {
   }
 
   @override
-  Future<PayjoinPreview> payjoinPreview({
-    required String walletId,
-    required String uri,
-    required double feeRate,
-    int? amountSats,
-    List<String>? utxos,
-  }) async {
-    payjoinCalls.add(('payjoin_preview', {'uri': uri, 'fee_rate': feeRate}));
-    await Future.delayed(const Duration(milliseconds: 100));
-    // One P2WPKH input of the receiver's, at the payment's rate.
-    return PayjoinPreview(maxAdditionalFeeSats: (feeRate * 68).ceil());
-  }
-
-  @override
   Future<PayjoinSession> payjoinStart({
     required String walletId,
     required String uri,
@@ -2549,7 +2544,9 @@ class MockWalletBridge implements WalletBridge {
     p.lastError = null;
     if (p.state == PayjoinState.created) {
       // The first round hands the signed payment to the receiver.
-      p.state = PayjoinState.waiting;
+      p
+        ..state = PayjoinState.waiting
+        ..originalExposed = true;
       return p.toSession();
     }
     p.rounds++;
@@ -2626,7 +2623,7 @@ class MockWalletBridge implements WalletBridge {
   Future<void> payjoinForget(String walletId, String id) async {
     payjoinCalls.add(('payjoin_forget', {'wallet_id': walletId, 'id': id}));
     final p = _payjoin(walletId, id);
-    if (p.state.isOpen && p.state != PayjoinState.created) {
+    if (p.originalExposed && !p.state.isFinal) {
       throw Exception(
         '${PayjoinErrors.originalExposed}: the signed payment was handed to '
         'the receiver; send it without payjoin instead',
@@ -2636,7 +2633,7 @@ class MockWalletBridge implements WalletBridge {
   }
 
   @override
-  Future<PayjoinRelays> getPayjoinSettings() async {
+  Future<PayjoinRelays> payjoinRelays() async {
     await Future.delayed(const Duration(milliseconds: 50));
     return const PayjoinRelays(
       relays: [
@@ -3211,6 +3208,7 @@ class _MockPayjoin {
   PayjoinState state = PayjoinState.created;
   int rounds = 0;
   bool hasProposal = false;
+  bool originalExposed = false;
   String? lastError;
   String? reason;
   String? reasonCode;
@@ -3281,6 +3279,7 @@ class _MockPayjoin {
     lastError: lastError,
     reason: reason,
     reasonCode: reasonCode,
-    maxAdditionalFeeSats: feeAllowance,
+    feeAllowanceSats: feeAllowance,
+    originalExposed: originalExposed,
   );
 }

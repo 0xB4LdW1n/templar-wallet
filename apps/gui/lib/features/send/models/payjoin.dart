@@ -14,9 +14,10 @@
 /// the second signature.
 const Duration kPayjoinWait = Duration(seconds: 60);
 
-/// The pause between two rounds while waiting. A round may hold a request
-/// open on the directory for a while; the app never runs two at once.
-const Duration kPayjoinPollInterval = Duration(seconds: 3);
+/// The pause between two rounds while waiting. A round itself may hold its
+/// call open on the directory for up to ~45 s (an empty v2 poll is held 30 s);
+/// the app never runs two at once, and the countdown does not wait for one.
+const Duration kPayjoinPollInterval = Duration(seconds: 1);
 
 /// The engine's error tags for payjoin, matched by prefix (`TAG: text`).
 abstract final class PayjoinErrors {
@@ -30,8 +31,14 @@ abstract final class PayjoinErrors {
   /// A coin an open session holds was given to another transaction.
   static const String reserved = 'PAYJOIN_RESERVED';
 
-  /// A round of this session is still running.
+  /// A round of this session is still running: wait for it, it is not an
+  /// error.
   static const String busy = 'PAYJOIN_BUSY';
+
+  /// The call does not fit the session's state — for `payjoin_finish`, also
+  /// when the wallet's history already has the payment as signed (the
+  /// receiver broadcast it): `payjoin_fallback` records it.
+  static const String state = 'PAYJOIN_STATE';
 
   /// No relay is configured for a v2 round.
   static const String noRelay = 'PAYJOIN_NO_RELAY';
@@ -355,7 +362,8 @@ class PayjoinSession {
     this.lastError,
     this.reason,
     this.reasonCode,
-    this.maxAdditionalFeeSats,
+    this.feeAllowanceSats,
+    this.originalExposed = false,
   });
 
   final String id;
@@ -393,12 +401,18 @@ class PayjoinSession {
   final String? reasonCode;
 
   /// The most the fee may grow if the receiver joins, as the engine offered
-  /// it to the receiver (contract request: `max_additional_fee_sats`).
-  final int? maxAdditionalFeeSats;
+  /// it to the receiver (`fee_allowance_sats`; null from an engine that does
+  /// not say).
+  final int? feeAllowanceSats;
+
+  /// The signed payment has left this device: the receiver holds it and
+  /// can broadcast it, so the session ends only by a broadcast — the
+  /// payjoin, or the payment as signed. From the engine.
+  final bool originalExposed;
 
   /// The signed payment went to the receiver: a cancel is no longer
   /// possible, only sending it without payjoin.
-  bool get handedOver => state != PayjoinState.created;
+  bool get handedOver => originalExposed || state != PayjoinState.created;
 
   factory PayjoinSession.fromJson(Map<String, dynamic> j) => PayjoinSession(
     id: j['id'] as String? ?? '',
@@ -420,24 +434,13 @@ class PayjoinSession {
     lastError: j['last_error'] as String?,
     reason: j['reason'] as String?,
     reasonCode: j['reason_code'] as String?,
-    maxAdditionalFeeSats: (j['max_additional_fee_sats'] as num?)?.toInt(),
+    feeAllowanceSats: (j['fee_allowance_sats'] as num?)?.toInt(),
+    originalExposed: j['original_exposed'] as bool? ?? false,
   );
 }
 
-/// What a payment link's payjoin would cost at most, before anything is
-/// signed (contract request: `payjoin_preview`).
-class PayjoinPreview {
-  const PayjoinPreview({required this.maxAdditionalFeeSats});
-
-  final int maxAdditionalFeeSats;
-
-  factory PayjoinPreview.fromJson(Map<String, dynamic> j) => PayjoinPreview(
-    maxAdditionalFeeSats: (j['max_additional_fee_sats'] as num?)?.toInt() ?? 0,
-  );
-}
-
-/// The OHTTP relays the engine sends a v2 payjoin through, and where they
-/// come from (contract request: `get_payjoin_settings`). Read-only.
+/// The OHTTP relays the engine sends a v2 payjoin through — one picked per
+/// session — and where they come from (`payjoin_relays`). Read-only.
 class PayjoinRelays {
   const PayjoinRelays({required this.relays, required this.source});
 
@@ -452,7 +455,7 @@ class PayjoinRelays {
         for (final r in j['relays'] as List)
           if (r is String) r,
     ],
-    source: j['relays_source'] as String? ?? 'default',
+    source: j['source'] as String? ?? 'default',
   );
 }
 
@@ -468,6 +471,10 @@ enum PayjoinFallbackCause {
 
   /// The engine closed the session (failed or expired); its reason says why.
   session,
+
+  /// The payment as signed was already on the network when the proposal
+  /// was to be signed: the receiver broadcast it.
+  alreadyOut,
 }
 
 /// The reason line under "Sent without payjoin": always plain words, never
@@ -487,6 +494,8 @@ String payjoinFallbackReason(
                 '${kPayjoinWait.inMinutes} min';
     case PayjoinFallbackCause.session:
       return payjoinSessionReason(session);
+    case PayjoinFallbackCause.alreadyOut:
+      return 'The receiver sent the payment as you signed it';
   }
 }
 

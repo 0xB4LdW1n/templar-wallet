@@ -346,6 +346,7 @@ class FfiWalletBridge implements WalletBridge {
     required String assetId,
     required double feeRate,
     List<String>? utxos,
+    String? payjoinUri,
   }) async {
     final raw =
         await _ok('preview_transaction', {
@@ -354,6 +355,7 @@ class FfiWalletBridge implements WalletBridge {
               'asset_id': assetId,
               'fee_rate': feeRate,
               'utxos': ?utxos,
+              'payjoin_uri': ?payjoinUri,
             })
             as Map<String, dynamic>;
     return _txPreviewFromJson(raw);
@@ -732,26 +734,6 @@ class FfiWalletBridge implements WalletBridge {
   }
 
   @override
-  Future<PayjoinPreview> payjoinPreview({
-    required String walletId,
-    required String uri,
-    required double feeRate,
-    int? amountSats,
-    List<String>? utxos,
-  }) async {
-    final raw =
-        await _ok('payjoin_preview', {
-              'wallet_id': walletId,
-              'uri': uri,
-              'fee_rate': feeRate,
-              'amount_sats': ?amountSats,
-              'utxos': ?utxos,
-            })
-            as Map<String, dynamic>;
-    return PayjoinPreview.fromJson(raw);
-  }
-
-  @override
   Future<PayjoinSession> payjoinStart({
     required String walletId,
     required String uri,
@@ -820,8 +802,8 @@ class FfiWalletBridge implements WalletBridge {
   }
 
   @override
-  Future<PayjoinRelays> getPayjoinSettings() async {
-    final raw = await _ok('get_payjoin_settings', {}) as Map<String, dynamic>;
+  Future<PayjoinRelays> payjoinRelays() async {
+    final raw = await _ok('payjoin_relays', {}) as Map<String, dynamic>;
     return PayjoinRelays.fromJson(raw);
   }
 
@@ -1553,6 +1535,7 @@ class FfiWalletBridge implements WalletBridge {
     outputs: (j['outputs'] as List<dynamic>? ?? [])
         .map((e) => TxIo.fromJson(e as Map<String, dynamic>))
         .toList(),
+    payjoinFeeAllowanceSats: (j['payjoin_fee_allowance_sats'] as num?)?.toInt(),
   );
 
   static PsbtInspection _psbtInspectionFromJson(Map<String, dynamic> j) =>
