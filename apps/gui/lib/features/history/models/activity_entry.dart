@@ -846,7 +846,8 @@ class PayjoinEntry extends ActivityEntry {
 }
 
 /// A payjoin receive session still under way: a link out, a payment
-/// arriving, an answer sent. It leads "Pending" and its row's Continue
+/// arriving, an answer sent, or an ended one whose payment is being
+/// received the normal way. It leads "Pending" and its row's Continue
 /// opens Receive, where it stands. Should the payer's payment as signed
 /// show in the history first, it folds into this entry (the same payment);
 /// once the session settles the entry goes and the transaction is an
@@ -885,7 +886,11 @@ class PayjoinReceiveEntry extends ActivityEntry {
   List<String> get facts => const [];
   @override
   ActivityStatus get status => ActivityStatus(
-    payjoinReceiveStateWords(session, authorised: authorised),
+    // Ended still holding the payer's payment: the app is receiving it the
+    // normal way.
+    payjoinReceiveCanFallBack(session)
+        ? 'Receiving it as a normal payment'
+        : payjoinReceiveStateWords(session, authorised: authorised),
     ActivityTone.wait,
   );
 

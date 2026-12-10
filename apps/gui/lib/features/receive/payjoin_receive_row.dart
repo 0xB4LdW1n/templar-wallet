@@ -503,33 +503,20 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
         ];
       case PayjoinReceiveState.expired:
       case PayjoinReceiveState.failed:
-        // The payer's payment passed the checks and is still held: it can
-        // come in the normal way. Nothing to sign — it is the payer's.
-        final held = payjoinReceiveCanFallBack(session);
         final why = payjoinReceiveReason(session);
+        // Still holding the payer's payment: the app receives it the
+        // normal way by itself (nothing to sign — it is the payer's).
+        if (plain) {
+          return [
+            status('Receiving it as a normal payment…'),
+            if (why != null) Text(why, style: caption),
+          ];
+        }
         return [
-          if (plain)
-            status('Receiving it as a normal payment…')
-          else
-            status(words, wait: false),
+          status(words, wait: false),
           if (why != null && session.state == PayjoinReceiveState.expired)
             Text(why, style: caption),
-          if (held && !plain) ...[
-            Text(
-              'The payer\'s payment can still come in as a normal one',
-              style: caption,
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: SecondaryButton(
-                label: 'Receive as a normal payment',
-                dense: !AppLayout.isPhone(context),
-                isFullWidth: AppLayout.isPhone(context),
-                onPressed: () => _receiver.receiveAsNormal(session.id),
-              ),
-            ),
-          ],
+          // That did not go through: the engine's words, once.
           if (_receiver.errorOf(session.id) case final e?)
             Text(e, style: AppTypography.caption.copyWith(color: s.danger)),
         ];

@@ -26,6 +26,12 @@ import '../send/models/payjoin.dart';
 ///   the payer's payment as they signed it (`payjoin_receive_fallback`), so
 ///   a payer that never finishes cannot hold the payment.
 ///
+/// A session that ends `expired` or `failed` while it still holds the
+/// payer's payment as signed ([payjoinReceiveCanFallBack]) receives it the
+/// normal way by itself, once, whether or not it was authorised — nothing
+/// is signed, the payment is the payer's — also one an earlier run left.
+/// Until then it counts as under way.
+///
 /// Loops stop when their session ends, and all of them when the wallet is
 /// closed or locked (the active wallet changes). Every check, coin, figure
 /// and signature is the engine's; this only decides when to ask.
@@ -79,6 +85,12 @@ class PayjoinReceiver extends ChangeNotifier {
   /// Links being cancelled: no longer shown, not yet forgotten.
   final Set<String> _cancelling = {};
 
+  /// Ended sessions holding the payment whose fallback was tried.
+  final Set<String> _heldTried = {};
+
+  /// …and failed: the engine's words are shown, nothing is tried again.
+  final Set<String> _heldFailed = {};
+
   /// Why the last call of a session's loop failed, until one succeeds.
   final Map<String, String> _errors = {};
 
@@ -100,6 +112,17 @@ class PayjoinReceiver extends ChangeNotifier {
     for (final s in sessionsOf(walletId))
       if (s.state.isOpen) s,
   ];
+
+  /// The sessions still under way, and the ended ones whose payment is
+  /// still being received the normal way: Activity's rows, the dot.
+  List<PayjoinReceiveSession> underWayOf(String walletId) => [
+    for (final s in sessionsOf(walletId))
+      if (_underWay(s)) s,
+  ];
+
+  bool _underWay(PayjoinReceiveSession s) =>
+      s.state.isOpen ||
+      (payjoinReceiveCanFallBack(s) && !_heldFailed.contains(s.id));
 
   /// What the Receive screen shows: the newest session still under way, else
   /// the newest made or acted on in this run (its outcome, as facts). A link
@@ -171,6 +194,8 @@ class PayjoinReceiver extends ChangeNotifier {
     _publish();
     for (final s in listed) {
       if (s.state.isOpen) _drive(s.id);
+      // An earlier run's leftover: settled now, not left invisible.
+      _settleHeld(s);
     }
   }
 
@@ -203,6 +228,8 @@ class PayjoinReceiver extends ChangeNotifier {
     _fellBack.clear();
     _plainWanted.clear();
     _cancelling.clear();
+    _heldTried.clear();
+    _heldFailed.clear();
     _errors.clear();
     _walletId = null;
     _loading = null;
@@ -352,23 +379,16 @@ class PayjoinReceiver extends ChangeNotifier {
     }
   }
 
-  /// Receive the payer's payment as they signed it, now: an open session's
-  /// loop does it at its next turn, after the call it may be in; an ended
-  /// one that still holds the payment ([payjoinReceiveCanFallBack]) at
-  /// once. Nothing is signed: the payment is the payer's.
+  /// Receive the payer's payment as they signed it, now: the session's loop
+  /// does it at its next turn, after the call it may be in. Nothing is
+  /// signed: the payment is the payer's.
   void receiveAsNormal(String id) {
     final s = _sessions[id];
-    if (s == null) return;
-    final open = s.state.requestLive;
-    if (!open && !payjoinReceiveCanFallBack(s)) return;
+    if (s == null || !s.state.requestLive) return;
     _plainWanted.add(id);
     _made.add(id);
     _errors.remove(id);
     notifyListeners();
-    if (!open) {
-      unawaited(_fallbackOnce(id));
-      return;
-    }
     final loop = _loops[id];
     if (loop != null) {
       loop.wake();
@@ -377,14 +397,43 @@ class PayjoinReceiver extends ChangeNotifier {
     }
   }
 
-  Future<void> _fallbackOnce(String id) async {
+  /// [s] ended (`expired`, `failed`) holding the payer's payment: receive
+  /// it the normal way, by itself, once. After the call that brought this
+  /// answer has let the session go.
+  void _settleHeld(PayjoinReceiveSession s) {
+    if (!payjoinReceiveCanFallBack(s) || !_heldTried.add(s.id)) return;
+    _made.add(s.id);
+    _plainWanted.add(s.id);
+    scheduleMicrotask(() => unawaited(_fallBackHeld(s.id)));
+  }
+
+  Future<void> _fallBackHeld(String id) async {
+    final epoch = _epoch;
     try {
-      await _fallback(id);
-    } catch (e) {
-      _errors[id] = PayjoinErrors.text(e);
+      for (var attempt = 1; ; attempt++) {
+        try {
+          await _fallback(id);
+          return;
+        } catch (e) {
+          if (epoch != _epoch) return;
+          // Another call of this session (a settle after a sync) holds it
+          // for a moment: that is not the broadcast failing.
+          if (PayjoinErrors.hasTag(e, PayjoinErrors.busy) && attempt < 5) {
+            await Future<void>.delayed(busyGap);
+            continue;
+          }
+          // Already spent, already in the history, refused: the engine's
+          // words, once. Not tried again.
+          _heldFailed.add(id);
+          _errors[id] = PayjoinErrors.text(e);
+          return;
+        }
+      }
     } finally {
-      _plainWanted.remove(id);
-      notifyListeners();
+      if (epoch == _epoch) {
+        _plainWanted.remove(id);
+        _publish();
+      }
     }
   }
 
@@ -566,6 +615,7 @@ class PayjoinReceiver extends ChangeNotifier {
   void _put(int epoch, PayjoinReceiveSession s, {bool add = false}) {
     if (epoch != _epoch || (!add && !_sessions.containsKey(s.id))) return;
     _sessions[s.id] = s;
+    _settleHeld(s);
     _publish();
     // An ended session's loop leaves at its next turn; do not let it sleep.
     if (!s.state.isOpen) _loops[s.id]?.wake();
@@ -576,7 +626,7 @@ class PayjoinReceiver extends ChangeNotifier {
     if (walletId != null) {
       _app?.setPayjoinReceivesUnderWay(walletId, [
         for (final s in _sessions.values)
-          if (s.state.isOpen) s.id,
+          if (_underWay(s)) s.id,
       ]);
     }
     notifyListeners();

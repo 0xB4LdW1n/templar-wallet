@@ -2754,6 +2754,13 @@ class MockWalletBridge implements WalletBridge {
   /// `last_error`), counted down.
   int payjoinReceivePollMisses = 0;
 
+  /// How long a fallback's broadcast takes.
+  Duration payjoinReceiveFallbackDelay = const Duration(milliseconds: 300);
+
+  /// The broadcast of every fallback fails with these words (the state
+  /// kept, `last_error` set), as when the payment is already spent.
+  String? payjoinReceiveFallbackFails;
+
   /// The engine refuses this wallet kind. The mock's multisig wallets are
   /// refused too.
   bool payjoinReceiveUnsupported = false;
@@ -2996,10 +3003,14 @@ class MockWalletBridge implements WalletBridge {
       {'wallet_id': walletId, 'id': id},
     ));
     final r = _receive(walletId, id);
-    await Future.delayed(const Duration(milliseconds: 300));
+    await Future.delayed(payjoinReceiveFallbackDelay);
     final s = r.toSession();
     if (!r.state.requestLive && !payjoinReceiveCanFallBack(s)) {
       throw Exception('PAYJOIN_STATE: there is no payment to broadcast');
+    }
+    if (payjoinReceiveFallbackFails case final words?) {
+      r.lastError = words;
+      throw Exception(words);
     }
     r
       ..state = PayjoinReceiveState.paidOriginal

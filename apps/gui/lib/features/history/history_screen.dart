@@ -209,6 +209,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
         : PayjoinReceiver.instance.sessionsOf(walletId);
   }
 
+  List<PayjoinReceiveSession> get _receivesUnderWay {
+    final walletId = _appState?.activeWalletId;
+    return walletId == null
+        ? const []
+        : PayjoinReceiver.instance.underWayOf(walletId);
+  }
+
   /// The receive session that ended in [txid], when one did.
   PayjoinReceiveSession? _receivedBy(String txid) {
     for (final r in _receives) {
@@ -390,12 +397,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
         if (kinds.contains(e.kind)) e,
       // A watch-only wallet cannot sign: it never has one.
       for (final p in _payjoinsUnderWay) PayjoinEntry(p),
-      for (final r in _receives)
-        if (r.state.isOpen)
-          PayjoinReceiveEntry(
-            r,
-            authorised: PayjoinReceiver.instance.isAuthorised(r.id),
-          ),
+      // Open, or ended and still being received the normal way.
+      for (final r in _receivesUnderWay)
+        PayjoinReceiveEntry(
+          r,
+          authorised: PayjoinReceiver.instance.isAuthorised(r.id),
+        ),
     ]);
   }
 

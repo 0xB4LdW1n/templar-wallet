@@ -395,27 +395,101 @@ void main() {
       await _windDown(t);
     });
 
-    testWidgets('a finish whose checks fail ends the session, once', (t) async {
-      _bridge.payjoinReceiveFinishRefuses = true;
+    testWidgets('a finish whose checks fail: the payment comes in as a '
+        'normal one, by itself', (t) async {
+      _bridge
+        ..payjoinReceiveFinishRefuses = true
+        ..payjoinReceiveFallbackDelay = const Duration(seconds: 2);
       await _pumpReceive(t);
       await t.tap(_switch);
       await _passGate(t, 'Turn on');
-      await _wait(t, 6000);
+      // Start, a poll, the refused finish, the session read again.
+      await _wait(t, 1600);
       expect(_calls('payjoin_receive_finish'), 1);
+      expect(_rich('Receiving it as a normal payment…'), findsOneWidget);
       expect(
-        _rich(
-          'Nothing received by payjoin · the answer to the payer could '
-          'not be built or sent',
-        ),
+        find.text('The answer to the payer could not be built or sent'),
         findsOneWidget,
       );
-      // The payer's payment passed its checks: it can still come in.
-      await t.tap(
-        find.widgetWithText(SecondaryButton, 'Receive as a normal payment'),
+      expect(_app.payjoinReceiveUnderWay, isTrue);
+
+      await _wait(t, 5000);
+      expect(_calls('payjoin_receive_fallback'), 1);
+      expect(_calls('payjoin_receive_finish'), 1);
+      expect(_rich('Received as a normal payment'), findsOneWidget);
+      // The first cause stays the reason.
+      expect(
+        find.text('The answer to the payer could not be built or sent'),
+        findsOneWidget,
       );
+      expect(_app.payjoinReceiveUnderWay, isFalse);
+      await _windDown(t);
+    });
+
+    testWidgets('an earlier run\'s leftover holding a payment is received by '
+        'itself at start, though never authorised', (t) async {
+      final id = _bridge.seedPayjoinReceive(
+        walletId: 'wallet-1',
+        state: PayjoinReceiveState.expired,
+        withPayment: true,
+      );
+      await PayjoinReceiver.instance.open(_bridge, _app, 'wallet-1');
+      await _wait(t, 100);
+      expect(PayjoinReceiver.instance.isAuthorised(id), isFalse);
       await _wait(t, 3000);
       expect(_calls('payjoin_receive_fallback'), 1);
+      expect(_calls('payjoin_receive_finish'), 0);
+      final s = PayjoinReceiver.instance.sessionsOf('wallet-1').single;
+      expect(s.state, PayjoinReceiveState.paidOriginal);
+
+      // Said on Receive as a fact, with the reason.
+      await _pumpReceive(t);
       expect(_rich('Received as a normal payment'), findsOneWidget);
+      expect(
+        find.text('The link expired before the answer went out'),
+        findsOneWidget,
+      );
+      expect(_switchOn(t), isFalse);
+      await _windDown(t);
+    });
+
+    testWidgets('a broadcast that fails says so once and is not tried again', (
+      t,
+    ) async {
+      _bridge.payjoinReceiveFallbackFails =
+          'the payment is already spent by another transaction';
+      _bridge.seedPayjoinReceive(
+        walletId: 'wallet-1',
+        state: PayjoinReceiveState.failed,
+        reasonCode: 'proposal_failed',
+        withPayment: true,
+      );
+      await _pumpReceive(t);
+      await _wait(t, 1000);
+      expect(_calls('payjoin_receive_fallback'), 1);
+      expect(
+        find.text('The payment is already spent by another transaction'),
+        findsOneWidget,
+      );
+      expect(_app.payjoinReceiveUnderWay, isFalse);
+      await _wait(t, 120000);
+      expect(_calls('payjoin_receive_fallback'), 1);
+      await _windDown(t);
+    });
+
+    testWidgets('a payment the payer\'s checks rejected is not broadcast', (
+      t,
+    ) async {
+      _bridge.seedPayjoinReceive(
+        walletId: 'wallet-1',
+        state: PayjoinReceiveState.failed,
+        reasonCode: 'original_rejected',
+        withPayment: true,
+      );
+      await PayjoinReceiver.instance.open(_bridge, _app, 'wallet-1');
+      await _wait(t, 1000);
+      expect(_calls('payjoin_receive_fallback'), 0);
+      expect(_app.payjoinReceiveUnderWay, isFalse);
       await _windDown(t);
     });
 
@@ -682,6 +756,26 @@ void main() {
         find.text('As the payer signed it first · never broadcast'),
         findsOneWidget,
       );
+      await _windDown(t);
+    });
+
+    testWidgets('an ended session whose payment is coming in the normal way '
+        'is an open row until it settles', (t) async {
+      _bridge.payjoinReceiveFallbackDelay = const Duration(seconds: 4);
+      _bridge.seedPayjoinReceive(
+        walletId: 'wallet-1',
+        state: PayjoinReceiveState.failed,
+        reasonCode: 'proposal_failed',
+        withPayment: true,
+      );
+      await pumpActivity(t);
+      expect(find.text('Payjoin receive'), findsOneWidget);
+      expect(_rich('Receiving it as a normal payment'), findsOneWidget);
+      expect(_app.payjoinReceiveUnderWay, isTrue);
+
+      await _wait(t, 5000);
+      expect(find.text('Payjoin receive'), findsNothing);
+      expect(_app.payjoinReceiveUnderWay, isFalse);
       await _windDown(t);
     });
 
