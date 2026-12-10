@@ -22,6 +22,7 @@ import '../shared/widgets/wallet_plate.dart';
 import '../features/wallet_picker/wallet_flags.dart';
 import '../features/vault/lock_action.dart';
 import '../features/send/payjoin_settle.dart';
+import '../features/receive/payjoin_receiver.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 
@@ -276,19 +277,21 @@ class _MobileShellState extends State<MobileShell> {
           // In the Scaffold's own slot rather than at the foot of the
           // Column: the keyboard then covers the bar and the page above it
           // resizes, instead of the bar riding up on top of the keyboard.
-          bottomNavigationBar: Selector<AppState, (bool, bool, bool)>(
+          bottomNavigationBar: Selector<AppState, (bool, bool, bool, bool)>(
             selector: (_, st) => (
               st.activeWalletLiquid,
               st.loansEnabled,
               st.payjoinUnderWay && !st.isActiveWalletWatchOnly,
+              st.payjoinReceiveUnderWay,
             ),
             builder: (context, flags, _) {
-              final (liquid, loans, payjoin) = flags;
+              final (liquid, loans, payjoin, payjoinReceive) = flags;
               return MobileTabBar(
                 items: mobileNavItems(
                   liquid: liquid,
                   loans: loans,
                   payjoinUnderWay: payjoin,
+                  payjoinReceiveUnderWay: payjoinReceive,
                 ),
                 currentRoute: mobileNavRouteFor(widget.currentPath),
                 onSelect: (route) => context.go(route),
@@ -308,12 +311,14 @@ class _MobileShellState extends State<MobileShell> {
 /// inside Settings, and LiquiDEX and Peg share the Liquid tab as a switch
 /// under the header. The Liquid tab is gated — a Bitcoin-only wallet has
 /// nothing to put behind it; Loans is opt-in (`AppState.loansEnabled`) and
-/// Liquid-only. A payjoin under way puts the waiting dot on Dashboard, the
-/// tab that holds Send (the sidebar puts it beside Send itself).
+/// Liquid-only. A payjoin under way, sent or received, puts the waiting dot
+/// on Dashboard, the tab that holds Send and Receive (the sidebar puts it
+/// beside Send or Receive itself).
 List<MobileTabItem> mobileNavItems({
   required bool liquid,
   bool loans = false,
   bool payjoinUnderWay = false,
+  bool payjoinReceiveUnderWay = false,
 }) {
   return [
     MobileTabItem(
@@ -321,7 +326,11 @@ List<MobileTabItem> mobileNavItems({
       label: 'Dashboard',
       route: AppRoutes.dashboard,
       icon: Icons.home_outlined,
-      waiting: payjoinUnderWay ? _payjoinWaiting : null,
+      waiting: payjoinUnderWay
+          ? _payjoinWaiting
+          : payjoinReceiveUnderWay
+          ? _payjoinReceiveWaiting
+          : null,
     ),
     if (liquid && loans)
       const MobileTabItem(
@@ -983,7 +992,14 @@ class _Sidebar extends StatelessWidget {
                   Icons.arrow_outward_outlined,
                   waiting: appState.payjoinUnderWay ? _payjoinWaiting : null,
                 ),
-              _item(AppRoutes.receive, 'Receive', Icons.call_received_outlined),
+              _item(
+                AppRoutes.receive,
+                'Receive',
+                Icons.call_received_outlined,
+                waiting: appState.payjoinReceiveUnderWay
+                    ? _payjoinReceiveWaiting
+                    : null,
+              ),
               _item(AppRoutes.history, 'Activity', Icons.history_outlined),
               _item(
                 AppRoutes.utxos,
@@ -1038,6 +1054,9 @@ class _Sidebar extends StatelessWidget {
 
 /// What the waiting dot beside Send (or, on a phone, Dashboard) says.
 const String _payjoinWaiting = 'A payjoin is under way';
+
+/// What the waiting dot beside Receive (or, on a phone, Dashboard) says.
+const String _payjoinReceiveWaiting = 'A payjoin receive is under way';
 
 // ── Header ────────────────────────────────────────────────────────────────────
 
@@ -1495,6 +1514,7 @@ Future<void> applyWalletSync(
 ) async {
   if (outcomes['btc'] == 'ok') {
     await PayjoinSettle.afterSync(bridge, appState, walletId);
+    await PayjoinReceiver.instance.afterSync(walletId);
   }
   appState.applySyncOutcomes(outcomes);
 }
@@ -1504,6 +1524,12 @@ void scheduleAutoSync(BuildContext context, WalletBridge bridge) {
   WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!context.mounted) return;
     final appState = context.read<AppState>();
+    // The wallet's payjoin receive sessions run while the app does: pick up
+    // the open ones (a request found this way waits for the password).
+    final walletId = appState.activeWalletId;
+    if (walletId != null) {
+      unawaited(PayjoinReceiver.instance.open(bridge, appState, walletId));
+    }
     if (appState.autoSync && appState.activeWalletId != null) {
       syncActiveWallet(appState, bridge);
     }

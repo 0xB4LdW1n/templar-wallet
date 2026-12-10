@@ -70,6 +70,20 @@ class AppState extends ChangeNotifier {
     return t.startsWith('Hardware (') || t.toLowerCase().contains('hardware');
   }
 
+  /// True when the active wallet's key is on this device and signs alone:
+  /// not a USB device, an air-gapped signer, a multisig or a watch-only
+  /// wallet. Payjoin receiving is offered on these only, for now.
+  bool get isActiveWalletSoftware {
+    if (_activeWalletId == null || _hwWatchOnly || isActiveWalletHardware) {
+      return false;
+    }
+    final t = (_activeWalletType ?? '').toLowerCase();
+    return !t.contains('air-gap') &&
+        !t.contains('airgap') &&
+        !t.contains('multisig') &&
+        !t.contains('watch');
+  }
+
   /// True when the active wallet is a pure watch-only wallet — view only,
   /// no way to sign at all, so Send is hidden entirely. Exact match: the
   /// air-gap label ("Air-gap watch-only") also contains "watch-only" but that
@@ -279,6 +293,23 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The active wallet's payjoin receive sessions still under way (a link
+  /// out, a payment arriving): the dot beside Receive. Kept current by the
+  /// receiver that drives them (`PayjoinReceiver`).
+  Set<String> _payjoinReceivesUnderWay = const {};
+  bool get payjoinReceiveUnderWay => _payjoinReceivesUnderWay.isNotEmpty;
+
+  void setPayjoinReceivesUnderWay(String walletId, Iterable<String> ids) {
+    if (walletId != _activeWalletId) return;
+    final next = ids.toSet();
+    if (next.length == _payjoinReceivesUnderWay.length &&
+        next.containsAll(_payjoinReceivesUnderWay)) {
+      return;
+    }
+    _payjoinReceivesUnderWay = next;
+    notifyListeners();
+  }
+
   Future<void> setLiquidDexEnabled(bool value) async {
     if (_liquidDexEnabled == value) return;
     _liquidDexEnabled = value;
@@ -395,6 +426,7 @@ class AppState extends ChangeNotifier {
       cachedDashboard = null;
       cachedTransactions = null;
       _payjoinsUnderWay = const {};
+      _payjoinReceivesUnderWay = const {};
     }
     _activeWalletId = id;
     _activeWalletName = name;

@@ -28,6 +28,8 @@ import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import '../../services/address_label_store.dart';
 import '../hardware/hw_error.dart';
+import 'payjoin_receive_row.dart';
+import 'payjoin_receiver.dart';
 import 'address_dialogs.dart';
 import 'address_rows.dart';
 import 'models/address_info.dart';
@@ -213,7 +215,9 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
   /// something is asked for, the whole request afterwards.
   String get _copyLabel {
     if (_copied) return 'Copied';
-    return _paymentUri != null ? 'Copy payment link' : 'Copy address';
+    return _paymentUri != null || _payjoinLink != null
+        ? 'Copy payment link'
+        : 'Copy address';
   }
 
   /// What this chain calls its coin, for the unit chip and the ≈ line.
@@ -250,9 +254,34 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     );
   }
 
-  /// What the QR carries and what Copy and Share hand over — the payment
-  /// link once one has been asked for, the bare address otherwise.
-  String get _shareData => _paymentUri ?? _current!.address;
+  /// What the QR carries and what Copy and Share hand over — the payjoin
+  /// link while one waits for the payer, else the payment link once one has
+  /// been asked for, the bare address otherwise.
+  String get _shareData => _payjoinLink ?? _paymentUri ?? _current!.address;
+
+  /// The payjoin link of this wallet, on the Bitcoin side, while it waits.
+  String? get _payjoinLink {
+    if (_selectedAsset != 'BTC') return null;
+    final st = context.read<AppState>();
+    final walletId = st.activeWalletId;
+    if (walletId == null || !st.isActiveWalletSoftware) return null;
+    return payjoinReceiveLink(walletId);
+  }
+
+  /// "Receive with Payjoin", under the request: Bitcoin only.
+  Widget? _payjoinRow(BuildContext context) {
+    final walletId = context.read<AppState>().activeWalletId;
+    if (_selectedAsset != 'BTC' || walletId == null || _current == null) {
+      return null;
+    }
+    return PayjoinReceiveRow(
+      bridge: _bridge,
+      walletId: walletId,
+      shownAddress: _current!.address,
+      amountSats: _requestSats,
+      label: _requestNote,
+    );
+  }
 
   /// Whether the ⇅ can flip the field right now: only with a live price, as
   /// a fiat figure cannot be resolved to coin without one.
@@ -321,7 +350,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     await SharePlus.instance.share(
       ShareParams(
         text: _shareData,
-        subject: _paymentUri != null
+        subject: _paymentUri != null || _payjoinLink != null
             ? 'Payment request'
             : (_selectedAsset == 'BTC'
                   ? 'Bitcoin ${app.bitcoinNetworkName} address'
@@ -504,6 +533,14 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
           )
         : null;
 
+    // The QR, Copy and Share follow the payjoin link as it comes and goes.
+    return ListenableBuilder(
+      listenable: PayjoinReceiver.instance,
+      builder: (context, _) => _page(context, phone, chainSwitch),
+    );
+  }
+
+  Widget _page(BuildContext context, bool phone, Widget? chainSwitch) {
     final Widget body;
     if (_loading) {
       body = const Padding(
@@ -600,6 +637,10 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
           ),
           const SizedBox(height: AppSpacing.lg),
           _requestSection(context),
+          if (_payjoinRow(context) case final row?) ...[
+            const SizedBox(height: AppSpacing.md),
+            row,
+          ],
           const SizedBox(height: AppSpacing.lg),
           PrimaryButton(
             label: _copyLabel,
@@ -751,7 +792,16 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
               horizontal: AppSpacing.cardPaddingSmall,
               vertical: AppSpacing.xs,
             ),
-            child: _requestSection(context),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _requestSection(context),
+                if (_payjoinRow(context) case final row?) ...[
+                  Divider(height: 1, thickness: 1, color: s.edge),
+                  row,
+                ],
+              ],
+            ),
           ),
         ),
         const SizedBox(height: AppSpacing.xl),

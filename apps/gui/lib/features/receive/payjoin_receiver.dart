@@ -1,0 +1,529 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+
+import '../../app/app_state.dart';
+import '../../app/shell.dart' show syncActiveWallet;
+import '../../bridge/wallet_bridge.dart';
+import '../send/models/payjoin.dart';
+
+/// The active wallet's payjoin receive sessions, driven by the app while it
+/// runs — not by the Receive screen, so the wallet answers a payer while the
+/// user is elsewhere.
+///
+/// One loop per open session, its steps one after another:
+/// - `waiting`: poll the directory (each step is one long poll in the
+///   engine), with a pause between polls and a growing one after errors;
+/// - `request_ready`: send the answer (`payjoin_receive_finish`) by itself
+///   when the session is [isAuthorised] — the password was given when the
+///   link was made, in this run of the app, for this wallet. A session found
+///   any other way (after a restart, or after the wallet was closed or
+///   locked) waits for [answer], which the screen calls only after asking
+///   the password again;
+/// - `proposal_sent`: sync and settle from the history now and then; after
+///   [kPayjoinReceiveFallbackAfter] with neither transaction there, receive
+///   the payer's payment as they signed it (`payjoin_receive_fallback`), so
+///   a payer that never finishes cannot hold the payment.
+///
+/// Loops stop when their session ends, and all of them when the wallet is
+/// closed or locked (the active wallet changes). Every check, coin, figure
+/// and signature is the engine's; this only decides when to ask.
+class PayjoinReceiver extends ChangeNotifier {
+  PayjoinReceiver._();
+
+  static final PayjoinReceiver instance = PayjoinReceiver._();
+
+  /// Between two polls while waiting: a poll holds its call open on the
+  /// directory itself, so this only keeps a quick answer from spinning.
+  static const Duration pollGap = Duration(seconds: 1);
+
+  /// Between two settles of a request waiting for the password (offline).
+  static const Duration settleGap = Duration(seconds: 30);
+
+  /// Between two syncs while the payer has the answer.
+  static const Duration syncGap = Duration(seconds: 60);
+
+  /// After a call that answered `PAYJOIN_BUSY`.
+  static const Duration busyGap = Duration(seconds: 2);
+
+  /// The pause after the n-th error in a row: 2, 4, 8 … 60 s.
+  static Duration backoff(int failures) =>
+      Duration(seconds: math.min(60, 1 << math.min(failures, 6)));
+
+  WalletBridge? _bridge;
+  AppState? _app;
+  String? _walletId;
+  Future<void>? _loading;
+
+  /// Bumped on every start-over: an answer from before it is dropped.
+  int _epoch = 0;
+
+  final Map<String, PayjoinReceiveSession> _sessions = {};
+  final Map<String, _Loop> _loops = {};
+
+  /// Sessions the app may answer by itself.
+  final Set<String> _authorised = {};
+
+  /// Sessions made or acted on in this run: the Receive screen keeps
+  /// showing their outcome.
+  final Set<String> _made = {};
+
+  /// Sessions the app received as a normal payment by itself, after the
+  /// wait.
+  final Set<String> _fellBack = {};
+
+  /// Sessions the user asked to receive as a normal payment, until done.
+  final Set<String> _plainWanted = {};
+
+  /// Why the last call of a session's loop failed, until one succeeds.
+  final Map<String, String> _errors = {};
+
+  /// One call at a time per session, whoever makes it.
+  final Set<String> _busy = {};
+
+  // ── Reading ─────────────────────────────────────────────────────────────────
+
+  /// The wallet's sessions, newest first; empty for another wallet.
+  List<PayjoinReceiveSession> sessionsOf(String walletId) {
+    if (walletId != _walletId) return const [];
+    final all = _sessions.values.toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return all;
+  }
+
+  /// The sessions still under way.
+  List<PayjoinReceiveSession> openOf(String walletId) => [
+    for (final s in sessionsOf(walletId))
+      if (s.state.isOpen) s,
+  ];
+
+  /// What the Receive screen shows: the newest session still under way, else
+  /// the newest made or acted on in this run (its outcome, as facts).
+  PayjoinReceiveSession? shownOf(String walletId) {
+    final all = sessionsOf(walletId);
+    for (final s in all) {
+      if (s.state.isOpen) return s;
+    }
+    for (final s in all) {
+      if (_made.contains(s.id)) return s;
+    }
+    return null;
+  }
+
+  bool isAuthorised(String id) => _authorised.contains(id);
+
+  /// The app received it as a normal payment by itself, after the wait.
+  bool fellBackByItself(String id) => _fellBack.contains(id);
+
+  /// The user asked to receive it as a normal payment; it is under way.
+  bool receivingAsNormal(String id) => _plainWanted.contains(id);
+
+  String? errorOf(String id) => _errors[id];
+
+  // ── Binding ─────────────────────────────────────────────────────────────────
+
+  /// Read [walletId]'s sessions (offline) and drive the open ones. Called
+  /// by the shell when a wallet opens and by the screens that show them;
+  /// the first call for a wallet loads, the rest wait for that load.
+  /// Sessions found here are not authorised.
+  Future<void> open(WalletBridge bridge, AppState app, String walletId) {
+    if (_app != app || _bridge != bridge || _walletId != walletId) {
+      // Another wallet (or engine): start over. Quietly — this runs from
+      // the screens' initState; the load says when there is news.
+      _close(notify: false);
+      if (_app != app) {
+        _detachApp();
+        _app = app;
+        app.addListener(_onApp);
+      }
+      _walletId = walletId;
+      _bridge = bridge;
+    }
+    return _loading ??= _load(walletId);
+  }
+
+  Future<void> _load(String walletId) async {
+    final epoch = _epoch;
+    final List<PayjoinReceiveSession> listed;
+    try {
+      listed = await _bridge!.payjoinReceiveList(walletId);
+    } catch (_) {
+      // An engine without payjoin receive: nothing to drive.
+      if (epoch == _epoch) _loading = null;
+      return;
+    }
+    if (epoch != _epoch) return;
+    for (final s in listed) {
+      _sessions.putIfAbsent(s.id, () => s);
+    }
+    _publish();
+    for (final s in listed) {
+      if (s.state.isOpen) _drive(s.id);
+    }
+  }
+
+  void _onApp() {
+    final app = _app;
+    if (app == null || _walletId == null) return;
+    // Closed, locked, or another wallet: its sessions stop here, and so
+    // does every authorisation.
+    if (app.activeWalletId != _walletId) _close();
+  }
+
+  void _detachApp() {
+    try {
+      _app?.removeListener(_onApp);
+    } catch (_) {
+      // Already disposed (a test tore its tree down).
+    }
+    _app = null;
+  }
+
+  void _close({bool notify = true}) {
+    _epoch++;
+    for (final loop in _loops.values) {
+      loop.stop();
+    }
+    _loops.clear();
+    _sessions.clear();
+    _authorised.clear();
+    _made.clear();
+    _fellBack.clear();
+    _plainWanted.clear();
+    _errors.clear();
+    _walletId = null;
+    _loading = null;
+    if (notify) notifyListeners();
+  }
+
+  /// Forget everything (tests).
+  @visibleForTesting
+  static void debugReset() {
+    instance
+      .._close(notify: false)
+      .._detachApp()
+      .._bridge = null;
+  }
+
+  // ── Acting ──────────────────────────────────────────────────────────────────
+
+  /// Open a link (`payjoin_receive_start`) the app will answer by itself.
+  /// The caller has asked the password just before. Errors are the
+  /// engine's, thrown as they come.
+  Future<PayjoinReceiveSession> start({
+    required WalletBridge bridge,
+    required AppState app,
+    required String walletId,
+    int? amountSats,
+    String? label,
+  }) async {
+    await open(bridge, app, walletId);
+    final epoch = _epoch;
+    final s = await bridge.payjoinReceiveStart(
+      walletId: walletId,
+      amountSats: amountSats,
+      label: label == null || label.isEmpty ? null : label,
+    );
+    if (epoch != _epoch) return s;
+    _authorised.add(s.id);
+    _made.add(s.id);
+    _put(epoch, s, add: true);
+    _drive(s.id);
+    return s;
+  }
+
+  /// Close a link nobody paid yet (`payjoin_receive_forget`).
+  Future<void> cancel(String id) async {
+    final walletId = _walletId;
+    final bridge = _bridge;
+    if (walletId == null || bridge == null) return;
+    final epoch = _epoch;
+    await bridge.payjoinReceiveForget(walletId, id);
+    if (epoch != _epoch) return;
+    _loops.remove(id)?.stop();
+    _sessions.remove(id);
+    _authorised.remove(id);
+    _made.remove(id);
+    _errors.remove(id);
+    _publish();
+  }
+
+  /// Replace a link nobody paid yet with one for another amount or note,
+  /// under the same authorisation.
+  Future<PayjoinReceiveSession?> remake(
+    String id, {
+    int? amountSats,
+    String? label,
+  }) async {
+    final walletId = _walletId;
+    final bridge = _bridge;
+    final app = _app;
+    if (walletId == null || bridge == null || app == null) return null;
+    if (!_authorised.contains(id)) return null;
+    await cancel(id);
+    return start(
+      bridge: bridge,
+      app: app,
+      walletId: walletId,
+      amountSats: amountSats,
+      label: label,
+    );
+  }
+
+  /// The user gave the password for a request found without one: answer it
+  /// now.
+  void answer(String id) {
+    if (!_sessions.containsKey(id)) return;
+    _authorised.add(id);
+    _made.add(id);
+    notifyListeners();
+    final loop = _loops[id];
+    if (loop != null) {
+      loop.wake();
+    } else {
+      _drive(id);
+    }
+  }
+
+  /// Receive the payer's payment as they signed it, now: the session's loop
+  /// does it at its next turn, after the call it may be in.
+  void receiveAsNormal(String id) {
+    final s = _sessions[id];
+    if (s == null || !s.state.requestLive) return;
+    _plainWanted.add(id);
+    _made.add(id);
+    _errors.remove(id);
+    notifyListeners();
+    final loop = _loops[id];
+    if (loop != null) {
+      loop.wake();
+    } else {
+      _drive(id);
+    }
+  }
+
+  /// After a sync of [walletId] whose Bitcoin chain went through: settle
+  /// every session with a live request from the history just synced, so the
+  /// screens that reload next see where each stands. Sessions in the middle
+  /// of a call are left to it.
+  Future<void> afterSync(String walletId) async {
+    if (walletId != _walletId) return;
+    for (final s in openOf(walletId)) {
+      if (!s.state.requestLive) continue;
+      try {
+        await _step(s.id);
+      } catch (_) {
+        // The loop will try again.
+      }
+    }
+  }
+
+  // ── The loop ────────────────────────────────────────────────────────────────
+
+  void _drive(String id) {
+    if (_loops.containsKey(id)) return;
+    final loop = _Loop();
+    _loops[id] = loop;
+    unawaited(
+      _run(id, loop).whenComplete(() {
+        loop.stop();
+        if (_loops[id] == loop) _loops.remove(id);
+      }),
+    );
+  }
+
+  Future<void> _run(String id, _Loop loop) async {
+    while (!loop.stopped) {
+      final s = _sessions[id];
+      if (s == null || !s.state.isOpen) return;
+      var rest = Duration.zero;
+      try {
+        if (_plainWanted.contains(id) && s.state.requestLive) {
+          // Once: a failure is shown and the button is there again.
+          try {
+            await _fallback(id);
+          } finally {
+            _plainWanted.remove(id);
+          }
+          continue;
+        }
+        switch (s.state) {
+          case PayjoinReceiveState.waiting:
+            final after = await _step(id);
+            // A payment arrived: no pause before answering it.
+            if (after?.state == PayjoinReceiveState.waiting) rest = pollGap;
+          case PayjoinReceiveState.requestReady:
+            if (_authorised.contains(id)) {
+              final after = await _finish(id);
+              if (after != null &&
+                  after.state == PayjoinReceiveState.requestReady &&
+                  after.lastError != null) {
+                // Did not get through: the same call again, later.
+                throw _Transient(after.lastError!);
+              }
+            } else {
+              // Waits for the password; meanwhile only settles.
+              await _step(id);
+              rest = settleGap;
+            }
+          case PayjoinReceiveState.proposalSent:
+            loop.deadline ??= Timer(kPayjoinReceiveFallbackAfter, () {
+              loop.fallbackDue = true;
+              loop.wake();
+            });
+            await _syncAndSettle(id);
+            if (_sessions[id]?.state != PayjoinReceiveState.proposalSent) {
+              // Settled: the loop ends at its next turn.
+            } else if (loop.fallbackDue) {
+              await _fallback(id, byItself: true);
+            } else {
+              rest = syncGap;
+            }
+          default:
+            return;
+        }
+        loop.failures = 0;
+        if (_errors.remove(id) != null) notifyListeners();
+      } catch (e) {
+        if (PayjoinErrors.hasTag(e, PayjoinErrors.busy)) {
+          rest = busyGap;
+        } else {
+          loop.failures++;
+          rest = backoff(loop.failures);
+          _errors[id] = e is _Transient ? e.message : PayjoinErrors.text(e);
+          notifyListeners();
+        }
+      }
+      if (!loop.stopped && rest > Duration.zero) await loop.nap(rest);
+    }
+  }
+
+  Future<PayjoinReceiveSession?> _call(
+    String id,
+    Future<PayjoinReceiveSession> Function(WalletBridge, String) call,
+  ) async {
+    final walletId = _walletId;
+    final bridge = _bridge;
+    if (walletId == null || bridge == null) return null;
+    if (!_busy.add(id)) throw _busyHere;
+    final epoch = _epoch;
+    try {
+      final s = await call(bridge, walletId);
+      _put(epoch, s);
+      return s;
+    } finally {
+      _busy.remove(id);
+    }
+  }
+
+  Future<PayjoinReceiveSession?> _step(String id) =>
+      _call(id, (b, w) => b.payjoinReceiveStep(w, id));
+
+  Future<PayjoinReceiveSession?> _finish(String id) =>
+      _call(id, (b, w) => b.payjoinReceiveFinish(w, id));
+
+  /// Broadcast the payer's payment as they signed it, then read the
+  /// session back and refresh the history so it shows.
+  Future<void> _fallback(String id, {bool byItself = false}) async {
+    final walletId = _walletId;
+    final bridge = _bridge;
+    if (walletId == null || bridge == null) return;
+    if (!_busy.add(id)) throw _busyHere;
+    final epoch = _epoch;
+    try {
+      await bridge.payjoinReceiveFallback(walletId, id);
+      if (epoch != _epoch) return;
+      if (byItself) _fellBack.add(id);
+      final listed = await bridge.payjoinReceiveList(walletId);
+      for (final s in listed) {
+        if (s.id == id) _put(epoch, s);
+      }
+    } finally {
+      _busy.remove(id);
+    }
+    await _syncAndSettle(null);
+  }
+
+  /// Refresh the history; the sync's own hook ([afterSync]) settles every
+  /// live request from it before the screens reload, so a payment is never
+  /// shown twice. While another sync runs, only a settle of [id] (that
+  /// sync's hook settles too).
+  Future<void> _syncAndSettle(String? id) async {
+    final app = _app;
+    final bridge = _bridge;
+    if (app == null || bridge == null || app.activeWalletId != _walletId) {
+      return;
+    }
+    if (app.syncState == SyncState.syncing) {
+      if (id != null) await _step(id);
+      return;
+    }
+    await syncActiveWallet(app, bridge);
+  }
+
+  /// Keep the engine's latest word on [s]. Only a start (or a load) adds a
+  /// session: an answer to a call made before the link was cancelled does
+  /// not bring it back.
+  void _put(int epoch, PayjoinReceiveSession s, {bool add = false}) {
+    if (epoch != _epoch || (!add && !_sessions.containsKey(s.id))) return;
+    _sessions[s.id] = s;
+    _publish();
+    // An ended session's loop leaves at its next turn; do not let it sleep.
+    if (!s.state.isOpen) _loops[s.id]?.wake();
+  }
+
+  void _publish() {
+    final walletId = _walletId;
+    if (walletId != null) {
+      _app?.setPayjoinReceivesUnderWay(walletId, [
+        for (final s in _sessions.values)
+          if (s.state.isOpen) s.id,
+      ]);
+    }
+    notifyListeners();
+  }
+}
+
+/// Another call of the same session is under way here: wait for it.
+final Exception _busyHere = Exception(
+  '${PayjoinErrors.busy}: a call of this session runs',
+);
+
+class _Transient implements Exception {
+  const _Transient(this.message);
+  final String message;
+}
+
+/// One session's loop: whether it should stop, its wake-up, its errors in a
+/// row and the wait before the payment is received the normal way.
+class _Loop {
+  bool stopped = false;
+  bool fallbackDue = false;
+  int failures = 0;
+  Timer? deadline;
+  Completer<void>? _nap;
+  Timer? _napTimer;
+
+  Future<void> nap(Duration d) {
+    final c = Completer<void>();
+    _nap = c;
+    _napTimer = Timer(d, wake);
+    return c.future;
+  }
+
+  void wake() {
+    _napTimer?.cancel();
+    _napTimer = null;
+    final c = _nap;
+    _nap = null;
+    if (c != null && !c.isCompleted) c.complete();
+  }
+
+  void stop() {
+    stopped = true;
+    deadline?.cancel();
+    deadline = null;
+    wake();
+  }
+}
