@@ -23,6 +23,7 @@ import '../features/wallet_picker/models/wallet_summary.dart';
 import '../features/liquid/models/issue_result.dart';
 import '../features/swap/models/swap_offer.dart';
 import '../features/peg/models/peg_models.dart';
+import '../features/send/models/payjoin.dart';
 import '../features/send/models/tx_preview.dart';
 import '../features/protocol/models/protocol_proof.dart';
 import '../features/psbt/models/psbt_inspection.dart';
@@ -721,6 +722,109 @@ class FfiWalletBridge implements WalletBridge {
         as String;
   }
 
+  // ── Payjoin send ────────────────────────────────────────────────────────────
+
+  @override
+  Future<PaymentLink> parseBitcoinUri(String uri) async {
+    final raw =
+        await _ok('parse_bitcoin_uri', {'uri': uri}) as Map<String, dynamic>;
+    return PaymentLink.fromJson(raw);
+  }
+
+  @override
+  Future<PayjoinPreview> payjoinPreview({
+    required String walletId,
+    required String uri,
+    required double feeRate,
+    int? amountSats,
+    List<String>? utxos,
+  }) async {
+    final raw =
+        await _ok('payjoin_preview', {
+              'wallet_id': walletId,
+              'uri': uri,
+              'fee_rate': feeRate,
+              'amount_sats': ?amountSats,
+              'utxos': ?utxos,
+            })
+            as Map<String, dynamic>;
+    return PayjoinPreview.fromJson(raw);
+  }
+
+  @override
+  Future<PayjoinSession> payjoinStart({
+    required String walletId,
+    required String uri,
+    required double feeRate,
+    int? amountSats,
+    List<String>? utxos,
+    String? signedPsbt,
+  }) async {
+    final raw =
+        await _ok('payjoin_start', {
+              'wallet_id': walletId,
+              'uri': uri,
+              'fee_rate': feeRate,
+              'amount_sats': ?amountSats,
+              'utxos': ?utxos,
+              'signed_psbt': ?signedPsbt,
+            })
+            as Map<String, dynamic>;
+    return PayjoinSession.fromJson(raw);
+  }
+
+  @override
+  Future<PayjoinSession> payjoinStep(String walletId, String id) async {
+    final raw =
+        await _ok('payjoin_step', {'wallet_id': walletId, 'id': id})
+            as Map<String, dynamic>;
+    return PayjoinSession.fromJson(raw);
+  }
+
+  @override
+  Future<String> payjoinFinish(
+    String walletId,
+    String id, {
+    String? signedPsbt,
+  }) async {
+    final raw =
+        await _ok('payjoin_finish', {
+              'wallet_id': walletId,
+              'id': id,
+              'signed_psbt': ?signedPsbt,
+            })
+            as Map<String, dynamic>;
+    return raw['txid'] as String;
+  }
+
+  @override
+  Future<String> payjoinFallback(String walletId, String id) async {
+    final raw =
+        await _ok('payjoin_fallback', {'wallet_id': walletId, 'id': id})
+            as Map<String, dynamic>;
+    return raw['txid'] as String;
+  }
+
+  @override
+  Future<List<PayjoinSession>> payjoinList(String walletId) async {
+    final raw =
+        await _ok('payjoin_list', {'wallet_id': walletId}) as List<dynamic>;
+    return raw
+        .map((e) => PayjoinSession.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  @override
+  Future<void> payjoinForget(String walletId, String id) async {
+    await _ok('payjoin_forget', {'wallet_id': walletId, 'id': id});
+  }
+
+  @override
+  Future<PayjoinRelays> getPayjoinSettings() async {
+    final raw = await _ok('get_payjoin_settings', {}) as Map<String, dynamic>;
+    return PayjoinRelays.fromJson(raw);
+  }
+
   @override
   Future<String> consolidateUtxos({
     required String walletId,
@@ -1373,6 +1477,7 @@ class FfiWalletBridge implements WalletBridge {
       note: j['note'] as String?,
       counterparty: j['counterparty'] as String?,
       fiatEstimate: j['fiat_estimate'] as String?,
+      payjoin: j['payjoin'] as bool? ?? false,
     );
   }
 
@@ -1394,6 +1499,7 @@ class FfiWalletBridge implements WalletBridge {
       address: j['address'] as String?,
       ticker: j['ticker'] as String?,
       assetId: j['asset_id'] as String?,
+      reserved: j['reserved'] as bool? ?? false,
     );
   }
 

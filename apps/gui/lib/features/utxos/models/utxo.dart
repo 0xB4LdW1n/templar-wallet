@@ -18,6 +18,7 @@ class Utxo {
     this.ticker,
     this.assetId,
     this.isSelected = false,
+    this.reserved = false,
   });
 
   final String outpoint;
@@ -30,6 +31,11 @@ class Utxo {
   final String? ticker;
   final String? assetId;
   final bool isSelected;
+
+  /// Bitcoin: an open payjoin session holds this coin — the payment it
+  /// signed spends it — so nothing else may pick it until that payment goes
+  /// out or the session is dropped. Not a frozen coin. From the engine.
+  final bool reserved;
 
   /// The transaction that created this coin.
   String get txid => outpoint.split(':').first;
@@ -92,6 +98,7 @@ class Utxo {
     String? label,
     UtxoState? state,
     bool clearLabel = false,
+    bool? reserved,
   }) => Utxo(
     outpoint: outpoint,
     amount: amount,
@@ -103,5 +110,6 @@ class Utxo {
     ticker: ticker,
     assetId: assetId,
     isSelected: isSelected ?? this.isSelected,
+    reserved: reserved ?? this.reserved,
   );
 }

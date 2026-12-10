@@ -96,6 +96,7 @@ class Transaction {
     this.note,
     this.counterparty,
     this.fiatEstimate,
+    this.payjoin = false,
   });
 
   final String txid;
@@ -129,6 +130,11 @@ class Transaction {
   final String? note;
   final String? counterparty;
   final String? fiatEstimate;
+
+  /// The engine broadcast this transaction as the payjoin of a session of
+  /// this wallet: the receiver added a coin of theirs, so the wallet does
+  /// not own every input and offers no Speed up or Cancel on it.
+  final bool payjoin;
 
   bool get isConfirmed => confirmations > 0;
   bool get canSpeedUp => canRbf || canCpfp;
@@ -195,5 +201,6 @@ class Transaction {
     note: note ?? this.note,
     counterparty: counterparty,
     fiatEstimate: fiatEstimate,
+    payjoin: payjoin,
   );
 }

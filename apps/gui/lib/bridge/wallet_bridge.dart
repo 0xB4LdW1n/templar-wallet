@@ -13,6 +13,7 @@ import '../features/history/models/transaction.dart';
 import '../features/history/models/fee_bump_preview.dart';
 import '../features/utxos/models/utxo.dart';
 import '../features/wallet_info/models/wallet_info.dart';
+import '../features/send/models/payjoin.dart';
 import '../features/send/models/tx_preview.dart';
 import '../features/liquid/models/issue_result.dart';
 import '../features/swap/models/swap_offer.dart';
@@ -386,6 +387,69 @@ abstract class WalletBridge {
     String assetId = 'BTC',
     List<String>? utxos,
   });
+
+  // ── Payjoin send (BIP 77) ───────────────────────────────────────────────────
+  //
+  // The engine owns the protocol, the checks, the session files and the
+  // network rounds (templarlib, `payjoin_*`); the app drives the steps and
+  // shows what they return. Errors carry the tags in [PayjoinErrors].
+
+  /// Read a BIP21 link whole — address, amount, label and its payjoin
+  /// endpoint — the way the engine will when the payment starts. No wallet
+  /// needed, only the network the address must belong to.
+  Future<PaymentLink> parseBitcoinUri(String uri);
+
+  /// What a payjoin of this payment may add to its fee at most, before
+  /// anything is signed. Offline. Contract request (`payjoin_preview`).
+  Future<PayjoinPreview> payjoinPreview({
+    required String walletId,
+    required String uri,
+    required double feeRate,
+    int? amountSats,
+    List<String>? utxos,
+  });
+
+  /// Start a payjoin: the payment as it is signed (the fallback) becomes a
+  /// session. Offline. Without [signedPsbt] the engine builds and signs with
+  /// the wallet's own key, and answers `PAYJOIN_NEEDS_SIGNED_PSBT` when it
+  /// cannot sign alone; the host then signs elsewhere and passes the PSBT.
+  Future<PayjoinSession> payjoinStart({
+    required String walletId,
+    required String uri,
+    required double feeRate,
+    int? amountSats,
+    List<String>? utxos,
+    String? signedPsbt,
+  });
+
+  /// One network round: the first hands the signed payment to the receiver,
+  /// later ones ask once for the proposal. A round that did not get through
+  /// leaves the session as it was, with [PayjoinSession.lastError] set.
+  Future<PayjoinSession> payjoinStep(String walletId, String id);
+
+  /// Sign the proposal with the wallet's key — or take [signedPsbt], signed
+  /// elsewhere — and broadcast it. Returns the txid.
+  Future<String> payjoinFinish(
+    String walletId,
+    String id, {
+    String? signedPsbt,
+  });
+
+  /// Broadcast the payment as it was signed instead. Returns the txid.
+  Future<String> payjoinFallback(String walletId, String id);
+
+  /// The active wallet's sessions, newest first.
+  Future<List<PayjoinSession>> payjoinList(String walletId);
+
+  /// Drop a session. Refused (`PAYJOIN_ORIGINAL_EXPOSED`) once the signed
+  /// payment was handed to the receiver and nothing was broadcast.
+  Future<void> payjoinForget(String walletId, String id);
+
+  /// The relays a v2 payjoin goes through and where they come from.
+  /// Read-only. Contract request (`get_payjoin_settings`); the on/off switch
+  /// is an app preference (`AppState.payjoinEnabled`), like the other
+  /// feature switches.
+  Future<PayjoinRelays> getPayjoinSettings();
 
   /// Consolidate selected UTXOs into a single output sent back to own wallet. Returns txid.
   Future<String> consolidateUtxos({

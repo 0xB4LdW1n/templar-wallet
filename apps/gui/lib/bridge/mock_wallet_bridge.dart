@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'wallet_bridge.dart';
+import '../shared/payment_uri.dart';
 import '../features/create_wallet/models/hw_device.dart';
 import '../features/create_wallet/models/hw_import_result.dart';
 import '../features/create_wallet/models/native_device.dart';
@@ -16,6 +17,7 @@ import '../features/history/models/transaction.dart';
 import '../features/history/models/fee_bump_preview.dart';
 import '../features/utxos/models/utxo.dart';
 import '../features/wallet_info/models/wallet_info.dart';
+import '../features/send/models/payjoin.dart';
 import '../features/send/models/tx_preview.dart';
 import '../features/liquid/models/issue_result.dart';
 import '../features/swap/models/swap_offer.dart';
@@ -397,6 +399,11 @@ class MockWalletBridge implements WalletBridge {
         timestamp: DateTime.now().subtract(const Duration(days: 4)),
         confirmations: 620,
       ),
+      // What this mock's payjoin sessions broadcast (none unless a test or
+      // the tour ran one): the payjoin itself, or the payment as signed.
+      if (chain == null || chain == 'BTC' || chain == 'bitcoin')
+        for (final p in _payjoins.values)
+          if (p.walletId == walletId && p.txid != null) _payjoinTx(p),
     ];
   }
 
@@ -505,9 +512,11 @@ class MockWalletBridge implements WalletBridge {
   @override
   Future<List<Utxo>> listUtxos(String walletId, String chain) async {
     await Future.delayed(const Duration(milliseconds: 300));
+    final reserved = _payjoinReserved(walletId);
     return [
       for (final u in _mockUtxos)
-        _frozen.contains(u.outpoint) ? u.copyWith(state: UtxoState.frozen) : u,
+        (_frozen.contains(u.outpoint) ? u.copyWith(state: UtxoState.frozen) : u)
+            .copyWith(reserved: reserved.contains(u.outpoint)),
     ];
   }
 
@@ -2312,6 +2321,333 @@ class MockWalletBridge implements WalletBridge {
     return (await generateReceiveAddress(walletId, 'BTC')).address;
   }
 
+  // ── Payjoin send (scriptable receiver) ──────────────────────────────────────
+  //
+  // A receiver that answers on a script, so every path of the payjoin dialog
+  // can be driven on mock data: the proposal after a few rounds, never, a
+  // proposal that fails the checks, rounds that do not get through.
+
+  /// Rounds (after the one that hands the payment over) before the
+  /// receiver's proposal arrives. Null: the receiver never answers.
+  int? payjoinProposalAfterRounds = 1;
+
+  /// The receiver's proposal does not pass the engine's checks.
+  bool payjoinRejectProposal = false;
+
+  /// The next rounds that do not get through (state unchanged, last_error
+  /// set), counted down by each round.
+  int payjoinTransientRounds = 0;
+
+  /// How long one round holds the call.
+  Duration payjoinRoundDelay = const Duration(milliseconds: 400);
+
+  /// How long a v2 link lives from the moment it is read.
+  Duration payjoinLinkLifetime = const Duration(hours: 23);
+
+  /// The clock sessions are stamped with. Tests pin it.
+  DateTime Function() payjoinNow = DateTime.now;
+
+  /// Every payjoin call in order: method and parameters.
+  final List<(String, Map<String, Object?>)> payjoinCalls = [];
+
+  final Map<String, _MockPayjoin> _payjoins = {};
+  int _payjoinSeq = 0;
+
+  static const String _receiverCoinAddress =
+      'tb1qreceiverscoin7lq3xk2m0d9c8e5r4t6y7u8i9o0p';
+  static const int _receiverCoinSats = 120000;
+
+  /// Add a session as if it had run (tests, the tour). Returns its id.
+  String seedPayjoinSession({
+    required String walletId,
+    required PayjoinState state,
+    int amountSats = 40000,
+    double feeRate = 3,
+    DateTime? createdAt,
+    String? reason,
+    String? reasonCode,
+  }) {
+    final p = _MockPayjoin(
+      id: 'pj-${++_payjoinSeq}',
+      walletId: walletId,
+      address: 'tb1qpayjoinreceiver0000000000000000000000000',
+      amountSats: amountSats,
+      feeRate: feeRate,
+      createdAt: createdAt ?? payjoinNow(),
+      expiresAt: payjoinNow().add(payjoinLinkLifetime),
+      inputs: const [
+        'aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa7777bbbb8888:0',
+      ],
+    )..state = state;
+    p.reason = reason;
+    p.reasonCode = reasonCode;
+    if (state == PayjoinState.proposalReady ||
+        state == PayjoinState.completed) {
+      p.hasProposal = true;
+    }
+    if (state == PayjoinState.completed) p.txid = p.payjoinTxid;
+    if (state == PayjoinState.fallback) p.txid = p.originalTxid;
+    _payjoins[p.id] = p;
+    return p.id;
+  }
+
+  bool _signsAlone(String walletId) => !_isMultisigWallet(walletId);
+
+  Set<String> _payjoinReserved(String walletId) => {
+    for (final p in _payjoins.values)
+      if (p.walletId == walletId && p.state.isOpen) ...p.inputs,
+  };
+
+  _MockPayjoin _payjoin(String walletId, String id) {
+    final p = _payjoins[id];
+    if (p == null || p.walletId != walletId) {
+      throw Exception('PAYJOIN_NOT_FOUND: no payjoin session $id');
+    }
+    return p;
+  }
+
+  Transaction _payjoinTx(_MockPayjoin p) {
+    final paid = p.state == PayjoinState.completed;
+    final fee = paid ? p.payjoinFee : p.originalFee;
+    final out = p.amountSats + fee;
+    return Transaction(
+      txid: p.txid!,
+      direction: TxDirection.outgoing,
+      chain: TxChain.bitcoin,
+      amount: '-${(out / 1e8).toStringAsFixed(8)} BTC',
+      ticker: 'BTC',
+      timestamp: p.createdAt,
+      confirmations: 0,
+      fee: '$fee sats',
+      feeSats: fee,
+      feeRate: p.feeRate,
+      vsize: paid ? 209 : 141,
+      // A payjoin spends a coin of the receiver's: this wallet cannot
+      // replace it. The payment as signed can be, as any other.
+      isReplaceable: !paid,
+      canRbf: !paid,
+      canCpfp: true,
+      canCancel: !paid,
+      payjoin: paid,
+    );
+  }
+
+  @override
+  Future<PaymentLink> parseBitcoinUri(String uri) async {
+    payjoinCalls.add(('parse_bitcoin_uri', {'uri': uri}));
+    final req = PaymentUri.parse(uri);
+    if (req == null || !uri.trim().toLowerCase().startsWith('bitcoin:')) {
+      throw Exception('PAYJOIN_INVALID_URI: not a bitcoin: payment link');
+    }
+    final q = uri.indexOf('?');
+    final params = q < 0
+        ? const <String, String>{}
+        : Uri.splitQueryString(uri.substring(q + 1));
+    final pj = params['pj'];
+    // A v2 endpoint carries its keys and expiry in the URL's fragment.
+    final v2 = pj != null && pj.contains('#');
+    return PaymentLink(
+      address: req.address,
+      amountSats: req.amountSats,
+      label: req.label,
+      message: params['message'],
+      payjoin: pj == null
+          ? null
+          : PayjoinEndpoint(
+              version: v2 ? 2 : 1,
+              endpoint: Uri.tryParse(pj)?.origin ?? pj,
+              expiresAt: v2 ? payjoinNow().add(payjoinLinkLifetime) : null,
+              outputSubstitution: params['pjos'] != '0',
+            ),
+    );
+  }
+
+  @override
+  Future<PayjoinPreview> payjoinPreview({
+    required String walletId,
+    required String uri,
+    required double feeRate,
+    int? amountSats,
+    List<String>? utxos,
+  }) async {
+    payjoinCalls.add(('payjoin_preview', {'uri': uri, 'fee_rate': feeRate}));
+    await Future.delayed(const Duration(milliseconds: 100));
+    // One P2WPKH input of the receiver's, at the payment's rate.
+    return PayjoinPreview(maxAdditionalFeeSats: (feeRate * 68).ceil());
+  }
+
+  @override
+  Future<PayjoinSession> payjoinStart({
+    required String walletId,
+    required String uri,
+    required double feeRate,
+    int? amountSats,
+    List<String>? utxos,
+    String? signedPsbt,
+  }) async {
+    payjoinCalls.add((
+      'payjoin_start',
+      {
+        'wallet_id': walletId,
+        'uri': uri,
+        'fee_rate': feeRate,
+        'amount_sats': amountSats,
+        'utxos': utxos,
+        'signed_psbt': signedPsbt,
+      },
+    ));
+    await Future.delayed(const Duration(milliseconds: 300));
+    if (signedPsbt == null && !_signsAlone(walletId)) {
+      throw Exception(
+        '${PayjoinErrors.needsSignedPsbt}: this wallet cannot sign alone; '
+        'sign the payment and pass it as signed_psbt',
+      );
+    }
+    final link = await parseBitcoinUri(uri);
+    final pj = link.payjoin;
+    if (pj == null || !pj.isV2) {
+      throw Exception('PAYJOIN_INVALID_URI: the link carries no v2 payjoin');
+    }
+    final amount = amountSats ?? link.amountSats;
+    if (amount == null || amount <= 0) {
+      throw Exception('PAYJOIN_AMOUNT: the link names no amount');
+    }
+    final p = _MockPayjoin(
+      id: 'pj-${++_payjoinSeq}',
+      walletId: walletId,
+      address: link.address,
+      amountSats: amount,
+      feeRate: feeRate,
+      createdAt: payjoinNow(),
+      expiresAt: pj.expiresAt,
+      inputs: utxos == null || utxos.isEmpty
+          ? const [
+              'aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa7777bbbb8888:0',
+            ]
+          : utxos,
+    );
+    _payjoins[p.id] = p;
+    return p.toSession();
+  }
+
+  @override
+  Future<PayjoinSession> payjoinStep(String walletId, String id) async {
+    payjoinCalls.add(('payjoin_step', {'wallet_id': walletId, 'id': id}));
+    final p = _payjoin(walletId, id);
+    await Future.delayed(payjoinRoundDelay);
+    if (!p.state.isOpen ||
+        p.state == PayjoinState.proposalReady ||
+        p.state == PayjoinState.failed ||
+        p.state == PayjoinState.expired) {
+      return p.toSession();
+    }
+    if (payjoinTransientRounds > 0) {
+      payjoinTransientRounds--;
+      p.lastError = 'the directory did not answer in time';
+      return p.toSession();
+    }
+    p.lastError = null;
+    if (p.state == PayjoinState.created) {
+      // The first round hands the signed payment to the receiver.
+      p.state = PayjoinState.waiting;
+      return p.toSession();
+    }
+    p.rounds++;
+    final after = payjoinProposalAfterRounds;
+    if (after != null && p.rounds >= after) {
+      if (payjoinRejectProposal) {
+        p
+          ..state = PayjoinState.failed
+          ..reason =
+              'the proposal lowers the payment\'s change below what '
+              'was agreed'
+          ..reasonCode = 'proposal_rejected';
+      } else {
+        p
+          ..state = PayjoinState.proposalReady
+          ..hasProposal = true;
+      }
+    }
+    return p.toSession();
+  }
+
+  @override
+  Future<String> payjoinFinish(
+    String walletId,
+    String id, {
+    String? signedPsbt,
+  }) async {
+    payjoinCalls.add((
+      'payjoin_finish',
+      {'wallet_id': walletId, 'id': id, 'signed_psbt': signedPsbt},
+    ));
+    final p = _payjoin(walletId, id);
+    await Future.delayed(const Duration(milliseconds: 300));
+    if (p.state == PayjoinState.completed) return p.txid!;
+    if (p.state != PayjoinState.proposalReady) {
+      throw Exception('PAYJOIN_STATE: there is no proposal to sign');
+    }
+    if (signedPsbt == null && !_signsAlone(walletId)) {
+      throw Exception(
+        '${PayjoinErrors.needsSignedPsbt}: sign the proposal and pass it',
+      );
+    }
+    p
+      ..state = PayjoinState.completed
+      ..txid = p.payjoinTxid;
+    return p.txid!;
+  }
+
+  @override
+  Future<String> payjoinFallback(String walletId, String id) async {
+    payjoinCalls.add(('payjoin_fallback', {'wallet_id': walletId, 'id': id}));
+    final p = _payjoin(walletId, id);
+    await Future.delayed(const Duration(milliseconds: 300));
+    if (p.state == PayjoinState.completed) {
+      throw Exception('PAYJOIN_STATE: the payjoin was already broadcast');
+    }
+    if (p.state == PayjoinState.fallback) return p.txid!;
+    p
+      ..state = PayjoinState.fallback
+      ..txid = p.originalTxid;
+    return p.txid!;
+  }
+
+  @override
+  Future<List<PayjoinSession>> payjoinList(String walletId) async {
+    payjoinCalls.add(('payjoin_list', {'wallet_id': walletId}));
+    await Future.delayed(const Duration(milliseconds: 50));
+    final mine = _payjoins.values.where((p) => p.walletId == walletId).toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return [for (final p in mine) p.toSession()];
+  }
+
+  @override
+  Future<void> payjoinForget(String walletId, String id) async {
+    payjoinCalls.add(('payjoin_forget', {'wallet_id': walletId, 'id': id}));
+    final p = _payjoin(walletId, id);
+    if (p.state.isOpen && p.state != PayjoinState.created) {
+      throw Exception(
+        '${PayjoinErrors.originalExposed}: the signed payment was handed to '
+        'the receiver; send it without payjoin instead',
+      );
+    }
+    _payjoins.remove(id);
+  }
+
+  @override
+  Future<PayjoinRelays> getPayjoinSettings() async {
+    await Future.delayed(const Duration(milliseconds: 50));
+    return const PayjoinRelays(
+      relays: [
+        'https://pj.bobspacebkk.com',
+        'https://pj.pow.plan-b.foundation',
+        'https://payjoin.lab.vinteum.org',
+      ],
+      source: 'default',
+    );
+  }
+
   @override
   Future<String> consolidateUtxos({
     required String walletId,
@@ -2846,4 +3182,105 @@ class MockWalletBridge implements WalletBridge {
       psbtBase64: 'cHNidP8BAAoCAAAAAAAAAAAAAAAA',
     );
   }
+}
+
+/// One payjoin session of [MockWalletBridge]: the payment as signed and,
+/// once the receiver answered, its proposal — one coin of the receiver's
+/// added, the fee grown by one input.
+class _MockPayjoin {
+  _MockPayjoin({
+    required this.id,
+    required this.walletId,
+    required this.address,
+    required this.amountSats,
+    required this.feeRate,
+    required this.createdAt,
+    required this.expiresAt,
+    required this.inputs,
+  });
+
+  final String id;
+  final String walletId;
+  final String address;
+  final int amountSats;
+  final double feeRate;
+  final DateTime createdAt;
+  final DateTime? expiresAt;
+  final List<String> inputs;
+
+  PayjoinState state = PayjoinState.created;
+  int rounds = 0;
+  bool hasProposal = false;
+  String? lastError;
+  String? reason;
+  String? reasonCode;
+  String? txid;
+
+  // The same figures as the mock's preview: 150 vB, a 25,000 sats change.
+  int get originalFee => (feeRate * 150).round();
+  int get feeAllowance => (feeRate * 68).ceil();
+  int get payjoinFee => originalFee + feeAllowance;
+  static const int _change = 25000;
+
+  String _hex(String tag) {
+    final seed = '$tag${id.hashCode.toRadixString(16)}';
+    return (seed * (64 ~/ seed.length + 1)).substring(0, 64);
+  }
+
+  String get originalTxid => _hex('0f1a');
+  String get payjoinTxid => _hex('9a7e');
+
+  PayjoinProposal get proposal => PayjoinProposal(
+    inputs: [
+      PayjoinIo(
+        outpoint: inputs.first,
+        address: 'tb1qmockautoselected0000',
+        amountSats: amountSats + originalFee + _change,
+        isMine: true,
+      ),
+      PayjoinIo(
+        outpoint: '${_hex('ce11')}:1',
+        address: MockWalletBridge._receiverCoinAddress,
+        amountSats: MockWalletBridge._receiverCoinSats,
+        isMine: false,
+      ),
+    ],
+    outputs: [
+      PayjoinIo(
+        address: address,
+        amountSats: amountSats + MockWalletBridge._receiverCoinSats,
+        isMine: false,
+      ),
+      PayjoinIo(
+        address: 'tb1qmockchangeaddr9999',
+        amountSats: _change - feeAllowance,
+        isMine: true,
+      ),
+    ],
+    receiverInputs: 1,
+    feeSats: payjoinFee,
+    feeDeltaSats: feeAllowance,
+    amountSats: amountSats + payjoinFee,
+  );
+
+  PayjoinSession toSession() => PayjoinSession(
+    id: id,
+    version: 2,
+    state: state,
+    address: address,
+    amountSats: amountSats,
+    feeRate: feeRate,
+    createdAt: createdAt,
+    expiresAt: expiresAt,
+    endpoint: 'https://payjo.in',
+    originalTxid: originalTxid,
+    originalFeeSats: originalFee,
+    proposalPsbt: hasProposal ? 'cHNidP8BAH0mockPAYJOIN' : null,
+    proposal: hasProposal ? proposal : null,
+    txid: txid,
+    lastError: lastError,
+    reason: reason,
+    reasonCode: reasonCode,
+    maxAdditionalFeeSats: feeAllowance,
+  );
 }
