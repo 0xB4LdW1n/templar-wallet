@@ -38,7 +38,7 @@ final _coins = [
   _coin('c', 20000, _exchange),
 ];
 
-Future<List<int>> _pumpPicker(WidgetTester t) async {
+Future<List<int>> _pumpPicker(WidgetTester t, {List<Utxo>? coins}) async {
   final toggled = <int>[];
   t.view.physicalSize = const Size(1000, 1200);
   t.view.devicePixelRatio = 1;
@@ -51,7 +51,7 @@ Future<List<int>> _pumpPicker(WidgetTester t) async {
           body: SizedBox(
             width: 720,
             child: UtxoPicker(
-              utxos: _coins,
+              utxos: coins ?? _coins,
               maxHeight: 900,
               onToggle: toggled.add,
             ),
@@ -116,6 +116,24 @@ void main() {
     await t.pump();
     expect(toggled, [1]);
     expect(t.takeException(), isNull);
+  });
+
+  testWidgets('a coin an open payjoin holds says so and cannot be picked', (
+    t,
+  ) async {
+    await AddressLabelStore.instance.load();
+    final toggled = await _pumpPicker(
+      t,
+      coins: [_coins[0], _coins[1].copyWith(reserved: true), _coins[2]],
+    );
+    expect(find.text('Held by a payjoin'), findsOneWidget);
+    expect(find.textContaining('1 held by a payjoin'), findsOneWidget);
+    await t.tap(find.text('90000 sats'));
+    await t.pump();
+    expect(toggled, isEmpty);
+    await t.tap(find.text('30000 sats'));
+    await t.pump();
+    expect(toggled, [0]);
   });
 
   testWidgets('the notes sit in the tray of their address', (t) async {

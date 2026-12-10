@@ -137,7 +137,10 @@ class Transaction {
   final bool payjoin;
 
   bool get isConfirmed => confirmations > 0;
-  bool get canSpeedUp => canRbf || canCpfp;
+
+  /// A payjoin offers no fee bump: an RBF would need the receiver's
+  /// signature again, and the owner decided against a lone CPFP on it.
+  bool get canSpeedUp => !payjoin && (canRbf || canCpfp);
 
   String get shortTxid =>
       '${txid.substring(0, 8)}…${txid.substring(txid.length - 8)}';

@@ -33,6 +33,7 @@ import '../hardware/hw_error.dart';
 import '../hardware/ledger_connect_dialog.dart';
 import '../hardware/ledger_signing_dialog.dart';
 import '../psbt/cosign_handoff.dart';
+import '../send/models/payjoin.dart';
 import 'activity_details.dart';
 import 'activity_rows.dart';
 import 'activity_sources.dart';
@@ -85,6 +86,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
   ActivityKind? _kindFilter;
   final _searchController = TextEditingController();
   String? _feeBumpBusyTxid;
+
+  /// The wallet's payjoin sessions that ended in a broadcast, by the txid
+  /// they broadcast: the payjoin, or the payment as signed. Their detail
+  /// says which.
+  Map<String, PayjoinSession> _payjoins = const {};
 
   /// The app state this screen follows: a finished sync bumps its
   /// `syncVersion` and the timeline is read again, so a payment that just
@@ -193,6 +199,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final appState = context.read<AppState>();
     final walletId = appState.activeWalletId ?? 'wallet-1';
     final extras = _loadExtras(appState, walletId);
+    final payjoins = _loadPayjoins(walletId);
     // A bridge failure must not strand the spinner; cached rows (if any)
     // keep showing, otherwise the error card takes over.
     final List<Transaction> txs;
@@ -225,7 +232,21 @@ class _HistoryScreenState extends State<HistoryScreen> {
       _scheduleOpen();
     }
     await extras;
+    await payjoins;
     if (mounted) _scheduleOpen();
+  }
+
+  /// Best effort: an engine without payjoin, or one that fails here, leaves
+  /// the details without a Payjoin section and nothing else changes.
+  Future<void> _loadPayjoins(String walletId) async {
+    try {
+      final sessions = await _bridge.payjoinList(walletId);
+      final byTxid = {
+        for (final p in sessions)
+          if (p.state.isSent && p.txid != null) p.txid!: p,
+      };
+      if (mounted) setState(() => _payjoins = byTxid);
+    } catch (_) {}
   }
 
   /// Names the transactions of a peg ("Peg-in deposit", "Peg-in claim", …)
@@ -729,7 +750,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
         tx: tx,
         useSats: useSats,
         onTap: () => _showDetail(context, tx),
-        showPendingActions: !tx.isConfirmed && tx.chain == TxChain.bitcoin,
+        // A payjoin has no Speed up or Cancel: the receiver signed a coin
+        // of theirs into it.
+        showPendingActions:
+            !tx.isConfirmed && tx.chain == TxChain.bitcoin && !tx.payjoin,
         onSpeedUp: tx.canSpeedUp
             ? () => _startFeeBump(tx, cancel: false)
             : null,
@@ -866,6 +890,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       context,
       builder: (ctx) => _TxDetail(
         tx: tx,
+        payjoin: _payjoins[tx.txid],
         useSats: appState.useSats,
         btcExplorerUrl: appState.btcExplorerBase,
         liquidExplorerUrl: appState.liquidExplorerBase,
@@ -1346,6 +1371,9 @@ class _TxRowState extends State<_TxRow> {
           ),
           TextSpan(text: ' · ', style: faint),
           ...state,
+          // A payjoin says so; a payment sent without one does not (its
+          // detail does).
+          if (tx.payjoin) TextSpan(text: ' · Payjoin', style: faint),
           // The fee bump folded into this row: the double bolt, the method
           // and — where there is room — what it cost.
           if (bumpWords != null) ...[
@@ -1652,11 +1680,15 @@ class _TxDetail extends StatelessWidget {
     required this.useSats,
     required this.btcExplorerUrl,
     required this.liquidExplorerUrl,
+    this.payjoin,
     this.onSpeedUp,
   });
 
   final Transaction tx;
   final bool useSats;
+
+  /// The payjoin session that broadcast this transaction, when one did.
+  final PayjoinSession? payjoin;
 
   /// Null on a regtest: no public explorer knows the chain, so no link.
   final String? btcExplorerUrl;
@@ -1820,6 +1852,10 @@ class _TxDetail extends StatelessWidget {
                   : () => _openExplorer(context, txid: bump.otherTxid),
             ),
           ],
+          if (payjoin case final session?) ...[
+            const SizedBox(height: AppSpacing.xl),
+            _PayjoinSection(session: session, useSats: useSats),
+          ],
         ],
       ),
     );
@@ -1868,6 +1904,82 @@ class _TxDetail extends StatelessWidget {
     final h = dt.hour.toString().padLeft(2, '0');
     final m = dt.minute.toString().padLeft(2, '0');
     return '${dt.day} ${months[dt.month - 1]} ${dt.year} $h:$m';
+  }
+}
+
+/// The payjoin of a payment, in its detail, from the engine's session: the
+/// receiver's coin, what the fee became, and the payment as first signed,
+/// which never went out. A payment the session sent without payjoin says
+/// that, and why when the engine knows.
+class _PayjoinSection extends StatelessWidget {
+  const _PayjoinSection({required this.session, required this.useSats});
+
+  final PayjoinSession session;
+  final bool useSats;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScheme.of(context);
+    final title = AppTypography.sectionTitle.copyWith(color: s.ink);
+    final caption = AppTypography.caption.copyWith(color: s.inkSecondary);
+    final proposal = session.proposal;
+    if (session.state == PayjoinState.fallback || proposal == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('Sent without payjoin', style: title),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            session.reason == null
+                ? 'The payment went out as you signed it, with your coins '
+                      'only.'
+                : payjoinSessionReason(session),
+            style: caption,
+          ),
+        ],
+      );
+    }
+    final coins = proposal.receiverCoins;
+    final coinSats = coins.fold(0, (sum, c) => sum + c.amountSats);
+    final delta = proposal.feeDeltaSats;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('Payjoin', style: title),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          coins.length == 1
+              ? 'The receiver added one of their coins to this payment.'
+              : 'The receiver added ${coins.length} of their coins to this '
+                    'payment.',
+          style: caption,
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        KvRow(
+          label: coins.length == 1 ? 'Receiver\'s coin' : 'Receiver\'s coins',
+          value: maskAmount(
+            context,
+            PriceService.formatUnit(coinSats, sat: useSats),
+          ),
+          divider: true,
+        ),
+        KvRow(
+          label: 'Fee change',
+          value:
+              '${delta < 0 ? '' : '+'}${_groupSats(delta)} sats · '
+              '${_groupSats(session.originalFeeSats)} → '
+              '${_groupSats(proposal.feeSats)} sats',
+          divider: true,
+        ),
+        const SizedBox(height: AppSpacing.md),
+        CodeBox(
+          value: session.originalTxid,
+          label: 'As you signed it first · never broadcast',
+        ),
+      ],
+    );
   }
 }
 
