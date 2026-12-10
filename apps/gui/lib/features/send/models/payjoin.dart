@@ -375,14 +375,14 @@ class PayjoinSession {
     this.endpoint = '',
     this.originalTxid = '',
     this.originalFeeSats = 0,
-    this.original,
+    required this.original,
     this.proposalPsbt,
     this.proposal,
     this.txid,
     this.lastError,
     this.reason,
     this.reasonCode,
-    this.feeAllowanceSats,
+    this.feeAllowanceSats = 0,
     this.originalExposed = false,
   });
 
@@ -401,9 +401,8 @@ class PayjoinSession {
   final String originalTxid;
   final int originalFeeSats;
 
-  /// The payment as signed, input by input; null from an engine that does
-  /// not send it.
-  final PayjoinOriginal? original;
+  /// The payment as signed, input by input ("As you signed it").
+  final PayjoinOriginal original;
 
   /// Base64 proposal to sign (state `proposal_ready` and later).
   final String? proposalPsbt;
@@ -424,10 +423,10 @@ class PayjoinSession {
   /// does not send it.
   final String? reasonCode;
 
-  /// The most the fee may grow if the receiver joins, as the engine offered
-  /// it to the receiver (`fee_allowance_sats`; null from an engine that does
-  /// not say).
-  final int? feeAllowanceSats;
+  /// The most the receiver may take from this wallet's change toward the
+  /// fee of the coin it adds (`fee_allowance_sats`): what Review showed for
+  /// the same build. 0 without change.
+  final int feeAllowanceSats;
 
   /// The signed payment has left this device: the receiver holds it and
   /// can broadcast it, so the session ends only by a broadcast — the
@@ -450,9 +449,9 @@ class PayjoinSession {
     endpoint: j['endpoint'] as String? ?? '',
     originalTxid: j['original_txid'] as String? ?? '',
     originalFeeSats: (j['original_fee_sats'] as num?)?.toInt() ?? 0,
-    original: j['original'] is Map<String, dynamic>
-        ? PayjoinOriginal.fromJson(j['original'] as Map<String, dynamic>)
-        : null,
+    original: PayjoinOriginal.fromJson(
+      j['original'] as Map<String, dynamic>? ?? const {},
+    ),
     proposalPsbt: j['proposal_psbt'] as String?,
     proposal: j['proposal'] is Map<String, dynamic>
         ? PayjoinProposal.fromJson(j['proposal'] as Map<String, dynamic>)
@@ -461,7 +460,7 @@ class PayjoinSession {
     lastError: j['last_error'] as String?,
     reason: j['reason'] as String?,
     reasonCode: j['reason_code'] as String?,
-    feeAllowanceSats: (j['fee_allowance_sats'] as num?)?.toInt(),
+    feeAllowanceSats: (j['fee_allowance_sats'] as num?)?.toInt() ?? 0,
     originalExposed: j['original_exposed'] as bool? ?? false,
   );
 }
@@ -540,10 +539,18 @@ String _reasonTimeout(PayjoinSession session) => session.handedOver
     : 'The receiver could not be reached within '
           '${kPayjoinWait.inMinutes} min';
 
+/// The one session that ends unsent after the hand-over: another
+/// transaction of this wallet spent a coin of the payment as signed, so
+/// neither it nor the payjoin can ever confirm.
+const String kPayjoinSpentElsewhere = 'spent_elsewhere';
+
 /// Why a session failed, expired or went out without payjoin: one sentence
 /// per engine code, else the engine's own words; null when it gave neither.
 String? payjoinSessionReason(PayjoinSession session) {
   switch (session.reasonCode) {
+    case kPayjoinSpentElsewhere:
+      return 'Not sent: its coins were spent by another transaction of '
+          'this wallet';
     case 'proposal_rejected':
       return 'The receiver\'s proposal did not pass the checks';
     case 'receiver_error':
@@ -558,9 +565,6 @@ String? payjoinSessionReason(PayjoinSession session) {
       return _reasonUser;
     case 'timeout':
       return _reasonTimeout(session);
-  }
-  if (session.state == PayjoinState.expired) {
-    return 'The receiver\'s link expired before they answered';
   }
   final r = session.reason?.trim();
   if (r == null || r.isEmpty) {
@@ -583,6 +587,9 @@ String payjoinStateWords(PayjoinSession session) {
     case PayjoinState.expired:
       return 'Not sent yet · the link expired';
     case PayjoinState.failed:
+      if (session.reasonCode == kPayjoinSpentElsewhere) {
+        return 'Not sent · its coins were spent by another transaction';
+      }
       final why = payjoinSessionReason(session) ?? _reasonUnusable;
       return 'Not sent yet · ${why[0].toLowerCase()}${why.substring(1)}';
     case PayjoinState.completed:

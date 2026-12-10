@@ -132,15 +132,15 @@ class Transaction {
   final String? fiatEstimate;
 
   /// The engine broadcast this transaction as the payjoin of a session of
-  /// this wallet: the receiver added a coin of theirs, so the wallet does
-  /// not own every input and offers no Speed up or Cancel on it.
+  /// this wallet: the receiver added a coin of theirs (the engine offers no
+  /// fee bump on it: see [canRbf], [canCpfp], [canCancel]).
   final bool payjoin;
 
   bool get isConfirmed => confirmations > 0;
 
-  /// A payjoin offers no fee bump: an RBF would need the receiver's
-  /// signature again, and the owner decided against a lone CPFP on it.
-  bool get canSpeedUp => !payjoin && (canRbf || canCpfp);
+  /// The engine's flags decide (a payjoin answers none, with the reason in
+  /// [feeBumpUnavailableReason]).
+  bool get canSpeedUp => canRbf || canCpfp;
 
   String get shortTxid =>
       '${txid.substring(0, 8)}…${txid.substring(txid.length - 8)}';

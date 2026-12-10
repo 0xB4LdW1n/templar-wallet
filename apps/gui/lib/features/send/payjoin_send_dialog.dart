@@ -111,6 +111,13 @@ class PayjoinResult {
       payjoin = false,
       deferred = true;
 
+  /// The session ended unsent after the hand-over (its coins were spent by
+  /// another transaction) and was forgotten: the draft is gone too.
+  const PayjoinResult.notSent()
+    : txid = null,
+      payjoin = false,
+      deferred = false;
+
   /// The broadcast transaction; null when the session was left for later.
   final String? txid;
 
@@ -167,6 +174,10 @@ enum _Phase {
 
   /// A transaction went out: the receipt.
   done,
+
+  /// Nothing went out and nothing can: another transaction spent the
+  /// payment's coins.
+  ended,
 }
 
 class PayjoinSendDialog extends StatefulWidget {
@@ -325,6 +336,9 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       case PayjoinState.proposalReady:
         _stopWaiting();
         setState(() => _phase = _Phase.proposal);
+      case PayjoinState.failed
+          when session.reasonCode == kPayjoinSpentElsewhere:
+        _endSpentElsewhere(session);
       case PayjoinState.failed:
       case PayjoinState.expired:
         if (session.originalExposed) {
@@ -378,6 +392,45 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
           if (p.state.isOpen) p.id,
       ]);
     } catch (_) {}
+  }
+
+  /// Another transaction of this wallet spent the payment's coins: neither
+  /// transaction can go out. Said plainly; the session is forgotten (the
+  /// engine allows it), so Activity drops its row.
+  Future<void> _endSpentElsewhere(PayjoinSession session) async {
+    _stopWaiting();
+    setState(() {
+      _session = session;
+      _busy = false;
+      _error = null;
+      _phase = _Phase.ended;
+    });
+    try {
+      await widget.bridge.payjoinForget(widget.walletId, session.id);
+    } catch (_) {
+      // Kept by the engine; Activity still says "Not sent" on its row.
+    }
+    if (mounted) unawaited(_syncUnderWay());
+  }
+
+  /// A call answered `PAYJOIN_STATE`: the session moved on without this
+  /// dialog (the wallet's history settled it). Read it again and show it
+  /// where it stands.
+  Future<bool> _reread() async {
+    final s = _session;
+    if (s == null) return false;
+    try {
+      final now = (await widget.bridge.payjoinList(
+        widget.walletId,
+      )).where((p) => p.id == s.id).firstOrNull;
+      // Nothing new: the call's own error stands.
+      if (now == null || now.state == s.state || !mounted) return false;
+      _settling = false;
+      _enter(now);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// How long the payment still waits for the receiver.
@@ -516,6 +569,12 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       _receipt(txid, payjoin: false);
     } catch (e) {
       if (!mounted) return;
+      // Settled meanwhile (the payjoin went out, or its coins were spent
+      // elsewhere): show what happened rather than an error.
+      if (PayjoinErrors.hasTag(e, PayjoinErrors.state) && await _reread()) {
+        return;
+      }
+      if (!mounted) return;
       // Still signed, still valid: it waits for the user to try again.
       setState(() {
         _busy = false;
@@ -567,13 +626,14 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     _Phase.wait => 'Signed once; waiting for the receiver',
     _Phase.proposal => 'The receiver answered; sign again next',
     _Phase.done => 'Sent',
+    _Phase.ended => 'Not sent',
   };
 
   int get _stepIndex => switch (_phase) {
     _Phase.sign => 0,
     _Phase.wait => 1,
     _Phase.proposal => 2,
-    _Phase.done => 4,
+    _Phase.done || _Phase.ended => 4,
   };
 
   @override
@@ -586,12 +646,13 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       _Phase.wait => _waitBody(s),
       _Phase.proposal => _proposalBody(s, phone),
       _Phase.done => _receiptBody(s, phone),
+      _Phase.ended => _endedBody(s),
     };
     final content = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_phase != _Phase.done) ...[
+        if (_phase != _Phase.done && _phase != _Phase.ended) ...[
           PhaseSteps(
             steps: const [
               PhaseStep('Sign', signature: true),
@@ -640,6 +701,7 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     _Phase.wait => 'Waiting for the receiver',
     _Phase.proposal => 'The receiver added a coin',
     _Phase.done => '',
+    _Phase.ended => 'Not sent',
   };
 
   /// "Payjoin · to tb1q… · 0.00040000 BTC": what this is about, under the
@@ -701,6 +763,21 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       ],
     );
   }
+
+  Widget _endedBody(AppScheme s) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      _subject(s),
+      const SizedBox(height: AppSpacing.md),
+      Text(
+        'This payment was not sent: its coins were spent by another '
+        'transaction of this wallet, so neither it nor the payjoin can go '
+        'out. Nothing else is needed.',
+        style: AppTypography.bodyOf(context).copyWith(color: s.ink),
+      ),
+    ],
+  );
 
   Widget _waitBody(AppScheme s) {
     final left = _left;
@@ -930,6 +1007,15 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
             onPressed: _busy ? null : _signAgain,
           ),
         ];
+      case _Phase.ended:
+        return [
+          PrimaryButton(
+            label: 'Close',
+            isFullWidth: phone,
+            onPressed: () =>
+                Navigator.of(context).pop(const PayjoinResult.notSent()),
+          ),
+        ];
       case _Phase.done:
         final txid = _txid;
         final app = maybeAppState(context);
@@ -972,9 +1058,8 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
 // ── The second review ─────────────────────────────────────────────────────────
 
 /// The payment as it was signed beside the payment as it goes out, on one
-/// scale — the fee bump's pair. "As you signed it" is worked out from the
-/// proposal: this wallet's coins in it are the coins the payment spent, its
-/// recipient and fee are the session's, the rest of those coins was change.
+/// scale — the fee bump's pair. "As you signed it" is the session's
+/// `original`, as the engine recorded it; "As it goes out" the proposal.
 class PayjoinPair extends StatelessWidget {
   const PayjoinPair({
     super.key,
@@ -992,22 +1077,9 @@ class PayjoinPair extends StatelessWidget {
     final s = AppScheme.of(context);
     final phone = AppLayout.isPhone(context);
     final original = session.original;
-    // TODO(payjoin): drop the arithmetic once every engine sends `original`.
-    // Without it, the payment as signed is rebuilt from the proposal's coins
-    // of this wallet, the payment and the first fee.
-    final mine =
-        original?.inputs ??
-        [
-          for (final i in proposal.inputs)
-            if (i.isMine) i,
-        ];
-    final spent = mine.fold<int>(0, (sum, i) => sum + i.amountSats);
-    final originalFee = original?.feeSats ?? session.originalFeeSats;
-    final change = original != null
-        ? original.outputs
-              .where((o) => o.isMine)
-              .fold<int>(0, (sum, o) => sum + o.amountSats)
-        : spent - session.amountSats - originalFee;
+    final change = original.outputs
+        .where((o) => o.isMine)
+        .fold<int>(0, (sum, o) => sum + o.amountSats);
     final theirs = proposal.receiverCoins.fold<int>(
       0,
       (sum, i) => sum + i.amountSats,
@@ -1029,33 +1101,16 @@ class PayjoinPair extends StatelessWidget {
       sats: sats,
     );
 
-    final beforeIn = [for (final i in mine) input(i)];
+    final beforeIn = [for (final i in original.inputs) input(i)];
     final beforeOut = [
-      if (original != null)
-        for (final o in original.outputs)
-          TxFlowEntry(
-            role: o.isMine ? TxFlowRole.change : TxFlowRole.recipient,
-            title: o.address,
-            amount: coin(o.amountSats),
-            sats: o.amountSats,
-          )
-      else ...[
+      for (final o in original.outputs)
         TxFlowEntry(
-          role: TxFlowRole.recipient,
-          title: session.address,
-          amount: coin(session.amountSats),
-          sats: session.amountSats,
+          role: o.isMine ? TxFlowRole.change : TxFlowRole.recipient,
+          title: o.address,
+          amount: coin(o.amountSats),
+          sats: o.amountSats,
         ),
-        if (change > 0)
-          TxFlowEntry(
-            role: TxFlowRole.change,
-            title: 'Change to this wallet',
-            amount: coin(change),
-            mono: false,
-            sats: change,
-          ),
-      ],
-      fee(originalFee),
+      fee(original.feeSats),
     ];
     final afterIn = [for (final i in proposal.inputs) input(i)];
     final afterOut = [
@@ -1185,7 +1240,7 @@ class PayjoinFacts extends StatelessWidget {
           value: [
             '${groupSats(proposal.feeSats)} sats',
             signedSats(proposal.feeDeltaSats),
-            if (allowed != null) 'up to +${groupSats(allowed)} allowed',
+            'up to +${groupSats(allowed)} allowed',
           ].join(' · '),
         ),
         _Fact(

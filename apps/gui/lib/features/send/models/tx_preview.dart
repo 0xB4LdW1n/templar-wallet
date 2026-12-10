@@ -103,7 +103,9 @@ class TxPreview {
   final List<TxIo> outputs;
 
   /// Asked with a payjoin link (`payjoin_uri`): the most the receiver may
-  /// add to the fee if they join — what the engine will offer them. Null
-  /// without a link, or from an engine that does not say.
+  /// take from this wallet's change toward the fee if they join — what
+  /// `payjoin_start` will offer them for this build (0 without change).
+  /// Null without a link, and whenever `payjoin_start` would refuse this
+  /// build: then Review offers no payjoin.
   final int? payjoinFeeAllowanceSats;
 }

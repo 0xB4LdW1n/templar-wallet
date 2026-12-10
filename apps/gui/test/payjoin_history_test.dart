@@ -13,6 +13,7 @@ import 'package:templar_wallet/features/history/history_screen.dart';
 import 'package:templar_wallet/features/history/speed_up_button.dart';
 import 'package:templar_wallet/features/send/models/payjoin.dart';
 import 'package:templar_wallet/shared/widgets/app_dialog.dart';
+import 'package:templar_wallet/shared/widgets/buttons.dart';
 
 Widget _screen(MockWalletBridge bridge) => ChangeNotifierProvider<AppState>(
   create: (_) =>
@@ -66,21 +67,26 @@ void main() {
     expect(facts, findsOneWidget);
     final line = t.widget<RichText>(facts).text.toPlainText();
     expect(line, endsWith('Pending · Payjoin'));
-    // Pending, yet no fee actions on it: the receiver signed a coin into it.
+    // Pending, yet no fee bump: the engine answers none on a payjoin (the
+    // receiver signed a coin into it), and the row follows its flags.
     final row = find.ancestor(
       of: facts,
       matching: find.byWidgetPredicate(
         (w) => w.runtimeType.toString() == '_TxRow',
       ),
     );
-    expect(
-      find.descendant(of: row, matching: find.byType(SpeedUpButton)),
-      findsNothing,
+    final speedUp = find.descendant(
+      of: row,
+      matching: find.byType(SpeedUpButton),
     );
-    expect(
-      find.descendant(of: row, matching: find.text('Cancel')),
-      findsNothing,
+    expect(speedUp, findsOneWidget);
+    expect(t.widget<SpeedUpButton>(speedUp).onPressed, isNull);
+    final cancel = find.descendant(
+      of: row,
+      matching: find.widgetWithText(GhostButton, 'Cancel'),
     );
+    expect(cancel, findsOneWidget);
+    expect(t.widget<GhostButton>(cancel).onPressed, isNull);
 
     await _open(t, facts);
     expect(find.text('Payjoin'), findsOneWidget);

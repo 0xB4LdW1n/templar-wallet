@@ -19,6 +19,7 @@ import 'package:templar_wallet/app/app_state.dart';
 import 'package:templar_wallet/bridge/mock_wallet_bridge.dart';
 import 'package:templar_wallet/features/send/models/payjoin.dart';
 import 'package:templar_wallet/features/send/payjoin_send_dialog.dart';
+import 'package:templar_wallet/shared/widgets/app_dialog.dart';
 import 'package:templar_wallet/features/send/send_screen.dart';
 import 'package:templar_wallet/shared/widgets/buttons.dart';
 import 'package:templar_wallet/shared/widgets/list_rows.dart';
@@ -298,6 +299,20 @@ void main() {
       expect(find.widgetWithText(PrimaryButton, 'Sign and send'), findsOne);
     });
 
+    testWidgets('the engine\'s preview answers no allowance: no Payjoin row, '
+        'paid normally', (t) async {
+      _bridge.payjoinPreviewRefuses = true;
+      await _pump(t, _app());
+      await _typeLink(t, _v2Link);
+      // As far as this screen can tell, the link fits.
+      expect(find.textContaining('Payjoin · the receiver'), findsOneWidget);
+      await _review(t);
+      expect(_lastCall('preview_transaction')['payjoin_uri'], _v2Link);
+      expect(find.text('Payjoin'), findsNothing);
+      expect(find.text('Joins after you sign'), findsNothing);
+      expect(find.widgetWithText(PrimaryButton, 'Sign and send'), findsOne);
+    });
+
     testWidgets('a hardware wallet is told its device asks twice', (t) async {
       await _pump(t, _app(type: 'Hardware (deadbeef)'));
       await _typeLink(t, _v2Link);
@@ -343,24 +358,6 @@ void main() {
       expect(_calls('payjoin_fallback'), 0);
       expect(find.text('Sent'), findsOneWidget);
       expect(find.text('Payjoin · the receiver added 1 coin'), findsOneWidget);
-      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
-      await _drain(t);
-    });
-
-    testWidgets('an engine without `original`: the payment as signed is '
-        'rebuilt from the proposal', (t) async {
-      _bridge.payjoinSessionsCarryOriginal = false;
-      await _startSoftware(t);
-      await t.pump(kPayjoinPollInterval);
-      await _wait(t, 300);
-      expect(find.textContaining('As you signed it'), findsOneWidget);
-      expect(_signedOutputs(t), [
-        _address,
-        'Change to this wallet',
-        'Network fee',
-      ]);
-      await t.tap(find.widgetWithText(SecondaryButton, 'Send without payjoin'));
-      await _wait(t, 600);
       await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
       await _drain(t);
     });
@@ -444,6 +441,43 @@ void main() {
       expect(find.text('The receiver added a coin'), findsOneWidget);
       await t.tap(find.widgetWithText(SecondaryButton, 'Send without payjoin'));
       await _wait(t, 600);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
+      await _drain(t);
+    });
+
+    testWidgets('the receiver broadcast the payment as signed while '
+        'waiting: the same receipt, with that reason', (t) async {
+      _bridge.payjoinProposalAfterRounds = null;
+      await _startSoftware(t);
+      _bridge.payjoinOriginalSeen = true;
+      await t.pump(kPayjoinPollInterval);
+      await _wait(t, 400);
+      expect(_calls('payjoin_fallback'), 0);
+      expect(find.text('Sent without payjoin'), findsOneWidget);
+      expect(
+        find.text('The receiver sent the payment as you signed it'),
+        findsOneWidget,
+      );
+      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
+      await _drain(t);
+    });
+
+    testWidgets('…or before the second signature: finish answers '
+        'PAYJOIN_STATE and the same receipt follows', (t) async {
+      await _startSoftware(t);
+      await t.pump(kPayjoinPollInterval);
+      await _wait(t, 300);
+      expect(find.text('The receiver added a coin'), findsOneWidget);
+      _bridge.payjoinOriginalSeen = true;
+      await t.tap(find.widgetWithText(PrimaryButton, 'Sign again'));
+      await _passGate(t, 'Sign and send');
+      await _wait(t, 800);
+      expect(_calls('payjoin_finish'), 1);
+      expect(find.text('Sent without payjoin'), findsOneWidget);
+      expect(
+        find.text('The receiver sent the payment as you signed it'),
+        findsOneWidget,
+      );
       await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
       await _drain(t);
     });
@@ -668,6 +702,40 @@ void main() {
       await _drain(t);
     });
 
+    testWidgets('its coins spent by another transaction: "Not sent", said '
+        'plainly, and the session is forgotten', (t) async {
+      final id = _bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.failed,
+        reasonCode: kPayjoinSpentElsewhere,
+      );
+      final app = _app();
+      t.view.physicalSize = const Size(1280, 2000);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(_host(app, payjoinId: id));
+      await _wait(t, 1000);
+      expect(find.text('Not sent'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AppDialog),
+          matching: find.textContaining(
+            'its coins were spent by another transaction',
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(_calls('payjoin_fallback'), 0);
+      expect(_calls('payjoin_forget'), 1);
+      expect(find.textContaining('failed'), findsNothing);
+      expect(app.payjoinUnderWay, isFalse);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Close'));
+      await _wait(t, 400);
+      expect(find.text('Not sent'), findsNothing);
+      expect(find.text('A payjoin is under way'), findsNothing);
+      await _drain(t);
+    });
+
     testWidgets('an open session is offered on Compose', (t) async {
       _bridge.seedPayjoinSession(
         walletId: 'wallet-1',
@@ -675,6 +743,11 @@ void main() {
       );
       await _pump(t, _app());
       expect(find.text('A payjoin is under way'), findsOneWidget);
+      // The same words as its row in Activity.
+      expect(
+        find.textContaining('waiting for your second signature'),
+        findsOneWidget,
+      );
       await t.tap(find.widgetWithText(SecondaryButton, 'Continue'));
       await _wait(t, 400);
       expect(find.text('The receiver added a coin'), findsOneWidget);

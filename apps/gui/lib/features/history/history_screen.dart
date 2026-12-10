@@ -766,10 +766,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         tx: tx,
         useSats: useSats,
         onTap: () => _showDetail(context, tx),
-        // A payjoin has no Speed up or Cancel: the receiver signed a coin
-        // of theirs into it.
-        showPendingActions:
-            !tx.isConfirmed && tx.chain == TxChain.bitcoin && !tx.payjoin,
+        showPendingActions: !tx.isConfirmed && tx.chain == TxChain.bitcoin,
         onSpeedUp: tx.canSpeedUp
             ? () => _startFeeBump(tx, cancel: false)
             : null,

@@ -519,8 +519,16 @@ class _SendScreenState extends State<SendScreen> {
     return _payjoinCheckOf(o).usable ? o : null;
   }
 
+  /// Review offers payjoin for this build: the link fits as far as this
+  /// screen can tell, and the engine's preview agrees — it answers an
+  /// allowance only for a build `payjoin_start` would take. Otherwise the
+  /// payment is paid normally, without the row (the Compose line has said
+  /// why when the reason was the user's: Max, the amount, recipients).
+  bool get _payjoinOffered =>
+      _payjoinRow != null && _preview?.payjoinFeeAllowanceSats != null;
+
   /// This payment goes through payjoin: it can, and Review's switch is on.
-  bool get _payjoinActive => _payjoinRow != null && _payjoinWanted;
+  bool get _payjoinActive => _payjoinOffered && _payjoinWanted;
 
   /// The coins Review showed, pinned, so the payment signed is the payment
   /// reviewed. Null: the engine picks (it showed none).
@@ -1685,12 +1693,9 @@ class _SendScreenState extends State<SendScreen> {
 
   /// A payjoin of this wallet still under way, and the way back to it.
   Widget _payjoinBanner(PayjoinSession p) {
-    final where = switch (p.state) {
-      PayjoinState.proposalReady => 'the receiver answered: sign again',
-      PayjoinState.failed ||
-      PayjoinState.expired => 'it goes out as you signed it',
-      _ => 'waiting for the receiver',
-    };
+    // The same words as its row in Activity.
+    final state = payjoinStateWords(p);
+    final where = '${state[0].toLowerCase()}${state.substring(1)}';
     final to = p.address.length > 20
         ? '${p.address.substring(0, 12)}…${p.address.substring(p.address.length - 6)}'
         : p.address;
@@ -2569,7 +2574,7 @@ class _SendScreenState extends State<SendScreen> {
       _ReviewSummary(
         preview: preview,
         isBtc: _isBtc,
-        payjoin: _isBtc && _payjoinRow != null
+        payjoin: _isBtc && _payjoinOffered
             ? _PayjoinRow(
                 on: _payjoinWanted,
                 allowanceSats: preview.payjoinFeeAllowanceSats,
@@ -3193,8 +3198,11 @@ class _PayjoinRow extends StatelessWidget {
     final facts = on
         ? [
             'The receiver can add one of their coins',
-            if (allowance != null)
-              'if they join: fee up to +${_groupDigits(allowance)} sats',
+            if (allowance != null && allowance > 0)
+              'if they join: fee up to +${_groupDigits(allowance)} sats'
+            // No change to take it from: the receiver pays for their coin.
+            else if (allowance == 0)
+              'your fee stays as it is',
           ].join(' · ')
         : 'Off for this payment · paid as a normal payment';
     return Column(

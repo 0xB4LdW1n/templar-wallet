@@ -142,6 +142,24 @@ void main() {
       );
     });
 
+    testWidgets('its coins spent by another transaction: "Not sent", the '
+        'one ending after the hand-over where that is the truth', (t) async {
+      final bridge = MockWalletBridge();
+      bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.failed,
+        reasonCode: kPayjoinSpentElsewhere,
+      );
+      await _pumpActivity(t, bridge);
+      expect(
+        find.textContaining(
+          'Not sent · its coins were spent by another transaction',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('the payment as signed, broadcast by the receiver, folds '
         'into the row: listed once', (t) async {
       final bridge = _SeenBridge();
