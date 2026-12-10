@@ -430,7 +430,9 @@ abstract class WalletBridge {
   });
 
   /// Broadcast the payment as it was signed instead. Returns the txid.
-  Future<String> payjoinFallback(String walletId, String id);
+  /// [cause] tells the engine why when only the app knows: `user` (the
+  /// user chose it) or `timeout` (the wait ran out).
+  Future<String> payjoinFallback(String walletId, String id, {String? cause});
 
   /// The active wallet's sessions, newest first.
   Future<List<PayjoinSession>> payjoinList(String walletId);

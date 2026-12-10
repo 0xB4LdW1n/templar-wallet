@@ -128,4 +128,19 @@ void main() {
     expect(find.text('The receiver refused the payment'), findsOneWidget);
     expect(find.textContaining('never broadcast'), findsNothing);
   });
+
+  testWidgets('sent without payjoin by the user\'s choice: the detail says '
+      'so (reason_code user)', (t) async {
+    final bridge = MockWalletBridge();
+    bridge.seedPayjoinSession(
+      walletId: 'wallet-1',
+      state: PayjoinState.fallback,
+      reasonCode: 'user',
+    );
+    final txid = await _txidOf(t, bridge);
+    await _pump(t, bridge);
+    await _open(t, _rowOf(txid));
+    expect(find.text('Sent without payjoin'), findsOneWidget);
+    expect(find.text('You chose to send it without payjoin'), findsOneWidget);
+  });
 }

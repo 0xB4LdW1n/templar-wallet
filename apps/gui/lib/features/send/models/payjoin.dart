@@ -342,6 +342,25 @@ class PayjoinProposal {
   );
 }
 
+/// The payment as it was signed, before the receiver joined (`original`).
+class PayjoinOriginal {
+  const PayjoinOriginal({
+    required this.inputs,
+    required this.outputs,
+    required this.feeSats,
+  });
+
+  final List<PayjoinIo> inputs;
+  final List<PayjoinIo> outputs;
+  final int feeSats;
+
+  factory PayjoinOriginal.fromJson(Map<String, dynamic> j) => PayjoinOriginal(
+    inputs: _ios(j['inputs']),
+    outputs: _ios(j['outputs']),
+    feeSats: (j['fee_sats'] as num?)?.toInt() ?? 0,
+  );
+}
+
 /// A payjoin send session (`payjoin_start`, `payjoin_step`, …).
 class PayjoinSession {
   const PayjoinSession({
@@ -356,6 +375,7 @@ class PayjoinSession {
     this.endpoint = '',
     this.originalTxid = '',
     this.originalFeeSats = 0,
+    this.original,
     this.proposalPsbt,
     this.proposal,
     this.txid,
@@ -381,6 +401,10 @@ class PayjoinSession {
   final String originalTxid;
   final int originalFeeSats;
 
+  /// The payment as signed, input by input; null from an engine that does
+  /// not send it.
+  final PayjoinOriginal? original;
+
   /// Base64 proposal to sign (state `proposal_ready` and later).
   final String? proposalPsbt;
   final PayjoinProposal? proposal;
@@ -395,9 +419,9 @@ class PayjoinSession {
   /// Why the session failed or expired, in the engine's words.
   final String? reason;
 
-  /// Machine-readable [reason] (contract request: `proposal_rejected`,
-  /// `receiver_error`, `receiver_closed`, `expired`). Null on an engine
-  /// that does not send it.
+  /// Why the session failed, expired or went out without payjoin, as a
+  /// code ([payjoinSessionReason] has the words). Null on an engine that
+  /// does not send it.
   final String? reasonCode;
 
   /// The most the fee may grow if the receiver joins, as the engine offered
@@ -426,6 +450,9 @@ class PayjoinSession {
     endpoint: j['endpoint'] as String? ?? '',
     originalTxid: j['original_txid'] as String? ?? '',
     originalFeeSats: (j['original_fee_sats'] as num?)?.toInt() ?? 0,
+    original: j['original'] is Map<String, dynamic>
+        ? PayjoinOriginal.fromJson(j['original'] as Map<String, dynamic>)
+        : null,
     proposalPsbt: j['proposal_psbt'] as String?,
     proposal: j['proposal'] is Map<String, dynamic>
         ? PayjoinProposal.fromJson(j['proposal'] as Map<String, dynamic>)
@@ -474,7 +501,15 @@ enum PayjoinFallbackCause {
 
   /// The payment as signed was already on the network when the proposal
   /// was to be signed: the receiver broadcast it.
-  alreadyOut,
+  alreadyOut;
+
+  /// What `payjoin_fallback` is told (`cause`): only the app knows these
+  /// two; the engine knows the others itself.
+  String? get engineCause => switch (this) {
+    chosen => 'user',
+    timeout => 'timeout',
+    session || alreadyOut => null,
+  };
 }
 
 /// The reason line under "Sent without payjoin": always plain words, never
@@ -485,23 +520,29 @@ String payjoinFallbackReason(
 ) {
   switch (cause) {
     case PayjoinFallbackCause.chosen:
-      return 'You chose to send it without payjoin';
+      return _reasonUser;
     case PayjoinFallbackCause.timeout:
-      return session.handedOver
-          ? 'The receiver did not answer within '
-                '${kPayjoinWait.inMinutes} min'
-          : 'The receiver could not be reached within '
-                '${kPayjoinWait.inMinutes} min';
+      return _reasonTimeout(session);
     case PayjoinFallbackCause.session:
-      return payjoinSessionReason(session);
+      return payjoinSessionReason(session) ?? _reasonUnusable;
     case PayjoinFallbackCause.alreadyOut:
-      return 'The receiver sent the payment as you signed it';
+      return _reasonOriginalSeen;
   }
 }
 
-/// Why the engine closed a session, in the app's words where the engine
-/// gave a code, else in the engine's own words.
-String payjoinSessionReason(PayjoinSession session) {
+const String _reasonUser = 'You chose to send it without payjoin';
+const String _reasonOriginalSeen =
+    'The receiver sent the payment as you signed it';
+const String _reasonUnusable = 'The receiver\'s answer could not be used';
+
+String _reasonTimeout(PayjoinSession session) => session.handedOver
+    ? 'The receiver did not answer within ${kPayjoinWait.inMinutes} min'
+    : 'The receiver could not be reached within '
+          '${kPayjoinWait.inMinutes} min';
+
+/// Why a session failed, expired or went out without payjoin: one sentence
+/// per engine code, else the engine's own words; null when it gave neither.
+String? payjoinSessionReason(PayjoinSession session) {
   switch (session.reasonCode) {
     case 'proposal_rejected':
       return 'The receiver\'s proposal did not pass the checks';
@@ -511,13 +552,45 @@ String payjoinSessionReason(PayjoinSession session) {
       return 'The receiver closed the payjoin';
     case 'expired':
       return 'The receiver\'s link expired before they answered';
+    case 'original_seen':
+      return _reasonOriginalSeen;
+    case 'user':
+      return _reasonUser;
+    case 'timeout':
+      return _reasonTimeout(session);
   }
   if (session.state == PayjoinState.expired) {
     return 'The receiver\'s link expired before they answered';
   }
   final r = session.reason?.trim();
-  if (r == null || r.isEmpty) return 'The receiver\'s answer could not be used';
+  if (r == null || r.isEmpty) {
+    return session.state == PayjoinState.failed ? _reasonUnusable : null;
+  }
   return r[0].toUpperCase() + r.substring(1);
+}
+
+/// Where an open session stands, in a few plain words (Activity's row).
+String payjoinStateWords(PayjoinSession session) {
+  switch (session.state) {
+    case PayjoinState.created:
+      return session.originalExposed
+          ? 'Waiting for the receiver'
+          : 'Signed · not handed to the receiver yet';
+    case PayjoinState.waiting:
+      return 'Waiting for the receiver';
+    case PayjoinState.proposalReady:
+      return 'Waiting for your second signature';
+    case PayjoinState.expired:
+      return 'Not sent yet · the link expired';
+    case PayjoinState.failed:
+      final why = payjoinSessionReason(session) ?? _reasonUnusable;
+      return 'Not sent yet · ${why[0].toLowerCase()}${why.substring(1)}';
+    case PayjoinState.completed:
+    case PayjoinState.fallback:
+      return 'Sent';
+    case PayjoinState.unknown:
+      return 'In a state this app does not know';
+  }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

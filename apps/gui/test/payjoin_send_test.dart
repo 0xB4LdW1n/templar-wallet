@@ -22,6 +22,7 @@ import 'package:templar_wallet/features/send/payjoin_send_dialog.dart';
 import 'package:templar_wallet/features/send/send_screen.dart';
 import 'package:templar_wallet/shared/widgets/buttons.dart';
 import 'package:templar_wallet/shared/widgets/list_rows.dart';
+import 'package:templar_wallet/shared/widgets/tx_flow.dart';
 import 'package:templar_wallet/shared/widgets/ur_qr.dart';
 
 const _address = 'tb1q9vza2e8x573nczrlzms0wvx3gsqjx7vavgkx0l';
@@ -121,6 +122,14 @@ Future<void> _startSoftware(WidgetTester t) async {
   await _passGate(t, 'Sign');
   // payjoin_start, then the first round (it hands the payment over).
   await _wait(t, 800);
+}
+
+/// The titles of the outputs of "As you signed it" (the first diagram of
+/// the second review).
+List<String> _signedOutputs(WidgetTester t) {
+  // Review's own diagram first, then the dialog's pair.
+  final pair = t.widgetList<TxFlowDiagram>(find.byType(TxFlowDiagram)).toList();
+  return [for (final e in pair[pair.length - 2].outputs) e.title];
 }
 
 /// Let the pending engine timers (post-broadcast sync, mock delays) run
@@ -319,6 +328,12 @@ void main() {
       );
       // No timer for the second signature.
       expect(find.textContaining('Goes out as it is in'), findsNothing);
+      // "As you signed it" is the engine's `original`, output by output.
+      expect(_signedOutputs(t), [
+        _address,
+        'tb1qmockchangeaddr9999',
+        'Network fee',
+      ]);
 
       await t.tap(find.widgetWithText(PrimaryButton, 'Sign again'));
       await _passGate(t, 'Sign and send');
@@ -332,6 +347,24 @@ void main() {
       await _drain(t);
     });
 
+    testWidgets('an engine without `original`: the payment as signed is '
+        'rebuilt from the proposal', (t) async {
+      _bridge.payjoinSessionsCarryOriginal = false;
+      await _startSoftware(t);
+      await t.pump(kPayjoinPollInterval);
+      await _wait(t, 300);
+      expect(find.textContaining('As you signed it'), findsOneWidget);
+      expect(_signedOutputs(t), [
+        _address,
+        'Change to this wallet',
+        'Network fee',
+      ]);
+      await t.tap(find.widgetWithText(SecondaryButton, 'Send without payjoin'));
+      await _wait(t, 600);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
+      await _drain(t);
+    });
+
     testWidgets('the countdown reaching zero sends the payment as signed, '
         'once', (t) async {
       _bridge.payjoinProposalAfterRounds = null;
@@ -341,6 +374,7 @@ void main() {
       expect(find.textContaining('Goes out as it is in 0:'), findsOneWidget);
       await _seconds(t, 31);
       expect(_calls('payjoin_fallback'), 1);
+      expect(_lastCall('payjoin_fallback')['cause'], 'timeout');
       expect(find.text('Sent without payjoin'), findsOneWidget);
       expect(
         find.text('The receiver did not answer within 1 min'),
@@ -358,6 +392,7 @@ void main() {
       await t.tap(find.widgetWithText(SecondaryButton, 'Send without payjoin'));
       await _wait(t, 600);
       expect(_calls('payjoin_fallback'), 1);
+      expect(_lastCall('payjoin_fallback')['cause'], 'user');
       expect(find.text('Sent without payjoin'), findsOneWidget);
       expect(find.text('You chose to send it without payjoin'), findsOne);
       await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
@@ -406,6 +441,8 @@ void main() {
       await t.pump(kPayjoinPollInterval);
       await _wait(t, 800);
       expect(_calls('payjoin_fallback'), 1);
+      // The engine knows why itself: no cause from the app.
+      expect(_lastCall('payjoin_fallback')['cause'], isNull);
       expect(find.text('Sent without payjoin'), findsOneWidget);
       expect(
         find.text('The receiver\'s proposal did not pass the checks'),

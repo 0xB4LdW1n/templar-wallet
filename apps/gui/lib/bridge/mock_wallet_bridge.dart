@@ -2342,6 +2342,10 @@ class MockWalletBridge implements WalletBridge {
   /// The receiver's proposal does not pass the engine's checks.
   bool payjoinRejectProposal = false;
 
+  /// Sessions carry `original` (the payment as signed, input by input). Off:
+  /// an engine from before it, for the app's fallback drawing.
+  bool payjoinSessionsCarryOriginal = true;
+
   /// The next rounds that do not get through (state unchanged, last_error
   /// set), counted down by each round.
   int payjoinTransientRounds = 0;
@@ -2377,6 +2381,7 @@ class MockWalletBridge implements WalletBridge {
     bool? originalExposed,
   }) {
     final p = _MockPayjoin(
+      carriesOriginal: payjoinSessionsCarryOriginal,
       id: 'pj-${++_payjoinSeq}',
       walletId: walletId,
       address: 'tb1qpayjoinreceiver0000000000000000000000000',
@@ -2509,6 +2514,7 @@ class MockWalletBridge implements WalletBridge {
       throw Exception('PAYJOIN_AMOUNT: the link names no amount');
     }
     final p = _MockPayjoin(
+      carriesOriginal: payjoinSessionsCarryOriginal,
       id: 'pj-${++_payjoinSeq}',
       walletId: walletId,
       address: link.address,
@@ -2597,8 +2603,15 @@ class MockWalletBridge implements WalletBridge {
   }
 
   @override
-  Future<String> payjoinFallback(String walletId, String id) async {
-    payjoinCalls.add(('payjoin_fallback', {'wallet_id': walletId, 'id': id}));
+  Future<String> payjoinFallback(
+    String walletId,
+    String id, {
+    String? cause,
+  }) async {
+    payjoinCalls.add((
+      'payjoin_fallback',
+      {'wallet_id': walletId, 'id': id, 'cause': cause},
+    ));
     final p = _payjoin(walletId, id);
     await Future.delayed(const Duration(milliseconds: 300));
     if (p.state == PayjoinState.completed) {
@@ -2607,7 +2620,9 @@ class MockWalletBridge implements WalletBridge {
     if (p.state == PayjoinState.fallback) return p.txid!;
     p
       ..state = PayjoinState.fallback
-      ..txid = p.originalTxid;
+      ..txid = p.originalTxid
+      // The engine keeps why: the app's cause, or its own code.
+      ..reasonCode ??= cause;
     return p.txid!;
   }
 
@@ -3186,7 +3201,10 @@ class MockWalletBridge implements WalletBridge {
 /// once the receiver answered, its proposal — one coin of the receiver's
 /// added, the fee grown by one input.
 class _MockPayjoin {
+  final bool carriesOriginal;
+
   _MockPayjoin({
+    required this.carriesOriginal,
     required this.id,
     required this.walletId,
     required this.address,
@@ -3262,6 +3280,26 @@ class _MockPayjoin {
     amountSats: amountSats + payjoinFee,
   );
 
+  PayjoinOriginal get original => PayjoinOriginal(
+    inputs: [
+      PayjoinIo(
+        outpoint: inputs.first,
+        address: 'tb1qmockautoselected0000',
+        amountSats: amountSats + originalFee + _change,
+        isMine: true,
+      ),
+    ],
+    outputs: [
+      PayjoinIo(address: address, amountSats: amountSats, isMine: false),
+      const PayjoinIo(
+        address: 'tb1qmockchangeaddr9999',
+        amountSats: _change,
+        isMine: true,
+      ),
+    ],
+    feeSats: originalFee,
+  );
+
   PayjoinSession toSession() => PayjoinSession(
     id: id,
     version: 2,
@@ -3274,6 +3312,7 @@ class _MockPayjoin {
     endpoint: 'https://payjo.in',
     originalTxid: originalTxid,
     originalFeeSats: originalFee,
+    original: carriesOriginal ? original : null,
     proposalPsbt: hasProposal ? 'cHNidP8BAH0mockPAYJOIN' : null,
     proposal: hasProposal ? proposal : null,
     txid: txid,

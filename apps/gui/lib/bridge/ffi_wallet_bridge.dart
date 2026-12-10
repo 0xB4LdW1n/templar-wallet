@@ -780,9 +780,17 @@ class FfiWalletBridge implements WalletBridge {
   }
 
   @override
-  Future<String> payjoinFallback(String walletId, String id) async {
+  Future<String> payjoinFallback(
+    String walletId,
+    String id, {
+    String? cause,
+  }) async {
     final raw =
-        await _ok('payjoin_fallback', {'wallet_id': walletId, 'id': id})
+        await _ok('payjoin_fallback', {
+              'wallet_id': walletId,
+              'id': id,
+              'cause': ?cause,
+            })
             as Map<String, dynamic>;
     return raw['txid'] as String;
   }

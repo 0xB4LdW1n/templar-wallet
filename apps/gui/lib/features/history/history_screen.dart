@@ -1931,10 +1931,9 @@ class _PayjoinSection extends StatelessWidget {
           Text('Sent without payjoin', style: title),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            session.reason == null
-                ? 'The payment went out as you signed it, with your coins '
-                      'only.'
-                : payjoinSessionReason(session),
+            payjoinSessionReason(session) ??
+                'The payment went out as you signed it, with your coins '
+                    'only.',
             style: caption,
           ),
         ],

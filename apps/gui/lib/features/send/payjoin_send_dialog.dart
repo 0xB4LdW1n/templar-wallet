@@ -360,7 +360,7 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       _session = null;
       _phase = _Phase.sign;
       _busy = false;
-      _error = payjoinSessionReason(session);
+      _error = payjoinSessionReason(session) ?? 'The payjoin ended';
     });
   }
 
@@ -490,7 +490,11 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       _error = null;
     });
     try {
-      final txid = await widget.bridge.payjoinFallback(widget.walletId, s.id);
+      final txid = await widget.bridge.payjoinFallback(
+        widget.walletId,
+        s.id,
+        cause: cause.engineCause,
+      );
       widget.onBroadcast?.call(txid);
       if (!mounted) return;
       _receipt(txid, payjoin: false);
@@ -970,12 +974,23 @@ class PayjoinPair extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = AppScheme.of(context);
     final phone = AppLayout.isPhone(context);
-    final mine = [
-      for (final i in proposal.inputs)
-        if (i.isMine) i,
-    ];
+    final original = session.original;
+    // TODO(payjoin): drop the arithmetic once every engine sends `original`.
+    // Without it, the payment as signed is rebuilt from the proposal's coins
+    // of this wallet, the payment and the first fee.
+    final mine =
+        original?.inputs ??
+        [
+          for (final i in proposal.inputs)
+            if (i.isMine) i,
+        ];
     final spent = mine.fold<int>(0, (sum, i) => sum + i.amountSats);
-    final change = spent - session.amountSats - session.originalFeeSats;
+    final originalFee = original?.feeSats ?? session.originalFeeSats;
+    final change = original != null
+        ? original.outputs
+              .where((o) => o.isMine)
+              .fold<int>(0, (sum, o) => sum + o.amountSats)
+        : spent - session.amountSats - originalFee;
     final theirs = proposal.receiverCoins.fold<int>(
       0,
       (sum, i) => sum + i.amountSats,
@@ -999,21 +1014,31 @@ class PayjoinPair extends StatelessWidget {
 
     final beforeIn = [for (final i in mine) input(i)];
     final beforeOut = [
-      TxFlowEntry(
-        role: TxFlowRole.recipient,
-        title: session.address,
-        amount: coin(session.amountSats),
-        sats: session.amountSats,
-      ),
-      if (change > 0)
+      if (original != null)
+        for (final o in original.outputs)
+          TxFlowEntry(
+            role: o.isMine ? TxFlowRole.change : TxFlowRole.recipient,
+            title: o.address,
+            amount: coin(o.amountSats),
+            sats: o.amountSats,
+          )
+      else ...[
         TxFlowEntry(
-          role: TxFlowRole.change,
-          title: 'Change to this wallet',
-          amount: coin(change),
-          mono: false,
-          sats: change,
+          role: TxFlowRole.recipient,
+          title: session.address,
+          amount: coin(session.amountSats),
+          sats: session.amountSats,
         ),
-      fee(session.originalFeeSats),
+        if (change > 0)
+          TxFlowEntry(
+            role: TxFlowRole.change,
+            title: 'Change to this wallet',
+            amount: coin(change),
+            mono: false,
+            sats: change,
+          ),
+      ],
+      fee(originalFee),
     ];
     final afterIn = [for (final i in proposal.inputs) input(i)];
     final afterOut = [
