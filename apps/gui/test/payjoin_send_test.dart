@@ -398,6 +398,49 @@ void main() {
       await _drain(t);
     });
 
+    testWidgets('a send as signed that fails no longer says it waits for '
+        'the receiver', (t) async {
+      _bridge
+        ..payjoinProposalAfterRounds = null
+        ..payjoinFallbackBroadcastFailures = 1;
+      await _startSoftware(t);
+      expect(find.text('Waiting for the receiver'), findsOneWidget);
+      await _seconds(t, 61);
+      expect(_calls('payjoin_fallback'), 1);
+      expect(find.text('Waiting for the receiver'), findsNothing);
+      expect(find.text('Not sent yet'), findsOneWidget);
+      expect(find.text('It is still signed and waits to be sent'), findsOne);
+      expect(
+        find.text('Broadcast failed: the Electrum server answered an error'),
+        findsOneWidget,
+      );
+      // Signed once, then the send: no receiver, no second signature.
+      Finder inDialog(String text) => find.descendant(
+        of: find.byType(AppDialog),
+        matching: find.text(text),
+      );
+      expect(inDialog('Receiver'), findsNothing);
+      expect(inDialog('Sign again'), findsNothing);
+      expect(inDialog('Send'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Signed once; not sent yet, the send failed'),
+        findsOneWidget,
+      );
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      // Nothing more by itself: the user tries again.
+      await _seconds(t, 30);
+      expect(_calls('payjoin_fallback'), 1);
+
+      await t.tap(find.widgetWithText(PrimaryButton, 'Try again'));
+      await t.pump(const Duration(milliseconds: 100));
+      expect(find.text('Sending it as you signed it'), findsOneWidget);
+      await _wait(t, 600);
+      expect(_calls('payjoin_fallback'), 2);
+      expect(find.text('Sent without payjoin'), findsOneWidget);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
+      await _drain(t);
+    });
+
     testWidgets('"Send without payjoin" while waiting', (t) async {
       _bridge.payjoinProposalAfterRounds = null;
       await _startSoftware(t);

@@ -2668,6 +2668,12 @@ class MockWalletBridge implements WalletBridge {
     if (p.state == PayjoinState.completed) {
       throw Exception('PAYJOIN_STATE: the payjoin was already broadcast');
     }
+    if (payjoinFallbackBroadcastFailures > 0) {
+      payjoinFallbackBroadcastFailures--;
+      throw Exception(
+        'Broadcast failed: the Electrum server answered an error',
+      );
+    }
     if (p.reasonCode == kPayjoinSpentElsewhere) {
       throw Exception(
         'PAYJOIN_STATE: another transaction spent a coin of the Original',
@@ -2681,6 +2687,10 @@ class MockWalletBridge implements WalletBridge {
       ..reasonCode ??= cause;
     return p.txid!;
   }
+
+  /// The next fallbacks whose broadcast fails (the session kept, still
+  /// signed), counted down.
+  int payjoinFallbackBroadcastFailures = 0;
 
   @override
   Future<List<PayjoinSession>> payjoinList(String walletId) async {

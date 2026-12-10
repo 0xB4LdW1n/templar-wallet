@@ -631,7 +631,19 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
 
   String _coin(int sats) => PriceService.formatUnit(sats, sat: _useSats);
 
-  String get _semantic => switch (_phase) {
+  /// The payment is being sent as it was signed (or that send failed and
+  /// waits for "Try again"): no longer waiting for the receiver, no second
+  /// signature to come.
+  bool get _sendingAsSigned =>
+      _settling && (_phase == _Phase.wait || _phase == _Phase.proposal);
+
+  String get _semantic => _sendingAsSigned
+      ? (_error == null
+            ? 'Signed once; sending it as signed, without payjoin'
+            : 'Signed once; not sent yet, the send failed')
+      : _phaseSemantic;
+
+  String get _phaseSemantic => switch (_phase) {
     _Phase.sign =>
       'Signing the payment; the receiver, a second signature '
           'and the send come next',
@@ -664,7 +676,20 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_phase != _Phase.done && _phase != _Phase.ended) ...[
+        if (_sendingAsSigned) ...[
+          // The way it goes now: signed once, then sent as it is.
+          PhaseSteps(
+            steps: const [
+              PhaseStep('Sign', signature: true),
+              PhaseStep('Send'),
+            ],
+            current: 1,
+            busy: _busy,
+            dense: phone,
+            semanticLabel: _semantic,
+          ),
+          const SizedBox(height: AppSpacing.lg),
+        ] else if (_phase != _Phase.done && _phase != _Phase.ended) ...[
           PhaseSteps(
             steps: const [
               PhaseStep('Sign', signature: true),
@@ -689,9 +714,11 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       child: AppDialog(
         title: _phase == _Phase.done ? null : Text(_title),
         maxWidth: wide ? 960 : 560,
+        // Working while something runs: a call, or the wait for the
+        // receiver — not a send that failed and waits for "Try again".
         edge: _phase == _Phase.done
             ? LiveEdgeMode.done
-            : (_busy || _phase == _Phase.wait)
+            : (_busy || (_phase == _Phase.wait && !_settling))
             ? LiveEdgeMode.working
             : LiveEdgeMode.off,
         edgeColor: s.success,
@@ -708,7 +735,11 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     );
   }
 
-  String get _title => switch (_phase) {
+  String get _title => _sendingAsSigned
+      ? (_error == null ? 'Sending it as you signed it' : 'Not sent yet')
+      : _phaseTitle;
+
+  String get _phaseTitle => switch (_phase) {
     _Phase.sign => 'Sign the payment',
     _Phase.wait => 'Waiting for the receiver',
     _Phase.proposal => 'The receiver added a coin',
@@ -799,12 +830,17 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       children: [
         _subject(s),
         const SizedBox(height: AppSpacing.md),
-        Text(
-          'The receiver can add one of their coins to your payment. If they '
-          'do not answer, it goes out as you signed it',
-          style: AppTypography.bodyOf(context).copyWith(color: s.inkSecondary),
-        ),
-        const SizedBox(height: AppSpacing.lg),
+        // About the wait: gone once the payment is sent as signed.
+        if (!_settling) ...[
+          Text(
+            'The receiver can add one of their coins to your payment. If '
+            'they do not answer, it goes out as you signed it',
+            style: AppTypography.bodyOf(
+              context,
+            ).copyWith(color: s.inkSecondary),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+        ],
         if (_settling)
           Text(
             _error == null
@@ -873,7 +909,9 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
         ],
         Text(
           _settling
-              ? 'Sending it as you signed it…'
+              ? (_error == null
+                    ? 'Sending it as you signed it…'
+                    : 'It is still signed and waits to be sent')
               : 'Nothing is sent until you sign again. Send without payjoin '
                     'sends the payment as you signed it',
           style: caption,
