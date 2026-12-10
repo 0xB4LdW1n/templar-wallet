@@ -290,6 +290,7 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       if (!mounted) return;
       _signedOriginal = null;
       setState(() => _busy = false);
+      unawaited(_syncUnderWay());
       _enter(session);
     } catch (e) {
       if (!mounted) return;
@@ -356,12 +357,27 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       // Kept by the engine: it shows on Compose, where it can be ended.
     }
     if (!mounted) return;
+    unawaited(_syncUnderWay());
     setState(() {
       _session = null;
       _phase = _Phase.sign;
       _busy = false;
       _error = payjoinSessionReason(session) ?? 'The payjoin ended';
     });
+  }
+
+  /// Keeps the dot beside Send in step with the engine: on once a session
+  /// is open, off once it settles. Best effort.
+  Future<void> _syncUnderWay() async {
+    final app = maybeAppState(context);
+    if (app == null) return;
+    try {
+      final sessions = await widget.bridge.payjoinList(widget.walletId);
+      app.setPayjoinsUnderWay(widget.walletId, [
+        for (final p in sessions)
+          if (p.state.isOpen) p.id,
+      ]);
+    } catch (_) {}
   }
 
   /// How long the payment still waits for the receiver.
@@ -516,6 +532,7 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
 
   void _receipt(String txid, {required bool payjoin}) {
     _stopWaiting();
+    unawaited(_syncUnderWay());
     setState(() {
       _busy = false;
       _error = null;

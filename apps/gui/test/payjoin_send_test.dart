@@ -114,8 +114,8 @@ Future<void> _seconds(WidgetTester t, int n) async {
 }
 
 /// Start the payjoin of [_v2Link] from a software wallet, up to the wait.
-Future<void> _startSoftware(WidgetTester t) async {
-  await _pump(t, _app());
+Future<void> _startSoftware(WidgetTester t, {AppState? app}) async {
+  await _pump(t, app ?? _app());
   await _typeLink(t, _v2Link);
   await _review(t);
   await t.tap(find.widgetWithText(PrimaryButton, 'Sign'));
@@ -363,6 +363,20 @@ void main() {
       await _wait(t, 600);
       await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
       await _drain(t);
+    });
+
+    testWidgets('the waiting dot: on once the session opens, off once it '
+        'settles', (t) async {
+      final app = _app();
+      expect(app.payjoinUnderWay, isFalse);
+      await _startSoftware(t, app: app);
+      expect(app.payjoinUnderWay, isTrue);
+      await t.tap(find.widgetWithText(SecondaryButton, 'Send without payjoin'));
+      await _wait(t, 800);
+      expect(app.payjoinUnderWay, isFalse);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
+      await _drain(t);
+      expect(app.payjoinUnderWay, isFalse);
     });
 
     testWidgets('the countdown reaching zero sends the payment as signed, '

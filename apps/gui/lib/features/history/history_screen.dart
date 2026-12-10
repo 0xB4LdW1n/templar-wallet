@@ -92,6 +92,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
   /// says which.
   Map<String, PayjoinSession> _payjoins = const {};
 
+  /// The wallet's payjoins still under way: a row each, leading "Pending".
+  List<PayjoinSession> _payjoinsUnderWay = const [];
+
   /// The app state this screen follows: a finished sync bumps its
   /// `syncVersion` and the timeline is read again, so a payment that just
   /// confirmed stops breathing without the user leaving the page.
@@ -239,13 +242,24 @@ class _HistoryScreenState extends State<HistoryScreen> {
   /// Best effort: an engine without payjoin, or one that fails here, leaves
   /// the details without a Payjoin section and nothing else changes.
   Future<void> _loadPayjoins(String walletId) async {
+    final app = context.read<AppState>();
     try {
       final sessions = await _bridge.payjoinList(walletId);
       final byTxid = {
         for (final p in sessions)
           if (p.state.isSent && p.txid != null) p.txid!: p,
       };
-      if (mounted) setState(() => _payjoins = byTxid);
+      final underWay = [
+        for (final p in sessions)
+          if (p.state.isOpen) p,
+      ];
+      app.setPayjoinsUnderWay(walletId, [for (final p in underWay) p.id]);
+      if (mounted) {
+        setState(() {
+          _payjoins = byTxid;
+          _payjoinsUnderWay = underWay;
+        });
+      }
     } catch (_) {}
   }
 
@@ -345,6 +359,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return mergeActivity(_txs, [
       for (final e in _extras.entries)
         if (kinds.contains(e.kind)) e,
+      // A watch-only wallet cannot sign: it never has one.
+      for (final p in _payjoinsUnderWay) PayjoinEntry(p),
     ]);
   }
 
@@ -761,6 +777,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
         unavailableReason: tx.feeBumpUnavailableReason,
         busy: _feeBumpBusyTxid == tx.txid,
       ),
+      PayjoinEntry() => ActivityEntryRow(
+        entry: e,
+        useSats: useSats,
+        onTap: () => _showEntryDetail(context, e, timeline.linked),
+        action: SecondaryButton(
+          label: 'Continue',
+          dense: !AppSpacing.isPhone(context),
+          isFullWidth: AppSpacing.isPhone(context),
+          onPressed: () => context.go(activityManageTarget(e).route),
+        ),
+      ),
       _ => ActivityEntryRow(
         entry: e,
         useSats: useSats,
@@ -847,7 +874,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
   ) {
     final appState = context.read<AppState>();
     Transaction? bumpable;
-    for (final txid in entry.txids) {
+    // A payjoin under way ends through its own dialog, never a fee bump.
+    for (final txid in entry is PayjoinEntry ? const <String>[] : entry.txids) {
       final tx = linked[txid];
       if (tx != null &&
           !tx.isConfirmed &&

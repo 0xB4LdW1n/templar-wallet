@@ -16,6 +16,7 @@ import '../../protocol/models/protocol_portfolio.dart';
 import '../../protocol/models/protocol_records.dart';
 import '../../protocol/protocol_copy.dart';
 import '../../peg/models/peg_models.dart';
+import '../../send/models/payjoin.dart';
 import '../../swap/models/swap_offer.dart';
 import 'transaction.dart';
 
@@ -142,6 +143,10 @@ sealed class ActivityEntry {
   /// Still waiting on something (a confirmation, a taker, a signature, a
   /// deposit): the entry joins the "Pending" group at the top.
   bool get isPending;
+
+  /// Leads the "Pending" group: something this wallet started and has not
+  /// finished, with a way on from its row.
+  bool get leadsPending => false;
 
   /// The chains it touches, for the chain filter.
   Set<TxChain> get chains;
@@ -771,6 +776,74 @@ class PegEntry extends ActivityEntry {
   List<String> get extraSearch => [order.orderId, order.direction];
 }
 
+// ── Payjoin ───────────────────────────────────────────────────────────────────
+
+/// A payjoin of this wallet still under way (`payjoin_list`): signed, not
+/// broadcast by this wallet. It leads "Pending" and its row's Continue opens
+/// the payjoin where it stands. Should the receiver broadcast the payment
+/// as signed, that transaction folds into this entry (it is the same
+/// payment); once the session settles the entry goes and the transaction
+/// is an ordinary row.
+class PayjoinEntry extends ActivityEntry {
+  const PayjoinEntry(this.session);
+  final PayjoinSession session;
+
+  @override
+  ActivityKind get kind => ActivityKind.payment;
+  @override
+  String get id => 'payjoin:${session.id}';
+  @override
+  DateTime? get time => session.createdAt;
+  @override
+  bool get isPending => true;
+  @override
+  bool get leadsPending => true;
+  @override
+  Set<TxChain> get chains => const {TxChain.bitcoin};
+
+  /// Nothing this wallet broadcast: no transaction to open in an explorer.
+  @override
+  List<ActivityTxRef> get txRefs => const [];
+
+  /// The payment as signed, which only the receiver could have broadcast.
+  @override
+  List<String> get txids => [
+    if (session.originalTxid.isNotEmpty) session.originalTxid,
+  ];
+
+  @override
+  String get title => 'Payjoin to ${_shortAddress(session.address)}';
+  @override
+  List<String> get facts => const [];
+  @override
+  ActivityStatus get status =>
+      ActivityStatus(payjoinStateWords(session), ActivityTone.wait);
+  @override
+  ActivityAmount get primary =>
+      ActivityAmount.fromSats(session.amountSats, 'BTC');
+  @override
+  ActivityAmount? get secondary => null;
+  @override
+  String? get badgeTicker => 'BTC';
+  @override
+  List<ActivityFact> get details => [
+    ActivityFact('Status', status.label),
+    ActivityFact.amount('Amount', primary),
+    ActivityFact('To', session.address),
+    ActivityFact('Fee rate', '${session.feeRate.toStringAsFixed(2)} sat/vB'),
+    ActivityFact('Started', activityFullDate(session.createdAt)),
+    if (session.expiresAt case final at?)
+      ActivityFact('Link expires', activityFullDate(at)),
+    if (session.endpoint.isNotEmpty)
+      ActivityFact('Receiver\'s directory', session.endpoint),
+  ];
+  @override
+  List<String> get extraSearch => ['payjoin', session.address];
+
+  static String _shortAddress(String a) =>
+      a.length <= 18 ? a : '${a.substring(0, 10)}…${a.substring(a.length - 6)}';
+}
+
 // ── Timeline ──────────────────────────────────────────────────────────────────
 
 /// The merged list, and the on-chain transactions folded into a richer
@@ -804,7 +877,8 @@ ActivityTimeline mergeActivity(
   return ActivityTimeline(entries: sortActivity(entries), linked: linked);
 }
 
-int _bucket(ActivityEntry e) => e.isPending ? 0 : (e.time == null ? 2 : 1);
+int _bucket(ActivityEntry e) =>
+    e.isPending ? (e.leadsPending ? -1 : 0) : (e.time == null ? 2 : 1);
 
 /// Pending, then dated newest first, then undated. Within "Pending" an
 /// entry without a time (an unconfirmed payment) leads. Stable.

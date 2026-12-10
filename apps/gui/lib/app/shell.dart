@@ -275,12 +275,20 @@ class _MobileShellState extends State<MobileShell> {
           // In the Scaffold's own slot rather than at the foot of the
           // Column: the keyboard then covers the bar and the page above it
           // resizes, instead of the bar riding up on top of the keyboard.
-          bottomNavigationBar: Selector<AppState, (bool, bool)>(
-            selector: (_, st) => (st.activeWalletLiquid, st.loansEnabled),
+          bottomNavigationBar: Selector<AppState, (bool, bool, bool)>(
+            selector: (_, st) => (
+              st.activeWalletLiquid,
+              st.loansEnabled,
+              st.payjoinUnderWay && !st.isActiveWalletWatchOnly,
+            ),
             builder: (context, flags, _) {
-              final (liquid, loans) = flags;
+              final (liquid, loans, payjoin) = flags;
               return MobileTabBar(
-                items: mobileNavItems(liquid: liquid, loans: loans),
+                items: mobileNavItems(
+                  liquid: liquid,
+                  loans: loans,
+                  payjoinUnderWay: payjoin,
+                ),
                 currentRoute: mobileNavRouteFor(widget.currentPath),
                 onSelect: (route) => context.go(route),
                 onReselect: _scrollToTop,
@@ -299,14 +307,20 @@ class _MobileShellState extends State<MobileShell> {
 /// inside Settings, and LiquiDEX and Peg share the Liquid tab as a switch
 /// under the header. The Liquid tab is gated — a Bitcoin-only wallet has
 /// nothing to put behind it; Loans is opt-in (`AppState.loansEnabled`) and
-/// Liquid-only.
-List<MobileTabItem> mobileNavItems({required bool liquid, bool loans = false}) {
+/// Liquid-only. A payjoin under way puts the waiting dot on Dashboard, the
+/// tab that holds Send (the sidebar puts it beside Send itself).
+List<MobileTabItem> mobileNavItems({
+  required bool liquid,
+  bool loans = false,
+  bool payjoinUnderWay = false,
+}) {
   return [
-    const MobileTabItem(
+    MobileTabItem(
       id: 'dashboard',
       label: 'Dashboard',
       route: AppRoutes.dashboard,
       icon: Icons.home_outlined,
+      waiting: payjoinUnderWay ? _payjoinWaiting : null,
     ),
     if (liquid && loans)
       const MobileTabItem(
@@ -962,7 +976,12 @@ class _Sidebar extends StatelessWidget {
               _section('Wallet', first: true),
               _item(AppRoutes.dashboard, 'Dashboard', Icons.home_outlined),
               if (showSend)
-                _item(AppRoutes.send, 'Send', Icons.arrow_outward_outlined),
+                _item(
+                  AppRoutes.send,
+                  'Send',
+                  Icons.arrow_outward_outlined,
+                  waiting: appState.payjoinUnderWay ? _payjoinWaiting : null,
+                ),
               _item(AppRoutes.receive, 'Receive', Icons.call_received_outlined),
               _item(AppRoutes.history, 'Activity', Icons.history_outlined),
               _item(
@@ -1005,14 +1024,19 @@ class _Sidebar extends StatelessWidget {
   Widget _section(String label, {bool first = false}) =>
       _SidebarSection(label: label, expanded: expanded, first: first);
 
-  Widget _item(String route, String label, IconData icon) => _SidebarItem(
-    route: route,
-    label: label,
-    icon: icon,
-    isActive: _isActive(route),
-    expanded: expanded,
-  );
+  Widget _item(String route, String label, IconData icon, {String? waiting}) =>
+      _SidebarItem(
+        route: route,
+        label: label,
+        icon: icon,
+        isActive: _isActive(route),
+        expanded: expanded,
+        waiting: waiting,
+      );
 }
+
+/// What the waiting dot beside Send (or, on a phone, Dashboard) says.
+const String _payjoinWaiting = 'A payjoin is under way';
 
 // ── Header ────────────────────────────────────────────────────────────────────
 
@@ -1261,6 +1285,7 @@ class _SidebarItem extends StatefulWidget {
     required this.icon,
     required this.isActive,
     required this.expanded,
+    this.waiting,
   });
 
   final String route;
@@ -1268,6 +1293,11 @@ class _SidebarItem extends StatefulWidget {
   final IconData icon;
   final bool isActive;
   final bool expanded;
+
+  /// Something waits on this destination (a payjoin under way, beside
+  /// Send): the pending dot, and these words for a screen reader and the
+  /// tooltip. Null: nothing waits.
+  final String? waiting;
 
   @override
   State<_SidebarItem> createState() => _SidebarItemState();
@@ -1283,13 +1313,19 @@ class _SidebarItemState extends State<_SidebarItem> {
     final active = widget.isActive;
     final ink = active || _hover ? s.ink : s.inkSecondary;
     void go() => context.go(widget.route);
+    final waiting = widget.waiting;
+    // The status dot of a wait, as a sync or a pending row wears it.
+    final dot = waiting == null
+        ? null
+        : _SyncDot(color: s.pending, syncing: false);
+    final label = waiting == null ? widget.label : '${widget.label} · $waiting';
 
     final row = Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: Semantics(
         button: true,
         selected: active,
-        label: widget.label,
+        label: label,
         excludeSemantics: true,
         child: FocusableActionDetector(
           mouseCursor: SystemMouseCursors.click,
@@ -1339,11 +1375,23 @@ class _SidebarItemState extends State<_SidebarItem> {
                         : MainAxisAlignment.center,
                     children: [
                       // The current destination's glyph wears the accent,
-                      // inside its border; its label stays ink.
-                      Icon(
-                        widget.icon,
-                        size: AppSpacing.navIcon,
-                        color: active ? s.accentGlyph : ink,
+                      // inside its border; its label stays ink. Collapsed,
+                      // a wait's dot sits on the glyph's corner.
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Icon(
+                            widget.icon,
+                            size: AppSpacing.navIcon,
+                            color: active ? s.accentGlyph : ink,
+                          ),
+                          if (dot != null && !widget.expanded)
+                            Positioned(
+                              right: -AppSpacing.sm,
+                              top: -AppSpacing.xs,
+                              child: dot,
+                            ),
+                        ],
                       ),
                       if (widget.expanded) ...[
                         const SizedBox(width: AppSpacing.md),
@@ -1359,6 +1407,7 @@ class _SidebarItemState extends State<_SidebarItem> {
                             ),
                           ),
                         ),
+                        ?dot,
                       ],
                     ],
                   ),
@@ -1370,8 +1419,12 @@ class _SidebarItemState extends State<_SidebarItem> {
       ),
     );
 
-    if (widget.expanded) return row;
-    return Tooltip(message: widget.label, preferBelow: false, child: row);
+    if (widget.expanded) {
+      return waiting == null
+          ? row
+          : Tooltip(message: waiting, preferBelow: false, child: row);
+    }
+    return Tooltip(message: label, preferBelow: false, child: row);
   }
 }
 

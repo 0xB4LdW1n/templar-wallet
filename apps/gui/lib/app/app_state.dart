@@ -261,6 +261,24 @@ class AppState extends ChangeNotifier {
     await prefs.setBool(_kPayjoinEnabled, value);
   }
 
+  /// The active wallet's payjoin sessions still under way (their ids), as
+  /// the engine last listed them: a dot beside Send says one waits. The
+  /// screens that read the list (Send, Activity, the wallet picker, the
+  /// payjoin dialog) keep it current; a session survives the switch above.
+  Set<String> _payjoinsUnderWay = const {};
+  bool get payjoinUnderWay => _payjoinsUnderWay.isNotEmpty;
+
+  void setPayjoinsUnderWay(String walletId, Iterable<String> ids) {
+    if (walletId != _activeWalletId) return;
+    final next = ids.toSet();
+    if (next.length == _payjoinsUnderWay.length &&
+        next.containsAll(_payjoinsUnderWay)) {
+      return;
+    }
+    _payjoinsUnderWay = next;
+    notifyListeners();
+  }
+
   Future<void> setLiquidDexEnabled(bool value) async {
     if (_liquidDexEnabled == value) return;
     _liquidDexEnabled = value;
@@ -376,6 +394,7 @@ class AppState extends ChangeNotifier {
     if (_activeWalletId != id) {
       cachedDashboard = null;
       cachedTransactions = null;
+      _payjoinsUnderWay = const {};
     }
     _activeWalletId = id;
     _activeWalletName = name;

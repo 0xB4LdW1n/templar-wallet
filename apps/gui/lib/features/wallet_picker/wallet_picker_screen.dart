@@ -436,10 +436,16 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
   /// effort: an engine without payjoin, or one that cannot answer now, opens
   /// the wallet as always. A watch-only wallet has none (it cannot sign).
   Future<String?> _openPayjoin(String walletId) async {
-    if (context.read<AppState>().isActiveWalletWatchOnly) return null;
+    final app = context.read<AppState>();
+    if (app.isActiveWalletWatchOnly) return null;
     try {
-      final sessions = await _bridge.payjoinList(walletId);
-      return sessions.where((p) => p.state.isOpen).firstOrNull?.id;
+      final open = [
+        for (final p in await _bridge.payjoinList(walletId))
+          if (p.state.isOpen) p.id,
+      ];
+      // The dot beside Send, from the first frame of the wallet.
+      app.setPayjoinsUnderWay(walletId, open);
+      return open.firstOrNull;
     } catch (_) {
       return null;
     }

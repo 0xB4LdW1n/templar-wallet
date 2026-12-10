@@ -221,6 +221,15 @@ class _SendScreenState extends State<SendScreen> {
       ..fetch();
   }
 
+  /// Activity's Continue on a payjoin under way, while Send is the page
+  /// already: the same screen, asked for another session.
+  @override
+  void didUpdateWidget(SendScreen old) {
+    super.didUpdateWidget(old);
+    final id = widget.payjoinId;
+    if (id != null && id != old.payjoinId) _loadPayjoins(resumeId: id);
+  }
+
   @override
   void dispose() {
     BackHandler.instance.remove(_systemBack);
@@ -529,15 +538,18 @@ class _SendScreenState extends State<SendScreen> {
   /// at once, the others are offered on Compose. Best effort: an engine
   /// without payjoin has none.
   Future<void> _loadPayjoins({String? resumeId}) async {
+    final walletId = _walletId;
+    final app = maybeAppState(context);
     final List<PayjoinSession> open;
     try {
       open = [
-        for (final p in await _bridge.payjoinList(_walletId))
+        for (final p in await _bridge.payjoinList(walletId))
           if (p.state.isOpen) p,
       ];
     } catch (_) {
       return;
     }
+    app?.setPayjoinsUnderWay(walletId, [for (final p in open) p.id]);
     if (!mounted) return;
     setState(() => _openPayjoins = open);
     final resume = open.where((p) => p.id == resumeId).firstOrNull;

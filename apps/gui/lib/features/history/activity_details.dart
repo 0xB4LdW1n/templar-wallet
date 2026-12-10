@@ -34,6 +34,10 @@ import 'models/transaction.dart';
       LiquidexSwapEntry() ||
       AtomicSwapEntry() => (route: AppRoutes.swap, label: 'Open LiquiDEX'),
       PegEntry() => (route: AppRoutes.peg, label: 'Open Peg'),
+      PayjoinEntry(:final session) => (
+        route: '${AppRoutes.send}?payjoin=${session.id}',
+        label: 'Continue',
+      ),
       PaymentEntry() => (route: AppRoutes.history, label: 'Activity'),
     };
 
@@ -48,6 +52,7 @@ String activitySourceLabel(ActivityEntry e) => switch (e) {
   LoanSignatureEntry() => 'Templar Protocol',
   LiquidexSwapEntry() => 'LiquiDEX',
   AtomicSwapEntry() => 'Bitcoin ↔ Liquid HTLC',
+  PayjoinEntry() => 'Bitcoin · payjoin',
   PegEntry(:final order) =>
     order.simulated ? 'Peg provider · simulated' : 'Peg provider',
   PaymentEntry(:final tx) => tx.chain == TxChain.bitcoin ? 'Bitcoin' : 'Liquid',

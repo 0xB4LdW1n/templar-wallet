@@ -14,12 +14,17 @@ class MobileTabItem {
     required this.label,
     required this.route,
     required this.icon,
+    this.waiting,
   });
 
   final String id;
   final String label;
   final String route;
   final IconData icon;
+
+  /// Something waits behind this tab (a payjoin under way): the pending
+  /// dot on its glyph, and these words for a screen reader. Null: nothing.
+  final String? waiting;
 }
 
 /// The phone's navigation: every destination visible and labelled, one tap
@@ -102,7 +107,9 @@ class _Tab extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: item.label,
+      label: item.waiting == null
+          ? item.label
+          : '${item.label} · ${item.waiting}',
       excludeSemantics: true,
       child: InkWell(onTap: onTap, child: _body(context, s, ink)),
     );
@@ -126,10 +133,30 @@ class _Tab extends StatelessWidget {
               color: selected ? s.thumb : s.thumb.withValues(alpha: 0),
               borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
             ),
-            child: Icon(
-              item.icon,
-              size: 22,
-              color: selected ? s.accentGlyph : ink,
+            child: Stack(
+              alignment: Alignment.center,
+              clipBehavior: Clip.none,
+              children: [
+                Icon(
+                  item.icon,
+                  size: 22,
+                  color: selected ? s.accentGlyph : ink,
+                ),
+                // The status dot of a wait, on the glyph's corner.
+                if (item.waiting != null)
+                  Positioned(
+                    right: AppSpacing.sm,
+                    top: AppSpacing.xs,
+                    child: Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: s.pending,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),

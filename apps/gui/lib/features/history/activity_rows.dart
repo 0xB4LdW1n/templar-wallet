@@ -55,16 +55,20 @@ class ActivityKindGlyph extends StatelessWidget {
     required this.kind,
     this.badgeTicker,
     this.size = kListTile,
+    this.icon,
   });
 
   final ActivityKind kind;
   final String? badgeTicker;
   final double size;
 
+  /// In place of the kind's glyph (a payment's direction).
+  final IconData? icon;
+
   @override
   Widget build(BuildContext context) {
     final s = AppScheme.of(context);
-    final tile = ListIconTile(icon: activityKindIcon(kind), size: size);
+    final tile = ListIconTile(icon: icon ?? activityKindIcon(kind), size: size);
     final badge = badgeTicker;
     if (badge == null || badge.isEmpty) return tile;
     return SizedBox.square(
@@ -143,18 +147,23 @@ class ActivityFactsLine extends StatelessWidget {
   }
 }
 
-/// One loan, swap or peg in the timeline.
+/// One loan, swap, peg or payjoin under way in the timeline.
 class ActivityEntryRow extends StatefulWidget {
   const ActivityEntryRow({
     super.key,
     required this.entry,
     required this.useSats,
     required this.onTap,
+    this.action,
   });
 
   final ActivityEntry entry;
   final bool useSats;
   final VoidCallback onTap;
+
+  /// The way on, under the facts line (desktop) or across the row under it
+  /// (phone) — where a pending payment keeps its Speed up.
+  final Widget? action;
 
   @override
   State<ActivityEntryRow> createState() => _ActivityEntryRowState();
@@ -175,6 +184,8 @@ class _ActivityEntryRowState extends State<ActivityEntryRow> {
     // collateral"; the loan's collateral stays in its detail rather than
     // being cut mid-word.
     final secondary = phone && e is LoanEntry ? null : e.secondary;
+    final action = widget.action;
+    final inlineAction = action != null && !phone;
 
     final amount = primary == null && secondary == null
         ? null
@@ -225,32 +236,70 @@ class _ActivityEntryRowState extends State<ActivityEntryRow> {
       foregroundDecoration: _focus
           ? BoxDecoration(border: Border.all(color: s.focus, width: 2))
           : null,
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ActivityKindGlyph(kind: e.kind, badgeTicker: e.badgeTicker),
-          const SizedBox(width: kListGap),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  e.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.bodyOf(context).copyWith(color: s.ink),
+          Row(
+            crossAxisAlignment: inlineAction
+                ? CrossAxisAlignment.start
+                : CrossAxisAlignment.center,
+            children: [
+              Padding(
+                padding: EdgeInsets.only(top: inlineAction ? AppSpacing.xs : 0),
+                child: ActivityKindGlyph(
+                  kind: e.kind,
+                  badgeTicker: e.badgeTicker,
+                  icon: e is PayjoinEntry ? Icons.arrow_outward_outlined : null,
                 ),
-                ActivityFactsLine(entry: e),
+              ),
+              const SizedBox(width: kListGap),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      e.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.bodyOf(
+                        context,
+                      ).copyWith(color: s.ink),
+                    ),
+                    ActivityFactsLine(entry: e),
+                    if (inlineAction) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      Wrap(children: [action]),
+                      const SizedBox(height: AppSpacing.xs),
+                    ],
+                  ],
+                ),
+              ),
+              if (amount != null) ...[
+                const SizedBox(width: AppSpacing.md),
+                amount,
               ],
+              const SizedBox(width: AppSpacing.xs),
+              Padding(
+                padding: EdgeInsets.only(top: inlineAction ? AppSpacing.sm : 0),
+                child: Icon(
+                  Icons.chevron_right_outlined,
+                  size: AppSpacing.icon,
+                  color: s.inkFaint,
+                ),
+              ),
+            ],
+          ),
+          // On a phone the action takes the row's width under it, from the
+          // text's edge.
+          if (action != null && phone)
+            Padding(
+              padding: const EdgeInsets.only(
+                left: kListTile + kListGap,
+                top: AppSpacing.sm,
+              ),
+              child: action,
             ),
-          ),
-          if (amount != null) ...[const SizedBox(width: AppSpacing.md), amount],
-          const SizedBox(width: AppSpacing.xs),
-          Icon(
-            Icons.chevron_right_outlined,
-            size: AppSpacing.icon,
-            color: s.inkFaint,
-          ),
         ],
       ),
     );
