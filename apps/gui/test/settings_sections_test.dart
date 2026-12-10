@@ -104,7 +104,8 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
     expect(app.payjoinEnabled, isFalse);
     expect(find.textContaining('Payjoin relay'), findsNothing);
-    expect(find.textContaining('Payjoin directory'), findsNothing);
+    // Receiving uses the directory whatever this switch says.
+    expect(find.text('Payjoin directory · from built-in default'), findsOne);
     expect(
       (await SharedPreferences.getInstance()).getBool('pref_payjoin_enabled'),
       isFalse,

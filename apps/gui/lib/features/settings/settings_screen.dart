@@ -1055,23 +1055,23 @@ class _NetworkSectionState extends State<_NetworkSection> {
                   mono: true,
                   wrap: true,
                 ),
-            // Where a payjoin link's mailbox is: receiving uses it.
-            if (state.payjoinEnabled)
-              if (_payjoinRelays case PayjoinRelays(
-                :final directory?,
-                :final directorySource,
-              ) when directory.isNotEmpty)
-                SettingsRow(
-                  icon: Icons.markunread_mailbox_outlined,
-                  title: [
-                    'Payjoin directory',
-                    if (directorySource != null && directorySource.isNotEmpty)
-                      'from ${endpointSourceLabel(directorySource)}',
-                  ].join(' · '),
-                  subtitle: directory,
-                  mono: true,
-                  wrap: true,
-                ),
+            // Where a payjoin link's mailbox is. Receiving uses it whatever
+            // the switch above (which is about paying) says.
+            if (_payjoinRelays case PayjoinRelays(
+              :final directory?,
+              :final directorySource,
+            ) when directory.isNotEmpty)
+              SettingsRow(
+                icon: Icons.markunread_mailbox_outlined,
+                title: [
+                  'Payjoin directory',
+                  if (directorySource != null && directorySource.isNotEmpty)
+                    'from ${endpointSourceLabel(directorySource)}',
+                ].join(' · '),
+                subtitle: directory,
+                mono: true,
+                wrap: true,
+              ),
             const ListRow(
               icon: Icons.shield_outlined,
               title: 'Tor',
