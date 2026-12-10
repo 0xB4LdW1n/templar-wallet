@@ -274,15 +274,14 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
   /// start that failed is retried without signing again.
   String? _signedOriginal;
 
-  /// The payment as it was signed is on its way out: set once, so the
-  /// countdown and a button pressed at the same moment send it once.
+  /// The payment as it was signed is on its way out: set once, so a button
+  /// and a closed session at the same moment send it once.
   bool _settling = false;
   PayjoinFallbackCause? _cause;
 
   /// The last round did not get through (the session is unchanged).
   bool _roundMissed = false;
 
-  Timer? _ticker;
   Timer? _nextRound;
   bool _roundInFlight = false;
 
@@ -313,7 +312,6 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
 
   @override
   void dispose() {
-    _ticker?.cancel();
     _nextRound?.cancel();
     final driven = _driven;
     if (driven != null) PayjoinSettle.release(driven);
@@ -392,16 +390,11 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     switch (session.state) {
       case PayjoinState.created:
       case PayjoinState.waiting:
-        // Stopped by the user and kept: no wait, no minute, no send.
+        // Stopped by the user and kept: no wait, no send.
         if (session.cancelPending) return _keep(session);
-        if (_left <= Duration.zero) {
-          // The minute ran out while the app was closed: the payment goes
-          // out as it was signed, as it would have at zero.
-          _fallback(PayjoinFallbackCause.timeout);
-          return;
-        }
+        // It waits for the receiver as long as the link lives; only the
+        // user sends it without payjoin.
         setState(() => _phase = _Phase.wait);
-        _ticker ??= Timer.periodic(const Duration(seconds: 1), (_) => _tick());
         _round();
       case PayjoinState.proposalReady:
         _stopWaiting();
@@ -411,11 +404,10 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
         _endSpentElsewhere(session);
       case PayjoinState.failed:
       case PayjoinState.expired:
-        if (session.originalExposed && session.cancelPending) {
+        if (session.originalExposed) {
+          // The receiver holds the signed payment and may still send it:
+          // the user cancels it or sends it, nothing goes by itself.
           _keep(session);
-        } else if (session.originalExposed) {
-          // The receiver holds the signed payment: it must go out.
-          _fallback(PayjoinFallbackCause.session);
         } else {
           _endBeforeHandOver(session);
         }
@@ -513,22 +505,6 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     }
   }
 
-  /// How long the payment still waits for the receiver.
-  Duration get _left {
-    final s = _session;
-    if (s == null) return kPayjoinWait;
-    return s.createdAt.add(kPayjoinWait).difference(widget.now());
-  }
-
-  void _tick() {
-    if (!mounted || _phase != _Phase.wait || _settling) return;
-    if (_left <= Duration.zero) {
-      _fallback(PayjoinFallbackCause.timeout);
-      return;
-    }
-    setState(() {});
-  }
-
   /// One round, then the next after a pause. Never two at once: a round can
   /// hold its call open on the directory for a while.
   Future<void> _round() async {
@@ -567,8 +543,6 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
   }
 
   void _stopWaiting() {
-    _ticker?.cancel();
-    _ticker = null;
     _nextRound?.cancel();
     _nextRound = null;
   }
@@ -629,8 +603,9 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     }
   }
 
-  /// Send the payment as it was signed. Once: the countdown, a button and
-  /// a closed session can all ask at the same moment.
+  /// Send the payment as it was signed: the user's choice only. Once: a
+  /// button and a round that finds it already out can ask at the same
+  /// moment.
   Future<void> _fallback(PayjoinFallbackCause cause) async {
     final s = _session;
     if (s == null || _settling) return;
@@ -674,7 +649,7 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
 
   // ── Cancel ──────────────────────────────────────────────────────────────────
 
-  /// "Cancel", after the first signature. The countdown and the rounds stop
+  /// "Cancel", after the first signature. The rounds stop
   /// first, so nothing goes out behind the question; a round already
   /// running is let land (it may be the one that hands the payment over),
   /// then the session is read afresh. A payment that never left this device
@@ -838,8 +813,8 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
   void _closeKept() =>
       Navigator.of(context).pop(const PayjoinResult.deferred());
 
-  /// A session the user stopped and kept: shown as it stands, with the two
-  /// ways on. Nothing runs and nothing is sent until the user picks one.
+  /// A session the user stopped and kept, or one that closed after the
+  /// receiver got the payment: shown as it stands, with the two ways on. Nothing runs and nothing is sent until the user picks one.
   void _keep(PayjoinSession session) {
     _stopWaiting();
     setState(() {
@@ -848,6 +823,13 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       _busy = false;
       _error = null;
     });
+  }
+
+  /// Why a session closed after the hand-over, for the kept phase.
+  String _closedWhy() {
+    final s = _session;
+    return (s == null ? null : payjoinSessionReason(s)) ??
+        'This payjoin closed without the receiver\'s coin';
   }
 
   /// "Send it as signed", from a kept session: the user's own choice.
@@ -911,7 +893,10 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
     _Phase.ended => 'Not sent',
     _Phase.cancel => 'Cancelling the payment',
     _Phase.cancelled => 'Payment cancelled',
-    _Phase.kept => 'Signed once; you stopped it, not sent yet',
+    _Phase.kept =>
+      _session?.cancelPending ?? false
+          ? 'Signed once; you stopped it, not sent yet'
+          : 'Signed once; the payjoin closed, not sent yet',
   };
 
   int get _stepIndex => switch (_phase) {
@@ -1107,7 +1092,6 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
   );
 
   Widget _waitBody(AppScheme s) {
-    final left = _left;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -1117,8 +1101,9 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
         // About the wait: gone once the payment is sent as signed.
         if (!_settling) ...[
           Text(
-            'The receiver can add one of their coins to your payment. If '
-            'they do not answer, it goes out as you signed it',
+            'The receiver can add one of their coins to your payment. '
+            'Nothing is sent until they answer, or until you send it '
+            'without payjoin',
             style: AppTypography.bodyOf(
               context,
             ).copyWith(color: s.inkSecondary),
@@ -1133,22 +1118,9 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
             style: AppTypography.body.copyWith(color: s.ink),
           )
         else
-          Semantics(
-            liveRegion: true,
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text: 'Goes out as it is in ',
-                    style: AppTypography.body.copyWith(color: s.ink),
-                  ),
-                  TextSpan(
-                    text: payjoinClock(left),
-                    style: AppTypography.numeric.copyWith(color: s.ink),
-                  ),
-                ],
-              ),
-            ),
+          Text(
+            'Waiting for the receiver to come online',
+            style: AppTypography.body.copyWith(color: s.ink),
           ),
         if (_error != null) ...[
           const SizedBox(height: AppSpacing.sm),
@@ -1262,8 +1234,11 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       Text(
         _busy
             ? 'Sending it as you signed it…'
-            : 'You stopped this payment; it is still signed. Cancel it, or '
-                  'send it as you signed it',
+            : (_session?.cancelPending ?? false)
+            ? 'You stopped this payment; it is still signed. Cancel it, or '
+                  'send it as you signed it'
+            : '${_closedWhy()}. The payment is still signed and the '
+                  'receiver holds it: cancel it, or send it as you signed it',
         style: AppTypography.bodyOf(context).copyWith(color: s.ink),
       ),
       if (_error != null) ...[

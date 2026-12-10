@@ -9,15 +9,9 @@
 // payjoin on the Dart side is kept here and behind the bridge, so a change
 // of the engine's contract lands in one place.
 
-/// How long the app waits for the receiver's proposal once the payment was
-/// handed over, before it sends the payment as it was signed. The owner's
-/// decision of 2026-12-10; it covers the wait for the proposal only, never
-/// the second signature.
-const Duration kPayjoinWait = Duration(seconds: 60);
-
 /// The pause between two rounds while waiting. A round itself may hold its
 /// call open on the directory for up to ~45 s (an empty v2 poll is held 30 s);
-/// the app never runs two at once, and the countdown does not wait for one.
+/// the app never runs two at once.
 const Duration kPayjoinPollInterval = Duration(seconds: 1);
 
 /// The engine's error tags for payjoin, matched by prefix (`TAG: text`).
@@ -227,12 +221,6 @@ String payjoinTimeLeft(Duration d) {
   if (d.inHours >= 1) return '${d.inHours} h left';
   if (d.inMinutes >= 1) return '${d.inMinutes} min left';
   return 'under 1 min left';
-}
-
-/// `0:41` — the wait's countdown.
-String payjoinClock(Duration d) {
-  final s = d.isNegative ? 0 : (d.inMilliseconds / 1000).ceil();
-  return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
 }
 
 // ── The session ───────────────────────────────────────────────────────────────
@@ -600,9 +588,6 @@ class PayjoinRelays {
 
 /// What made the app send the payment as it was signed.
 enum PayjoinFallbackCause {
-  /// The wait ran out before a proposal came.
-  timeout,
-
   /// The user pressed "Send without payjoin".
   chosen,
 
@@ -617,7 +602,6 @@ enum PayjoinFallbackCause {
   /// two; the engine knows the others itself.
   String? get engineCause => switch (this) {
     chosen => 'user',
-    timeout => 'timeout',
     session || alreadyOut => null,
   };
 }
@@ -631,8 +615,6 @@ String payjoinFallbackReason(
   switch (cause) {
     case PayjoinFallbackCause.chosen:
       return _reasonUser;
-    case PayjoinFallbackCause.timeout:
-      return _reasonTimeout(session);
     case PayjoinFallbackCause.session:
       return payjoinSessionReason(session) ?? _reasonUnusable;
     case PayjoinFallbackCause.alreadyOut:
@@ -645,10 +627,10 @@ const String _reasonOriginalSeen =
     'The receiver sent the payment as you signed it';
 const String _reasonUnusable = 'The receiver\'s answer could not be used';
 
+/// Sessions sent by the minute-long wait of earlier builds.
 String _reasonTimeout(PayjoinSession session) => session.handedOver
-    ? 'The receiver did not answer within ${kPayjoinWait.inMinutes} min'
-    : 'The receiver could not be reached within '
-          '${kPayjoinWait.inMinutes} min';
+    ? 'The receiver did not answer in time'
+    : 'The receiver could not be reached in time';
 
 /// The engine's code on a session the user cancelled.
 const String kPayjoinCancelled = 'cancelled';

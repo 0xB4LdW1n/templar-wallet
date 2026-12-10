@@ -27,7 +27,7 @@ abstract final class PayjoinSettle {
   /// network request (`proposal_ready`, `failed`, `expired`) and no dialog
   /// drives it, then the open set from the answers. `created` and `waiting`
   /// are never stepped from here: that would start a round with the
-  /// receiver outside the dialog and its countdown. Best effort throughout:
+  /// receiver outside the dialog. Best effort throughout:
   /// an engine without payjoin, or a step that fails (`PAYJOIN_BUSY`
   /// included), leaves the session as it was listed.
   static Future<void> afterSync(

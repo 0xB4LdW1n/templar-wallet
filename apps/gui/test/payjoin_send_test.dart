@@ -340,7 +340,10 @@ void main() {
     testWidgets('proposal → second review → second gate → finish', (t) async {
       await _startSoftware(t);
       expect(find.text('Waiting for the receiver'), findsOneWidget);
-      expect(find.textContaining('Goes out as it is in'), findsOneWidget);
+      expect(
+        find.text('Waiting for the receiver to come online'),
+        findsOneWidget,
+      );
       expect(_lastCall('payjoin_start')['signed_psbt'], isNull);
 
       // The receiver answers on the next round.
@@ -355,8 +358,11 @@ void main() {
         find.text('654 sats · +204 sats · up to +204 allowed'),
         findsOneWidget,
       );
-      // No timer for the second signature.
-      expect(find.textContaining('Goes out as it is in'), findsNothing);
+      // The wait is over.
+      expect(
+        find.text('Waiting for the receiver to come online'),
+        findsNothing,
+      );
       // "As you signed it" is the engine's `original`, output by output.
       expect(_signedOutputs(t), [
         _address,
@@ -454,21 +460,22 @@ void main() {
       expect(app.payjoinUnderWay, isFalse);
     });
 
-    testWidgets('the countdown reaching zero sends the payment as signed, '
-        'once', (t) async {
+    testWidgets('no clock: it waits and sends nothing by itself; Send '
+        'without payjoin sends it, once', (t) async {
       _bridge.payjoinProposalAfterRounds = null;
       await _startSoftware(t);
-      expect(find.text('Goes out as it is in 0:59'), findsNothing);
-      await _seconds(t, 30);
-      expect(find.textContaining('Goes out as it is in 0:'), findsOneWidget);
-      await _seconds(t, 31);
-      expect(_calls('payjoin_fallback'), 1);
-      expect(_lastCall('payjoin_fallback')['cause'], 'timeout');
-      expect(find.text('Sent without payjoin'), findsOneWidget);
+      await _seconds(t, 300);
+      expect(_calls('payjoin_fallback'), 0);
       expect(
-        find.text('The receiver did not answer within 1 min'),
+        find.text('Waiting for the receiver to come online'),
         findsOneWidget,
       );
+      await t.tap(find.widgetWithText(SecondaryButton, 'Send without payjoin'));
+      await _wait(t, 800);
+      expect(_calls('payjoin_fallback'), 1);
+      expect(_lastCall('payjoin_fallback')['cause'], 'user');
+      expect(find.text('Sent without payjoin'), findsOneWidget);
+      expect(find.text('You chose to send it without payjoin'), findsOneWidget);
       await _seconds(t, 10);
       expect(_calls('payjoin_fallback'), 1);
       await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
@@ -482,7 +489,8 @@ void main() {
         ..payjoinFallbackBroadcastFailures = 1;
       await _startSoftware(t);
       expect(find.text('Waiting for the receiver'), findsOneWidget);
-      await _seconds(t, 61);
+      await t.tap(find.widgetWithText(SecondaryButton, 'Send without payjoin'));
+      await _wait(t, 800);
       expect(_calls('payjoin_fallback'), 1);
       expect(find.text('Waiting for the receiver'), findsNothing);
       expect(find.text('Not sent yet'), findsOneWidget);
@@ -603,21 +611,24 @@ void main() {
       await _drain(t);
     });
 
-    testWidgets('a proposal that fails the checks: sent without payjoin, '
-        'never "failed"', (t) async {
+    testWidgets('a proposal that fails the checks: kept, told why, never '
+        '"failed"; sent only when the user says so', (t) async {
       _bridge.payjoinRejectProposal = true;
       await _startSoftware(t);
       await t.pump(kPayjoinPollInterval);
       await _wait(t, 800);
-      expect(_calls('payjoin_fallback'), 1);
-      // The engine knows why itself: no cause from the app.
-      expect(_lastCall('payjoin_fallback')['cause'], isNull);
-      expect(find.text('Sent without payjoin'), findsOneWidget);
+      expect(_calls('payjoin_fallback'), 0);
+      expect(find.text('Not sent yet'), findsOneWidget);
       expect(
-        find.text('The receiver\'s proposal did not pass the checks'),
+        find.textContaining('The receiver\'s proposal did not pass the checks'),
         findsOneWidget,
       );
       expect(find.textContaining('failed'), findsNothing);
+      await t.tap(find.widgetWithText(SecondaryButton, 'Send it as signed'));
+      await _wait(t, 800);
+      expect(_calls('payjoin_fallback'), 1);
+      expect(_lastCall('payjoin_fallback')['cause'], 'user');
+      expect(find.text('Sent without payjoin'), findsOneWidget);
       await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
       await _drain(t);
     });
@@ -857,7 +868,8 @@ void main() {
         ..payjoinProposalAfterRounds = null
         ..payjoinFallbackBroadcastFailures = 1;
       await _startSoftware(t);
-      await _seconds(t, 61);
+      await t.tap(find.widgetWithText(SecondaryButton, 'Send without payjoin'));
+      await _wait(t, 800);
       expect(find.text('Not sent yet'), findsOneWidget);
       await t.tap(cancelButton());
       await _wait(t, 600);
@@ -1214,25 +1226,52 @@ void main() {
       await _drain(t);
     });
 
-    testWidgets('reopened after the minute: the payment goes out as signed, '
-        'same receipt', (t) async {
+    testWidgets('reopened long after: still waiting for the receiver, '
+        'nothing sent by itself', (t) async {
+      _bridge.payjoinProposalAfterRounds = null;
       final id = _bridge.seedPayjoinSession(
         walletId: 'wallet-1',
         state: PayjoinState.waiting,
-        createdAt: _clock.subtract(const Duration(minutes: 5)),
+        createdAt: _clock.subtract(const Duration(hours: 5)),
       );
       t.view.physicalSize = const Size(1280, 2000);
       t.view.devicePixelRatio = 1.0;
       addTearDown(t.view.reset);
       await t.pumpWidget(_host(_app(), payjoinId: id));
       await _wait(t, 1200);
-      expect(_calls('payjoin_fallback'), 1);
-      expect(_calls('payjoin_step'), 0);
-      expect(find.text('Sent without payjoin'), findsOneWidget);
+      expect(_calls('payjoin_fallback'), 0);
+      expect(find.text('Waiting for the receiver'), findsOneWidget);
       expect(
-        find.text('The receiver did not answer within 1 min'),
+        find.widgetWithText(SecondaryButton, 'Send without payjoin'),
         findsOneWidget,
       );
+      await _drain(t);
+    });
+
+    testWidgets('a link that closed after the hand-over: kept, the user '
+        'cancels or sends it', (t) async {
+      final id = _bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.expired,
+        originalExposed: true,
+      );
+      t.view.physicalSize = const Size(1280, 2000);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(_host(_app(), payjoinId: id));
+      await _wait(t, 1000);
+      expect(_calls('payjoin_fallback'), 0);
+      expect(find.text('Not sent yet'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'The receiver\'s link expired before they answered',
+        ),
+        findsOneWidget,
+      );
+      await t.tap(find.widgetWithText(SecondaryButton, 'Send it as signed'));
+      await _wait(t, 800);
+      expect(_calls('payjoin_fallback'), 1);
+      expect(_lastCall('payjoin_fallback')['cause'], 'user');
       await t.tap(find.widgetWithText(PrimaryButton, 'Done'));
       await _drain(t);
     });
