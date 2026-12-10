@@ -326,7 +326,12 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
         setState(() => _phase = _Phase.proposal);
       case PayjoinState.failed:
       case PayjoinState.expired:
-        _fallback(PayjoinFallbackCause.session);
+        if (session.originalExposed) {
+          // The receiver holds the signed payment: it must go out.
+          _fallback(PayjoinFallbackCause.session);
+        } else {
+          _endBeforeHandOver(session);
+        }
       case PayjoinState.completed:
         _receipt(session.txid ?? '', payjoin: true);
       case PayjoinState.fallback:
@@ -338,6 +343,25 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
           _error = 'This payjoin is in a state this app does not know';
         });
     }
+  }
+
+  /// The session closed before the receiver got anything (a link that
+  /// expired, a refusal at the door): an error like any other. The session
+  /// is dropped so its coins are free again; nothing is sent.
+  Future<void> _endBeforeHandOver(PayjoinSession session) async {
+    _stopWaiting();
+    try {
+      await widget.bridge.payjoinForget(widget.walletId, session.id);
+    } catch (_) {
+      // Kept by the engine: it shows on Compose, where it can be ended.
+    }
+    if (!mounted) return;
+    setState(() {
+      _session = null;
+      _phase = _Phase.sign;
+      _busy = false;
+      _error = payjoinSessionReason(session);
+    });
   }
 
   /// How long the payment still waits for the receiver.
@@ -826,11 +850,13 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
             isFullWidth: phone,
             onPressed: () => Navigator.of(context).pop(),
           ),
-          PrimaryButton(
-            label: 'Try again',
-            isFullWidth: phone,
-            onPressed: _signFirst,
-          ),
+          // A session resumed from the engine has no payment to sign again.
+          if (widget.start != null)
+            PrimaryButton(
+              label: 'Try again',
+              isFullWidth: phone,
+              onPressed: _signFirst,
+            ),
         ];
       case _Phase.wait:
         if (_settling) {

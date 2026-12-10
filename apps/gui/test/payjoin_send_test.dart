@@ -591,6 +591,32 @@ void main() {
       await _drain(t);
     });
 
+    testWidgets('a link that expired before the hand-over is an error like '
+        'any other: nothing is sent', (t) async {
+      final id = _bridge.seedPayjoinSession(
+        walletId: 'wallet-1',
+        state: PayjoinState.expired,
+        originalExposed: false,
+      );
+      t.view.physicalSize = const Size(1280, 2000);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(_host(_app(), payjoinId: id));
+      await _wait(t, 1000);
+      expect(_calls('payjoin_fallback'), 0);
+      expect(_calls('payjoin_forget'), 1);
+      expect(
+        find.text('The receiver\'s link expired before they answered'),
+        findsOneWidget,
+      );
+      expect(find.text('Sent without payjoin'), findsNothing);
+      expect(find.widgetWithText(PrimaryButton, 'Try again'), findsNothing);
+      await t.tap(find.widgetWithText(GhostButton, 'Cancel'));
+      await _wait(t, 400);
+      expect(find.text('Sign the payment'), findsNothing);
+      await _drain(t);
+    });
+
     testWidgets('an open session is offered on Compose', (t) async {
       _bridge.seedPayjoinSession(
         walletId: 'wallet-1',

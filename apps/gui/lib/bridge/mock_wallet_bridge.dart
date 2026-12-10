@@ -2374,6 +2374,7 @@ class MockWalletBridge implements WalletBridge {
     DateTime? createdAt,
     String? reason,
     String? reasonCode,
+    bool? originalExposed,
   }) {
     final p = _MockPayjoin(
       id: 'pj-${++_payjoinSeq}',
@@ -2387,7 +2388,7 @@ class MockWalletBridge implements WalletBridge {
         'aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa7777bbbb8888:0',
       ],
     )..state = state;
-    p.originalExposed = state != PayjoinState.created;
+    p.originalExposed = originalExposed ?? state != PayjoinState.created;
     p.reason = reason;
     p.reasonCode = reasonCode;
     if (state == PayjoinState.proposalReady ||
