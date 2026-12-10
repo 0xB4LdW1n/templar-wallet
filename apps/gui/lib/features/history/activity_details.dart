@@ -194,7 +194,7 @@ class ActivityEntryDetail extends StatelessWidget {
         children: [
           Row(
             children: [
-              ActivityKindGlyph(kind: e.kind),
+              ActivityKindGlyph(kind: e.kind, icon: activityEntryIcon(e)),
               const SizedBox(width: AppSpacing.md),
               Expanded(
                 child: Text(

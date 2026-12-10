@@ -32,6 +32,11 @@ IconData activityKindIcon(ActivityKind kind) => switch (kind) {
   ActivityKind.peg => Icons.swap_vert_outlined,
 };
 
+/// The glyph of an entry: its kind's, but a payjoin under way is a payment
+/// going out, drawn as the Sent row it becomes.
+IconData activityEntryIcon(ActivityEntry e) =>
+    e is PayjoinEntry ? Icons.arrow_outward_outlined : activityKindIcon(e.kind);
+
 /// The dot of a status: only a wait or a loss earns one.
 Color? activityToneColor(AppScheme s, ActivityTone tone) => switch (tone) {
   ActivityTone.neutral => null,
@@ -112,8 +117,9 @@ InlineSpan activityDotSpan(Color color) => WidgetSpan(
 /// The facts line: `Borrowed · 2 of 6 paid · due 4 Dec · Active`. On a phone
 /// the status leads, so a narrow column cuts a fact, never the state.
 class ActivityFactsLine extends StatelessWidget {
-  const ActivityFactsLine({super.key, required this.entry});
+  const ActivityFactsLine({super.key, required this.entry, this.maxLines = 1});
   final ActivityEntry entry;
+  final int maxLines;
 
   @override
   Widget build(BuildContext context) {
@@ -141,7 +147,7 @@ class ActivityFactsLine extends StatelessWidget {
           ];
     return Text.rich(
       TextSpan(children: spans),
-      maxLines: 1,
+      maxLines: maxLines,
       overflow: TextOverflow.ellipsis,
     );
   }
@@ -186,6 +192,9 @@ class _ActivityEntryRowState extends State<ActivityEntryRow> {
     final secondary = phone && e is LoanEntry ? null : e.secondary;
     final action = widget.action;
     final inlineAction = action != null && !phone;
+    // A row that asks for the user on a phone says in full what waits: its
+    // title and state may take a second line rather than an ellipsis.
+    final lines = action != null && phone ? 2 : 1;
 
     final amount = primary == null && secondary == null
         ? null
@@ -249,7 +258,7 @@ class _ActivityEntryRowState extends State<ActivityEntryRow> {
                 child: ActivityKindGlyph(
                   kind: e.kind,
                   badgeTicker: e.badgeTicker,
-                  icon: e is PayjoinEntry ? Icons.arrow_outward_outlined : null,
+                  icon: activityEntryIcon(e),
                 ),
               ),
               const SizedBox(width: kListGap),
@@ -260,13 +269,13 @@ class _ActivityEntryRowState extends State<ActivityEntryRow> {
                   children: [
                     Text(
                       e.title,
-                      maxLines: 1,
+                      maxLines: lines,
                       overflow: TextOverflow.ellipsis,
                       style: AppTypography.bodyOf(
                         context,
                       ).copyWith(color: s.ink),
                     ),
-                    ActivityFactsLine(entry: e),
+                    ActivityFactsLine(entry: e, maxLines: lines),
                     if (inlineAction) ...[
                       const SizedBox(height: AppSpacing.sm),
                       Wrap(children: [action]),

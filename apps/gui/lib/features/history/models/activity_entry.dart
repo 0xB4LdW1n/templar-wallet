@@ -840,8 +840,9 @@ class PayjoinEntry extends ActivityEntry {
   @override
   List<String> get extraSearch => ['payjoin', session.address];
 
+  /// Short enough for a phone's row (its detail shows it whole).
   static String _shortAddress(String a) =>
-      a.length <= 18 ? a : '${a.substring(0, 10)}…${a.substring(a.length - 6)}';
+      a.length <= 14 ? a : '${a.substring(0, 8)}…${a.substring(a.length - 4)}';
 }
 
 // ── Timeline ──────────────────────────────────────────────────────────────────

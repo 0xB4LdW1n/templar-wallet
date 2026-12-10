@@ -842,7 +842,14 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
       children: [
         _subject(s),
         const SizedBox(height: AppSpacing.lg),
-        if (proposal != null) ...[
+        // On a phone the two diagrams stack and run long: the facts — the
+        // payment unchanged, the fee's increase — come first, in view
+        // beside Sign again.
+        if (proposal != null && phone) ...[
+          PayjoinFacts(session: session, proposal: proposal, coin: _coin),
+          const SizedBox(height: AppSpacing.lg),
+          PayjoinPair(session: session, proposal: proposal, coin: _coin),
+        ] else if (proposal != null) ...[
           PayjoinPair(session: session, proposal: proposal, coin: _coin),
           const SizedBox(height: AppSpacing.lg),
           PayjoinFacts(session: session, proposal: proposal, coin: _coin),

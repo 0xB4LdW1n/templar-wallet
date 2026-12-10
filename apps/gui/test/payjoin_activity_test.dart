@@ -100,7 +100,7 @@ void main() {
       await _pumpActivity(t, bridge);
 
       expect(_payjoinRow, findsOneWidget);
-      expect(find.text('Payjoin to tb1qpayjoi…000000'), findsOneWidget);
+      expect(find.text('Payjoin to tb1qpayj…0000'), findsOneWidget);
       expect(
         find.textContaining(
           'Waiting for your second signature',
