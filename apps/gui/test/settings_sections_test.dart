@@ -90,6 +90,10 @@ void main() {
     );
     expect(find.text('Payjoin relays · from built-in default'), findsOne);
     expect(find.textContaining('https://pj.bobspacebkk.com'), findsOne);
+    // Beside the relays, read-only: the directory a payjoin link's mailbox
+    // is on.
+    expect(find.text('Payjoin directory · from built-in default'), findsOne);
+    expect(find.text('https://payjo.in'), findsOne);
 
     // Off: links are paid as normal payments, and no relay is in use.
     final app = Provider.of<AppState>(t.element(payjoin), listen: false);
@@ -100,6 +104,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
     expect(app.payjoinEnabled, isFalse);
     expect(find.textContaining('Payjoin relay'), findsNothing);
+    expect(find.textContaining('Payjoin directory'), findsNothing);
     expect(
       (await SharedPreferences.getInstance()).getBool('pref_payjoin_enabled'),
       isFalse,
