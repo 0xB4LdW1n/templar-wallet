@@ -416,9 +416,18 @@ class MockWalletBridge implements WalletBridge {
     required double feeRate,
   }) async {
     await Future.delayed(const Duration(milliseconds: 250));
+    final payjoin = _payjoins.values.any(
+      (p) => p.state == PayjoinState.completed && p.txid == txid,
+    );
+    if (payjoin && (action == 'cancel' || method == 'rbf')) {
+      throw Exception(
+        'This transaction is a payjoin: it also spends the receiver\'s coin, '
+        'so only a child transaction (CPFP) can speed it up',
+      );
+    }
     final resolved = action == 'cancel'
         ? 'cancel'
-        : method == 'cpfp'
+        : method == 'cpfp' || payjoin
         ? 'cpfp'
         : 'rbf';
     final cpfp = resolved == 'cpfp';
@@ -2453,16 +2462,13 @@ class MockWalletBridge implements WalletBridge {
       feeSats: fee,
       feeRate: p.feeRate,
       vsize: paid ? 209 : 141,
-      // The engine offers no fee bump on a payjoin (the receiver signed a
-      // coin into it), and says why. The payment as signed is any other.
+      // A payjoin also spends the receiver's coin: this wallet cannot
+      // replace or cancel it, but a child of its change can speed it up
+      // (CPFP), as the engine answers. The payment as signed is any other.
       isReplaceable: !paid,
       canRbf: !paid,
-      canCpfp: !paid,
+      canCpfp: true,
       canCancel: !paid,
-      feeBumpUnavailableReason: paid
-          ? 'A payjoin cannot be sped up or cancelled: the receiver signed '
-                'a coin of theirs into it'
-          : null,
       payjoin: paid,
     );
   }

@@ -1667,7 +1667,11 @@ class _PendingActions extends StatelessWidget {
         : Tooltip(
             message: onCancel == null
                 ? (unavailableReason ??
-                      'Only replaceable outgoing transactions can be cancelled')
+                      (tx.payjoin
+                          ? 'A payjoin cannot be cancelled: it also spends '
+                                'the receiver\'s coin'
+                          : 'Only replaceable outgoing transactions can be '
+                                'cancelled'))
                 : 'Attempt an RBF replacement back to your wallet',
             child: GhostButton(
               label: 'Cancel',
