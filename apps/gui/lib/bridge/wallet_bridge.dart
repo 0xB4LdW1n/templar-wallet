@@ -447,6 +447,45 @@ abstract class WalletBridge {
   /// switches.
   Future<PayjoinRelays> payjoinRelays();
 
+  // ── Payjoin receive (BIP 77) ────────────────────────────────────────────────
+  //
+  // The engine checks the payer's payment, picks the coin to add, builds and
+  // signs the answer and talks to the directory (`payjoin_receive_*`); the
+  // app drives the steps (`PayjoinReceiver`) and shows what they return.
+
+  /// Open a link for a payment to this wallet: a session `waiting`, whose
+  /// [PayjoinReceiveSession.uri] goes to the payer. Software wallets only
+  /// (`PAYJOIN_UNSUPPORTED_WALLET`).
+  Future<PayjoinReceiveSession> payjoinReceiveStart({
+    required String walletId,
+    int? amountSats,
+    String? label,
+  });
+
+  /// One step: while `waiting`, one long poll of the directory (up to about
+  /// 30 s) that, when the payer's payment arrives, checks it and builds the
+  /// answer (`request_ready`); in other states it only settles the session
+  /// from the wallet's synced history.
+  Future<PayjoinReceiveSession> payjoinReceiveStep(String walletId, String id);
+
+  /// Send the answer (`request_ready` → `proposal_sent`). A failure that can
+  /// pass leaves the session `request_ready` with `last_error` set.
+  Future<PayjoinReceiveSession> payjoinReceiveFinish(
+    String walletId,
+    String id,
+  );
+
+  /// Broadcast the payer's payment as they signed it (`paid_original`);
+  /// returns its txid.
+  Future<String> payjoinReceiveFallback(String walletId, String id);
+
+  /// The active wallet's receive sessions, newest first. Offline.
+  Future<List<PayjoinReceiveSession>> payjoinReceiveList(String walletId);
+
+  /// Drop a session: allowed while `waiting` (the link stops working) and
+  /// once it ended; `PAYJOIN_STATE` while a payment to this wallet is live.
+  Future<void> payjoinReceiveForget(String walletId, String id);
+
   /// Consolidate selected UTXOs into a single output sent back to own wallet. Returns txid.
   Future<String> consolidateUtxos({
     required String walletId,

@@ -1,5 +1,6 @@
-// Payjoin send (BIP 77): what the engine says about a payment link that
-// carries a payjoin endpoint, and about a payjoin session.
+// Payjoin (BIP 77), both ends: what the engine says about a payment link
+// that carries a payjoin endpoint, about a send session, and about a receive
+// session (`payjoin_receive_*`).
 //
 // Every protocol step, check, figure and piece of state here comes from the
 // engine (`parse_bitcoin_uri`, `payjoin_*`, docs/API.md in templarlib). This
@@ -42,6 +43,18 @@ abstract final class PayjoinErrors {
 
   /// No relay is configured for a v2 round.
   static const String noRelay = 'PAYJOIN_NO_RELAY';
+
+  /// Receiving: the amount asked for cannot be used.
+  static const String amount = 'PAYJOIN_AMOUNT';
+
+  /// Receiving: the directory's keys could not be fetched; try again.
+  static const String unreachable = 'PAYJOIN_UNREACHABLE';
+
+  /// Receiving: this kind of wallet cannot answer a payjoin by itself.
+  static const String unsupportedWallet = 'PAYJOIN_UNSUPPORTED_WALLET';
+
+  /// No session with that id for this wallet.
+  static const String notFound = 'PAYJOIN_NOT_FOUND';
 
   /// The answer to a call that does not exist in this engine build.
   static bool isUnsupported(Object error) {
@@ -468,12 +481,22 @@ class PayjoinSession {
 /// The OHTTP relays the engine sends a v2 payjoin through — one picked per
 /// session — and where they come from (`payjoin_relays`). Read-only.
 class PayjoinRelays {
-  const PayjoinRelays({required this.relays, required this.source});
+  const PayjoinRelays({
+    required this.relays,
+    required this.source,
+    this.directory,
+    this.directorySource,
+  });
 
   final List<String> relays;
 
   /// `env` | `profile` | `setting` | `default`.
   final String source;
+
+  /// The directory a receive session listens on (an origin), and where it
+  /// came from; null from an engine that does not say.
+  final String? directory;
+  final String? directorySource;
 
   factory PayjoinRelays.fromJson(Map<String, dynamic> j) => PayjoinRelays(
     relays: [
@@ -482,6 +505,8 @@ class PayjoinRelays {
           if (r is String) r,
     ],
     source: j['source'] as String? ?? 'default',
+    directory: j['directory'] as String?,
+    directorySource: j['directory_source'] as String?,
   );
 }
 
@@ -596,6 +621,261 @@ String payjoinStateWords(PayjoinSession session) {
     case PayjoinState.fallback:
       return 'Sent';
     case PayjoinState.unknown:
+      return 'In a state this app does not know';
+  }
+}
+
+// ── Receiving ─────────────────────────────────────────────────────────────────
+
+/// After the answer went to the payer (`proposal_sent`), how long the app
+/// waits for either transaction before it broadcasts the payer's payment as
+/// it was signed: a payer that never finishes cannot hold the payment.
+const Duration kPayjoinReceiveFallbackAfter = Duration(minutes: 5);
+
+enum PayjoinReceiveState {
+  /// The link is out; no payment yet.
+  waiting,
+
+  /// The payer's payment arrived and passed the checks; the answer (with a
+  /// coin of this wallet's) is built and waits to be sent.
+  requestReady,
+
+  /// The answer went to the payer, who signs and broadcasts it.
+  proposalSent,
+
+  /// The payjoin was broadcast.
+  completed,
+
+  /// The payer's payment went out as they signed it.
+  paidOriginal,
+
+  /// No payment came before the link expired.
+  expired,
+
+  /// The payment or the answer could not be used.
+  failed,
+
+  /// A state this build does not know.
+  unknown;
+
+  static PayjoinReceiveState parse(String? raw) => switch (raw) {
+    'waiting' => waiting,
+    'request_ready' => requestReady,
+    'proposal_sent' => proposalSent,
+    'completed' => completed,
+    'paid_original' => paidOriginal,
+    'expired' => expired,
+    'failed' => failed,
+    _ => unknown,
+  };
+
+  /// The app still has something to do with the session.
+  bool get isOpen =>
+      this == waiting || this == requestReady || this == proposalSent;
+
+  /// A payer's payment is in the session: it cannot be dropped now.
+  bool get requestLive => this == requestReady || this == proposalSent;
+
+  /// Money arrived, one way or the other.
+  bool get isPaid => this == completed || this == paidOriginal;
+}
+
+/// The coin of this wallet the answer added.
+class PayjoinContribution {
+  const PayjoinContribution({required this.outpoint, required this.amountSats});
+
+  final String outpoint;
+  final int amountSats;
+
+  factory PayjoinContribution.fromJson(Map<String, dynamic> j) =>
+      PayjoinContribution(
+        outpoint: j['outpoint'] as String? ?? '',
+        amountSats: (j['amount_sats'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// This wallet's answer to the payer, as the engine built it.
+class PayjoinReceiveProposal {
+  const PayjoinReceiveProposal({
+    required this.inputs,
+    required this.outputs,
+    required this.feeSats,
+    required this.contributed,
+    required this.receiveSats,
+    required this.feeContributionSats,
+  });
+
+  final List<PayjoinIo> inputs;
+  final List<PayjoinIo> outputs;
+  final int feeSats;
+
+  /// Null when no coin could be added (the answer is the payment as is).
+  final PayjoinContribution? contributed;
+
+  /// What this wallet receives.
+  final int receiveSats;
+
+  /// The share of the fee taken from the payment for the added coin.
+  final int feeContributionSats;
+
+  factory PayjoinReceiveProposal.fromJson(Map<String, dynamic> j) =>
+      PayjoinReceiveProposal(
+        inputs: _ios(j['inputs']),
+        outputs: _ios(j['outputs']),
+        feeSats: (j['fee_sats'] as num?)?.toInt() ?? 0,
+        contributed: j['contributed'] is Map<String, dynamic>
+            ? PayjoinContribution.fromJson(
+                j['contributed'] as Map<String, dynamic>,
+              )
+            : null,
+        receiveSats: (j['receive_sats'] as num?)?.toInt() ?? 0,
+        feeContributionSats: (j['fee_contribution_sats'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// A payjoin receive session (`payjoin_receive_start`, `…_step`, …).
+///
+/// [uri] carries the directory's mailbox for this session: it is handed to
+/// the payer (QR, Copy, Share) and never written to a log — [toString]
+/// leaves it out.
+class PayjoinReceiveSession {
+  const PayjoinReceiveSession({
+    required this.id,
+    required this.state,
+    required this.address,
+    required this.uri,
+    required this.createdAt,
+    this.amountSats,
+    this.label,
+    this.expiresAt,
+    this.endpoint = '',
+    this.canContribute = true,
+    this.originalTxid,
+    this.receivedSats,
+    this.original,
+    this.proposal,
+    this.txid,
+    this.lastError,
+    this.reason,
+    this.reasonCode,
+  });
+
+  final String id;
+  final PayjoinReceiveState state;
+
+  /// This wallet's address the payment goes to.
+  final String address;
+  final int? amountSats;
+  final String? label;
+  final String uri;
+  final DateTime createdAt;
+  final DateTime? expiresAt;
+
+  /// Scheme and host of the directory.
+  final String endpoint;
+
+  /// A coin of this wallet can be added now; false: the payment will arrive
+  /// as a plain one.
+  final bool canContribute;
+  final String? originalTxid;
+  final int? receivedSats;
+  final PayjoinOriginal? original;
+  final PayjoinReceiveProposal? proposal;
+
+  /// What was broadcast: the payjoin when `completed`, the payer's payment
+  /// when `paid_original`.
+  final String? txid;
+
+  /// Why the last call did not get through; the session is otherwise as it
+  /// was and the call can be repeated.
+  final String? lastError;
+  final String? reason;
+  final String? reasonCode;
+
+  factory PayjoinReceiveSession.fromJson(
+    Map<String, dynamic> j,
+  ) => PayjoinReceiveSession(
+    id: j['id'] as String? ?? '',
+    state: PayjoinReceiveState.parse(j['state'] as String?),
+    address: j['address'] as String? ?? '',
+    amountSats: (j['amount_sats'] as num?)?.toInt(),
+    label: j['label'] as String?,
+    uri: j['uri'] as String? ?? '',
+    createdAt: _time(j['created_at']) ?? DateTime.fromMillisecondsSinceEpoch(0),
+    expiresAt: _time(j['expires_at']),
+    endpoint: j['endpoint'] as String? ?? '',
+    canContribute: j['can_contribute'] as bool? ?? true,
+    originalTxid: j['original_txid'] as String?,
+    receivedSats: (j['received_sats'] as num?)?.toInt(),
+    original: j['original'] is Map<String, dynamic>
+        ? PayjoinOriginal.fromJson(j['original'] as Map<String, dynamic>)
+        : null,
+    proposal: j['proposal'] is Map<String, dynamic>
+        ? PayjoinReceiveProposal.fromJson(j['proposal'] as Map<String, dynamic>)
+        : null,
+    txid: j['txid'] as String?,
+    lastError: j['last_error'] as String?,
+    reason: j['reason'] as String?,
+    reasonCode: j['reason_code'] as String?,
+  );
+
+  @override
+  String toString() => 'PayjoinReceiveSession($id, ${state.name})';
+}
+
+/// Why a receive session ended as it did: one sentence per engine code,
+/// else the engine's own words; null when it gave neither.
+String? payjoinReceiveReason(PayjoinReceiveSession session) {
+  switch (session.reasonCode) {
+    case 'expired':
+      return 'No payment came before the link expired';
+    case 'original_rejected':
+      return 'The payer\'s payment did not pass the checks';
+    case 'proposal_failed':
+      return 'The answer to the payer could not be built or sent';
+    case 'directory_error':
+      return 'The payjoin directory could not be reached';
+    case 'original_seen':
+      return 'The payer sent the payment as they signed it';
+    case 'user':
+      return 'You chose to receive it as a normal payment';
+    case 'spent_elsewhere':
+      return 'The coin you added was spent by another transaction';
+  }
+  final r = session.reason?.trim();
+  if (r == null || r.isEmpty) return null;
+  return r[0].toUpperCase() + r.substring(1);
+}
+
+/// Where a receive session stands, in plain words — the same on the Receive
+/// screen and in Activity. [authorised]: the app may answer by itself (the
+/// password was given when the link was made, in this run of the app).
+String payjoinReceiveStateWords(
+  PayjoinReceiveSession session, {
+  required bool authorised,
+}) {
+  switch (session.state) {
+    case PayjoinReceiveState.waiting:
+      return 'Waiting for the payer';
+    case PayjoinReceiveState.requestReady:
+      return authorised
+          ? 'A payment arrived · answering'
+          : 'A payment arrived · confirm to answer';
+    case PayjoinReceiveState.proposalSent:
+      return 'Answered · waiting for the payer to send it';
+    case PayjoinReceiveState.completed:
+      return 'Received with payjoin';
+    case PayjoinReceiveState.paidOriginal:
+      return 'Received as a normal payment';
+    case PayjoinReceiveState.expired:
+      return 'Nothing received · the link expired';
+    case PayjoinReceiveState.failed:
+      final why = payjoinReceiveReason(session);
+      return why == null
+          ? 'Nothing received by payjoin'
+          : 'Nothing received by payjoin · '
+                '${why[0].toLowerCase()}${why.substring(1)}';
+    case PayjoinReceiveState.unknown:
       return 'In a state this app does not know';
   }
 }

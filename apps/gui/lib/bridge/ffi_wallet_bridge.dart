@@ -816,6 +816,63 @@ class FfiWalletBridge implements WalletBridge {
   }
 
   @override
+  Future<PayjoinReceiveSession> payjoinReceiveStart({
+    required String walletId,
+    int? amountSats,
+    String? label,
+  }) async => PayjoinReceiveSession.fromJson(
+    await _ok('payjoin_receive_start', {
+          'wallet_id': walletId,
+          'amount_sats': ?amountSats,
+          'label': ?label,
+        })
+        as Map<String, dynamic>,
+  );
+
+  @override
+  Future<PayjoinReceiveSession> payjoinReceiveStep(
+    String walletId,
+    String id,
+  ) async => PayjoinReceiveSession.fromJson(
+    await _ok('payjoin_receive_step', {'wallet_id': walletId, 'id': id})
+        as Map<String, dynamic>,
+  );
+
+  @override
+  Future<PayjoinReceiveSession> payjoinReceiveFinish(
+    String walletId,
+    String id,
+  ) async => PayjoinReceiveSession.fromJson(
+    await _ok('payjoin_receive_finish', {'wallet_id': walletId, 'id': id})
+        as Map<String, dynamic>,
+  );
+
+  @override
+  Future<String> payjoinReceiveFallback(String walletId, String id) async {
+    final raw =
+        await _ok('payjoin_receive_fallback', {'wallet_id': walletId, 'id': id})
+            as Map<String, dynamic>;
+    return raw['txid'] as String;
+  }
+
+  @override
+  Future<List<PayjoinReceiveSession>> payjoinReceiveList(
+    String walletId,
+  ) async {
+    final raw =
+        await _ok('payjoin_receive_list', {'wallet_id': walletId})
+            as List<dynamic>;
+    return raw
+        .map((e) => PayjoinReceiveSession.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  @override
+  Future<void> payjoinReceiveForget(String walletId, String id) async {
+    await _ok('payjoin_receive_forget', {'wallet_id': walletId, 'id': id});
+  }
+
+  @override
   Future<String> consolidateUtxos({
     required String walletId,
     required List<String> outpoints,
