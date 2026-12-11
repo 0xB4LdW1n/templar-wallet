@@ -195,6 +195,8 @@ class AppState extends ChangeNotifier {
   static const _kLiquidDexEnabled = 'pref_advanced_liquiddex_enabled';
   static const _kPegEnabled = 'pref_advanced_peg_enabled';
   static const _kLoansEnabled = 'pref_advanced_loans_enabled';
+  static const _kPayjoinReceiveEnabled =
+      'pref_advanced_payjoin_receive_enabled';
   static const _kPayjoinEnabled = 'pref_payjoin_enabled';
   static const _kBtcExplorerDefault = 'https://mempool.space/testnet';
   static const _kLiquidExplorerDefault =
@@ -259,6 +261,13 @@ class AppState extends ChangeNotifier {
 
   bool _loansEnabled = false;
   bool get loansEnabled => _loansEnabled;
+
+  /// "Use Payjoin" on Bitcoin Receive (Settings › Advanced). Off in a fresh
+  /// install: it only shows the control — making a link still asks the app
+  /// password, and paying a payjoin link (Send) is not behind it. A receive
+  /// session already under way keeps its control on Receive until it ends.
+  bool _payjoinReceiveEnabled = false;
+  bool get payjoinReceiveEnabled => _payjoinReceiveEnabled;
 
   /// Payjoin on payment links that ask for it (Settings › Network ›
   /// Privacy). On in a fresh install: it changes nothing until a link
@@ -334,6 +343,14 @@ class AppState extends ChangeNotifier {
     await prefs.setBool(_kLoansEnabled, value);
   }
 
+  Future<void> setPayjoinReceiveEnabled(bool value) async {
+    if (_payjoinReceiveEnabled == value) return;
+    _payjoinReceiveEnabled = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kPayjoinReceiveEnabled, value);
+  }
+
   Future<void> loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
     _btcExplorerUrl = prefs.getString(_kBtcExplorer) ?? _kBtcExplorerDefault;
@@ -358,6 +375,7 @@ class AppState extends ChangeNotifier {
     _liquidDexEnabled = prefs.getBool(_kLiquidDexEnabled) ?? false;
     _pegEnabled = prefs.getBool(_kPegEnabled) ?? false;
     _loansEnabled = prefs.getBool(_kLoansEnabled) ?? false;
+    _payjoinReceiveEnabled = prefs.getBool(_kPayjoinReceiveEnabled) ?? false;
     _payjoinEnabled = prefs.getBool(_kPayjoinEnabled) ?? true;
     // Keep the price feed aligned with the saved currency.
     PriceService.instance.setCurrency(_fiatCurrency);

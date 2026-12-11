@@ -526,6 +526,7 @@ String _advancedSummary(AppState state) {
     if (state.liquidDexEnabled) 'LiquiDEX',
     if (state.pegEnabled) 'Peg',
     if (state.loansEnabled) 'Loans',
+    if (state.payjoinReceiveEnabled) 'Payjoin receive',
   ];
   return enabled.isEmpty
       ? 'All optional features are off'
@@ -578,6 +579,17 @@ class _AdvancedSection extends StatelessWidget {
             value: state.loansEnabled,
             onChanged: state.setLoansEnabled,
             semanticLabel: 'Show Loans',
+          ),
+        ),
+        ListRow(
+          key: const Key('advanced-payjoin-receive'),
+          icon: Icons.call_merge_outlined,
+          title: 'Payjoin receive',
+          subtitle: 'Receive with a payjoin link',
+          trailing: ListSwitch(
+            value: state.payjoinReceiveEnabled,
+            onChanged: state.setPayjoinReceiveEnabled,
+            semanticLabel: 'Show Payjoin receive',
           ),
         ),
       ],
