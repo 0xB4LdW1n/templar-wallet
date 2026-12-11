@@ -1,11 +1,17 @@
-// Receiving with payjoin: the row of its own on the Bitcoin Receive screen.
-// The password once when the link is made, then the app answers by itself —
-// but never a request it finds after a restart, which waits for the
-// password again. After the answer, five minutes for the payer to send it,
-// then the payment comes in as a normal one. Software wallets only, the
-// row says why elsewhere; the loop belongs to the app, not to the screen.
+// Receiving with payjoin: "Use Payjoin" on the Bitcoin Receive screen, once
+// Payjoin receive is on in Settings › Advanced (or while a session is still
+// under way). The password once when the link is made, the link in a window
+// of its own — its code with the mark, the whole link, Copy — and the same
+// rectangle shows the payment going through once the payer pays. The app
+// answers by itself — but never a request it finds after a restart, which
+// waits for the password again. Nothing is sent by itself after the answer:
+// the payer's second signature is waited for as long as the link lives, and
+// receiving it the normal way is asked first. Hidden, the link keeps going
+// and the button breathes in the pending orange. Software wallets only; the
+// loop belongs to the app, not to the screen.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -16,14 +22,18 @@ import 'package:templar_wallet/app/app_state.dart';
 import 'package:templar_wallet/app/shell.dart';
 import 'package:templar_wallet/bridge/mock_wallet_bridge.dart';
 import 'package:templar_wallet/features/history/history_screen.dart';
+import 'package:templar_wallet/features/receive/payjoin_receive_window.dart';
 import 'package:templar_wallet/features/receive/payjoin_receiver.dart';
 import 'package:templar_wallet/features/receive/receive_screen.dart';
 import 'package:templar_wallet/features/send/models/payjoin.dart';
 import 'package:templar_wallet/services/price_service.dart';
+import 'package:templar_wallet/shared/widgets/app_dialog.dart';
 import 'package:templar_wallet/shared/widgets/buttons.dart';
 import 'package:templar_wallet/shared/widgets/live_edge.dart';
-import 'package:templar_wallet/shared/widgets/payjoin_mark.dart';
 import 'package:templar_wallet/shared/widgets/mobile_tab_bar.dart';
+import 'package:templar_wallet/shared/widgets/payjoin_mark.dart';
+import 'package:templar_wallet/shared/widgets/phase_steps.dart';
+import 'package:templar_wallet/theme/app_scheme.dart';
 
 late MockWalletBridge _bridge;
 late AppState _app;
@@ -61,25 +71,56 @@ Future<void> _windDown(WidgetTester t) async {
   await t.pump(const Duration(seconds: 5));
 }
 
-/// The string the QR encodes (the tile keys the code by its payload).
-String _qr(WidgetTester t) =>
-    // The newest code: while payjoin turns on or off, the old one fades out
-    // under it.
-    (t.widget<QrImageView>(find.byType(QrImageView).last).key
-            as ValueKey<String>)
-        .value;
+/// What a code encodes (a tile keys its code by the payload).
+String _payload(WidgetTester t, Finder qr) =>
+    (t.widget<QrImageView>(qr).key as ValueKey<String>).value;
 
-Finder get _switch => find.descendant(
-  of: find.ancestor(
-    of: find.text('Receive with Payjoin'),
-    matching: find.byType(Row),
+/// Receive's own code: the address, or the request.
+String _receiveQr(WidgetTester t) => _payload(
+  t,
+  find.byWidgetPredicate(
+    (w) => w is QrImageView && w.semanticsLabel == 'Receive address QR code',
   ),
-  matching: find.byType(Switch),
 );
 
-bool _switchOn(WidgetTester t) => t.widget<Switch>(_switch).value;
-bool _switchEnabled(WidgetTester t) =>
-    t.widget<Switch>(_switch).onChanged != null;
+Finder get _window => find.byType(PayjoinReceiveWindow);
+Finder _inWindow(Finder f) => find.descendant(of: _window, matching: f);
+
+/// The link's code, in its window.
+Finder get _linkQr => find.descendant(
+  of: find.byType(PayjoinQr),
+  matching: find.byType(QrImageView),
+);
+
+Finder get _use => find.widgetWithText(SecondaryButton, 'Use Payjoin');
+
+bool _useEnabled(WidgetTester t) =>
+    t.widget<SecondaryButton>(_use).onPressed != null;
+
+/// The edge round "Use Payjoin".
+LiveEdge _useEdge(WidgetTester t) => t.widget<LiveEdge>(
+  find.ancestor(of: _use, matching: find.byType(LiveEdge)).first,
+);
+
+/// The window's own edge.
+LiveEdgeMode _windowEdge(WidgetTester t) => t
+    .widget<AppDialog>(
+      find.ancestor(
+        of: find.text('Receive with Payjoin'),
+        matching: find.byType(AppDialog),
+      ),
+    )
+    .edge;
+
+/// The edge round the link's code.
+LiveEdgeMode _codeEdge(WidgetTester t) => t
+    .widget<LiveEdge>(
+      find.descendant(
+        of: find.byType(PayjoinQr),
+        matching: find.byType(LiveEdge),
+      ),
+    )
+    .mode;
 
 Future<void> _passGate(WidgetTester t, String confirm) async {
   await _wait(t, 300);
@@ -97,6 +138,18 @@ Map<String, Object?> _lastCall(String method) =>
 
 Finder _rich(String text) => find.textContaining(text, findRichText: true);
 
+/// "Use Payjoin", the password, and the window with the link made.
+Future<void> _makeLink(WidgetTester t) async {
+  await t.tap(_use);
+  await _passGate(t, 'Make link');
+  await _wait(t, 600);
+}
+
+Future<void> _tapInWindow(WidgetTester t, String label) async {
+  await t.tap(_inWindow(find.text(label)).last);
+  await _wait(t, 400);
+}
+
 void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
   setUp(() {
@@ -106,6 +159,9 @@ void main() {
     _bridge = MockWalletBridge();
     _app = _appFor('Standard');
   });
+
+  /// Payjoin receive on in Settings › Advanced.
+  Future<void> enable() => _app.setPayjoinReceiveEnabled(true);
 
   group('The model', () {
     test('a session reads the engine keys; its link never prints', () {
@@ -170,177 +226,343 @@ void main() {
     });
   });
 
-  group('Receive', () {
-    testWidgets('while the link is made, the QR fades back and the accent '
-        'runs round it; then the link\'s code, the mark in its centre', (
+  group('The setting', () {
+    testWidgets('off by default: Bitcoin Receive has no payjoin control', (
       t,
     ) async {
-      _bridge.payjoinReceivePayerAfterRounds = null;
+      await _app.loadPrefs();
+      expect(_app.payjoinReceiveEnabled, isFalse);
       await _pumpReceive(t);
-      LiveEdgeMode qrEdge() => t
-          .widget<LiveEdge>(
-            find.ancestor(
-              of: find.byType(QrImageView).last,
-              matching: find.byType(LiveEdge),
-            ),
-          )
-          .mode;
-      expect(qrEdge(), LiveEdgeMode.off);
-      await t.tap(_switch);
-      await _passGate(t, 'Turn on');
-      await t.pump(const Duration(milliseconds: 50));
-      expect(find.text('Making the payjoin link…'), findsOneWidget);
-      expect(qrEdge(), LiveEdgeMode.working);
-      expect(find.byType(PayjoinMark), findsNothing);
-      await _wait(t, 1000);
-      expect(qrEdge(), LiveEdgeMode.off);
-      expect(_qr(t), contains('pj='));
-      expect(find.byType(PayjoinMark), findsOneWidget);
+      expect(_use, findsNothing);
+      expect(find.text('Hides which coins are yours'), findsNothing);
+      expect(_receiveQr(t), startsWith('tb1q'));
+    });
+
+    testWidgets('on: "Use Payjoin" under the request, calm', (t) async {
+      await enable();
+      await _pumpReceive(t);
+      expect(_use, findsOneWidget);
+      expect(_useEnabled(t), isTrue);
+      expect(_useEdge(t).mode, LiveEdgeMode.off);
+      expect(find.text('Hides which coins are yours'), findsOneWidget);
+      // The mark leads the label.
+      expect(
+        find.descendant(of: _use, matching: find.byType(PayjoinMark)),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('off, a session still under way keeps its button until it '
+        'ends', (t) async {
+      _bridge.payjoinReceivePayerAfterRounds = null;
+      _bridge.seedPayjoinReceive(
+        walletId: 'wallet-1',
+        state: PayjoinReceiveState.waiting,
+      );
+      await _pumpReceive(t);
+      expect(_app.payjoinReceiveEnabled, isFalse);
+      expect(_use, findsOneWidget);
+      expect(_useEdge(t).mode, LiveEdgeMode.breathing);
+
+      // Opened without the password (nothing new is authorised), then
+      // cancelled: the button goes with it.
+      await t.tap(_use);
+      await _wait(t, 400);
+      expect(find.text('Confirm with your app password'), findsNothing);
+      // A poll may hold the session a moment: the forget waits for it.
+      await _tapInWindow(t, 'Cancel link');
+      await _wait(t, 3000);
+      expect(_window, findsNothing);
+      expect(_calls('payjoin_receive_forget'), greaterThanOrEqualTo(1));
+      expect(PayjoinReceiver.instance.sessionsOf('wallet-1'), isEmpty);
+      expect(_use, findsNothing);
       await _windDown(t);
     });
 
-    testWidgets('on: the password once, then the QR and Copy carry the '
-        'payjoin link with the request\'s amount and note', (t) async {
-      _bridge.payjoinReceivePayerAfterRounds = null;
+    testWidgets('Liquid Receive has no payjoin control', (t) async {
+      await enable();
+      _app = AppState()
+        ..setActiveWallet(
+          'wallet-1',
+          name: 'Test',
+          type: 'Standard',
+          bitcoin: false,
+          liquid: true,
+        );
+      await _app.setPayjoinReceiveEnabled(true);
       await _pumpReceive(t);
-      final plain = _qr(t);
-      expect(plain, startsWith('tb1q'));
-      expect(find.text('Hides which coins are yours'), findsOneWidget);
-      expect(_switchOn(t), isFalse);
+      expect(_use, findsNothing);
+    });
+  });
 
+  group('Receive', () {
+    testWidgets('the password once, then the link in its own window: its '
+        'code with the mark, the whole link, Copy; Receive keeps the '
+        'request', (t) async {
+      _bridge.payjoinReceivePayerAfterRounds = null;
+      String? copied;
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await enable();
+      await _pumpReceive(t);
       await t.tap(find.text('Request an amount'));
       await _wait(t, 300);
       await t.enterText(find.byType(TextField).first, '0.0004');
       await t.enterText(find.byType(TextField).last, 'Rent');
       await _wait(t, 100);
+      final request = _receiveQr(t);
 
-      await t.tap(_switch);
-      await _passGate(t, 'Turn on');
-      await _wait(t, 600);
-
+      await _makeLink(t);
       expect(_calls('payjoin_receive_start'), 1);
       expect(_lastCall('payjoin_receive_start'), {
         'wallet_id': 'wallet-1',
         'amount_sats': 40000,
         'label': 'Rent',
       });
-      expect(_qr(t), contains('pj='));
-      expect(_qr(t), contains('amount=0.0004'));
-      expect(find.text('Copy payment link'), findsOneWidget);
-      expect(_rich('Waiting for the payer'), findsOneWidget);
-      expect(_switchOn(t), isTrue);
+      expect(_window, findsOneWidget);
+      final link = _payload(t, _linkQr);
+      expect(link, contains('pj='));
+      expect(link, contains('amount=0.0004'));
+      // Level Q: the mark's disc covers what error correction rebuilds.
+      expect(
+        t.widget<QrImageView>(_linkQr).errorCorrectionLevel,
+        QrErrorCorrectLevel.Q,
+      );
+      expect(_inWindow(find.byType(PayjoinMark)), findsOneWidget);
+      // The whole link, as text.
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is SelectableText && w.textSpan?.toPlainText() == link,
+        ),
+        findsOneWidget,
+      );
+      expect(_rich('Waiting for the payer'), findsWidgets);
+      expect(_windowEdge(t), LiveEdgeMode.working);
       expect(_app.payjoinReceiveUnderWay, isTrue);
+
+      await _tapInWindow(t, 'Copy');
+      expect(copied, link);
+      expect(_inWindow(find.text('Copied')), findsOneWidget);
+
+      // Behind it, Receive's own code and Copy stay on the request.
+      expect(_receiveQr(t), request);
+      expect(_receiveQr(t), isNot(contains('pj=')));
+      expect(find.text('Copy payment link'), findsOneWidget);
       await _windDown(t);
     });
 
-    testWidgets('no password, no link', (t) async {
+    testWidgets('while the link is made, its frame is empty and the accent '
+        'runs round it; then the code comes in', (t) async {
+      _bridge.payjoinReceivePayerAfterRounds = null;
+      await enable();
       await _pumpReceive(t);
-      await t.tap(_switch);
+      await t.tap(_use);
+      await _passGate(t, 'Make link');
+      await t.pump(const Duration(milliseconds: 100));
+      expect(_window, findsOneWidget);
+      expect(_linkQr, findsNothing);
+      expect(_codeEdge(t), LiveEdgeMode.working);
+      expect(_rich('Making the payjoin link…'), findsWidgets);
+      expect(t.widget<SecondaryButton>(_use).isLoading, isTrue);
+      await _wait(t, 1000);
+      expect(_codeEdge(t), LiveEdgeMode.off);
+      expect(_payload(t, _linkQr), contains('pj='));
+      expect(t.widget<SecondaryButton>(_use).isLoading, isFalse);
+      await _windDown(t);
+    });
+
+    testWidgets('no password, no link, no window', (t) async {
+      await enable();
+      await _pumpReceive(t);
+      await t.tap(_use);
       await _wait(t, 300);
       await t.tap(find.widgetWithText(GhostButton, 'Cancel').last);
       await _wait(t, 300);
       expect(_calls('payjoin_receive_start'), 0);
-      expect(_switchOn(t), isFalse);
+      expect(_window, findsNothing);
     });
 
-    testWidgets('the payment arrives: the app answers by itself; Receive '
-        'goes back to the address, the payment is Activity\'s', (t) async {
+    testWidgets('hidden, the link keeps going: the button breathes in the '
+        'pending orange, says where it stands, and opens the same window '
+        'again without the password', (t) async {
+      _bridge.payjoinReceivePayerAfterRounds = null;
+      await enable();
       await _pumpReceive(t);
-      await t.tap(_switch);
-      await _passGate(t, 'Turn on');
-      // Start, one poll, the answer, a sync and the settle.
-      await _wait(t, 4500);
+      await _makeLink(t);
+      final link = _payload(t, _linkQr);
+      await _tapInWindow(t, 'Hide');
+      await _wait(t, 400);
+      expect(_window, findsNothing);
+      expect(_calls('payjoin_receive_forget'), 0);
 
-      expect(_calls('payjoin_receive_finish'), 1);
-      // No dialog on the way: the password was given for this link.
+      final edge = _useEdge(t);
+      expect(edge.mode, LiveEdgeMode.breathing);
+      expect(edge.color, AppScheme.of(t.element(_use)).pending);
+      expect(_rich('Waiting for the payer'), findsOneWidget);
+      // The polls go on behind it.
+      final polls = _calls('payjoin_receive_step');
+      await _wait(t, 3000);
+      expect(_calls('payjoin_receive_step'), greaterThan(polls));
+
+      await t.tap(_use);
+      await _wait(t, 400);
       expect(find.text('Confirm with your app password'), findsNothing);
-      expect(
-        PayjoinReceiver.instance.sessionsOf('wallet-1').single.state,
-        PayjoinReceiveState.completed,
-      );
-      // Not repeated under the QR: Activity flags it.
-      expect(_rich('Received with payjoin'), findsNothing);
-      expect(find.text('Your coin added'), findsNothing);
-      // The link is spent: the QR is the address again, the switch off.
-      expect(_qr(t), isNot(contains('pj=')));
-      expect(_switchOn(t), isFalse);
+      expect(_payload(t, _linkQr), link);
+      expect(_calls('payjoin_receive_start'), 1);
+      await _windDown(t);
+    });
+
+    testWidgets('Cancel link forgets a link nobody paid; the button is plain '
+        'again', (t) async {
+      _bridge.payjoinReceivePayerAfterRounds = null;
+      await enable();
+      await _pumpReceive(t);
+      await _makeLink(t);
+      await _tapInWindow(t, 'Cancel link');
+      await _wait(t, 600);
+      expect(_calls('payjoin_receive_forget'), 1);
+      expect(_window, findsNothing);
+      expect(PayjoinReceiver.instance.sessionsOf('wallet-1'), isEmpty);
+      expect(_useEdge(t).mode, LiveEdgeMode.off);
+      expect(find.text('Hides which coins are yours'), findsOneWidget);
+      // A poll that was under way does not bring it back.
+      await _wait(t, 2000);
       expect(_app.payjoinReceiveUnderWay, isFalse);
       await _windDown(t);
     });
 
-    testWidgets('an answer that does not get through is sent again', (t) async {
-      _bridge.payjoinReceiveFinishFailures = 1;
-      _bridge.payjoinReceivePayerFinishes = false;
+    testWidgets('Cancel link in the middle of a poll: asked again until the '
+        'poll returns', (t) async {
+      _bridge
+        ..payjoinReceivePayerAfterRounds = null
+        ..payjoinReceiveRoundDelay = const Duration(seconds: 5);
+      await enable();
       await _pumpReceive(t);
-      await t.tap(_switch);
-      await _passGate(t, 'Turn on');
-      await _wait(t, 1500);
+      await _makeLink(t);
+      // The first poll holds the session for 5 s: PAYJOIN_BUSY.
+      await _tapInWindow(t, 'Cancel link');
+      expect(_rich('Cancelling the payjoin link…'), findsWidgets);
+      expect(_useEnabled(t), isFalse);
+      await _wait(t, 6000);
+      expect(_calls('payjoin_receive_forget'), greaterThan(1));
+      expect(_window, findsNothing);
+      expect(_rich('Cancelling the payjoin link…'), findsNothing);
+      expect(_useEnabled(t), isTrue);
+      expect(PayjoinReceiver.instance.sessionsOf('wallet-1'), isEmpty);
+      await _windDown(t);
+    });
+
+    testWidgets('Cancel link just as the payment came: the link stays, says '
+        'why, and is answered', (t) async {
+      _bridge
+        ..payjoinReceiveRoundDelay = const Duration(seconds: 2)
+        ..payjoinReceivePayerFinishes = false;
+      await enable();
+      await _pumpReceive(t);
+      await _makeLink(t);
+      // The poll under way brings the payment; the forget is refused.
+      await _tapInWindow(t, 'Cancel link');
+      await _wait(t, 5000);
       expect(_calls('payjoin_receive_finish'), 1);
+      expect(_window, findsOneWidget);
       expect(
-        find.textContaining('The directory did not take the answer'),
+        find.text(
+          'The payer paid before the link could be cancelled: it stays '
+          'open until this payment is received',
+        ),
         findsOneWidget,
       );
-      await _wait(t, 2500);
-      expect(_calls('payjoin_receive_finish'), 2);
-      expect(_rich('Answered · waiting for the payer'), findsOneWidget);
+      expect(find.textContaining('PAYJOIN'), findsNothing);
       await _windDown(t);
     });
 
-    testWidgets('after a restart a request waits for the password, and '
-        'is answered only after it', (t) async {
-      _bridge.seedPayjoinReceive(
-        walletId: 'wallet-1',
-        state: PayjoinReceiveState.requestReady,
-      );
+    testWidgets('the payment arrives with the window open: the code gives '
+        'way to the steps, the app answers by itself, and it closes green', (
+      t,
+    ) async {
+      _bridge.payjoinReceivePayerFinishes = false;
+      final told = <PayjoinArrival>[];
+      final sub = PayjoinReceiver.instance.arrivals.listen(told.add);
+      addTearDown(sub.cancel);
+      await enable();
       await _pumpReceive(t);
+      await _makeLink(t);
+      expect(_linkQr, findsOneWidget);
+
+      // A poll, the answer: the payer has it and signs again.
       await _wait(t, 3000);
-
-      expect(_calls('payjoin_receive_finish'), 0);
-      expect(_rich('A payment arrived · confirm to answer'), findsOneWidget);
-      // A payment is in it: the switch cannot drop it.
-      expect(_switchOn(t), isTrue);
-      expect(_switchEnabled(t), isFalse);
-
-      await t.tap(find.widgetWithText(SecondaryButton, 'Answer with payjoin'));
-      await _passGate(t, 'Answer');
-      await _wait(t, 600);
-      expect(_calls('payjoin_receive_finish'), 1);
-      await _windDown(t);
-    });
-
-    testWidgets('a request found after a restart can be received as a '
-        'normal payment', (t) async {
-      _bridge.seedPayjoinReceive(
-        walletId: 'wallet-1',
-        state: PayjoinReceiveState.requestReady,
-      );
-      await _pumpReceive(t);
-      await t.tap(
-        find.widgetWithText(GhostButton, 'Receive as a normal payment'),
-      );
-      await _wait(t, 3000);
-      expect(_calls('payjoin_receive_fallback'), 1);
-      expect(_calls('payjoin_receive_finish'), 0);
-      expect(_rich('Received as a normal payment'), findsNothing);
-      final s = PayjoinReceiver.instance.sessionsOf('wallet-1').single;
-      expect(s.state, PayjoinReceiveState.paidOriginal);
       expect(
-        payjoinReceiveReason(s),
-        'You chose to receive it as a normal payment',
+        PayjoinReceiver.instance.sessionsOf('wallet-1').single.state,
+        PayjoinReceiveState.proposalSent,
       );
+      expect(_calls('payjoin_receive_finish'), 1);
+      // No dialog on the way: the password was given for this link.
+      expect(find.text('Confirm with your app password'), findsNothing);
+      expect(_linkQr, findsNothing);
+      final steps = t.widget<PhaseSteps>(_inWindow(find.byType(PhaseSteps)));
+      expect(steps.steps.map((s) => s.label), [
+        'Payer paid',
+        'Your coin added',
+        'Payer signs again',
+        'Received',
+      ]);
+      expect(steps.steps[1].signature, isTrue);
+      expect(steps.steps[2].signature, isTrue);
+      expect(steps.current, 2);
+      expect(steps.busy, isTrue);
+      expect(_inWindow(find.text('Your coin')), findsOneWidget);
+      expect(_windowEdge(t), LiveEdgeMode.working);
+
+      // They sign: the next check finds the payjoin.
+      _bridge.payjoinReceivePayerFinishes = true;
+      await _wait(t, PayjoinReceiver.syncGap.inMilliseconds + 2000);
+      expect(
+        PayjoinReceiver.instance.sessionsOf('wallet-1').single.state,
+        PayjoinReceiveState.completed,
+      );
+      expect(
+        t.widget<PhaseSteps>(_inWindow(find.byType(PhaseSteps))).current,
+        4,
+      );
+      expect(_windowEdge(t), LiveEdgeMode.done);
+      expect(_rich('Received with payjoin'), findsOneWidget);
+      expect(_inWindow(find.text('Your coin added')), findsWidgets);
+      expect(_inWindow(find.text('Fee share')), findsOneWidget);
+      // Told here, so no notice besides.
+      expect(told, isEmpty);
+
+      await _tapInWindow(t, 'Close');
+      expect(_window, findsNothing);
+      // Not repeated on Receive: Activity flags it. The button is plain.
+      expect(find.text('Hides which coins are yours'), findsOneWidget);
+      expect(_useEdge(t).mode, LiveEdgeMode.off);
+      expect(_app.payjoinReceiveUnderWay, isFalse);
       await _windDown(t);
     });
 
     testWidgets('the payer has not signed again: nothing arrives by itself; '
         'receiving it now is asked first', (t) async {
       _bridge.payjoinReceivePayerFinishes = false;
+      await enable();
       await _pumpReceive(t);
-      await t.tap(_switch);
-      await _passGate(t, 'Turn on');
-      await _wait(t, 4000);
+      await _makeLink(t);
+      await _wait(t, 3400);
       expect(
         _rich('Answered · waiting for the payer to send it'),
-        findsOneWidget,
+        findsWidgets,
       );
       expect(
         find.text(
@@ -376,69 +598,84 @@ void main() {
         PayjoinReceiver.instance.sessionsOf('wallet-1').single.state,
         PayjoinReceiveState.paidOriginal,
       );
+      expect(_windowEdge(t), LiveEdgeMode.done);
+      // As the payer signed it: two steps.
+      expect(
+        t
+            .widget<PhaseSteps>(_inWindow(find.byType(PhaseSteps)))
+            .steps
+            .map((s) => s.label),
+        ['Payer paid', 'Received'],
+      );
       await _windDown(t);
     });
 
-    testWidgets('off while waiting: the link is cancelled', (t) async {
-      _bridge.payjoinReceivePayerAfterRounds = null;
-      await _pumpReceive(t);
-      final plain = _qr(t);
-      await t.tap(_switch);
-      await _passGate(t, 'Turn on');
-      await _wait(t, 600);
-      expect(_qr(t), contains('pj='));
-
-      await t.tap(_switch);
-      await _wait(t, 1000);
-      expect(_calls('payjoin_receive_forget'), 1);
-      expect(_qr(t), plain);
-      expect(_switchOn(t), isFalse);
-      // A poll that was under way does not bring it back.
-      await _wait(t, 2000);
-      expect(_qr(t), plain);
-      expect(_app.payjoinReceiveUnderWay, isFalse);
-      await _windDown(t);
-    });
-
-    testWidgets('off in the middle of a poll: asked again until the poll '
-        'returns, the link out of the QR at once', (t) async {
+    testWidgets('an answer that does not get through is sent again', (t) async {
       _bridge
-        ..payjoinReceivePayerAfterRounds = null
-        ..payjoinReceiveRoundDelay = const Duration(seconds: 5);
+        ..payjoinReceiveFinishFailures = 1
+        ..payjoinReceivePayerFinishes = false;
+      await enable();
       await _pumpReceive(t);
-      final plain = _qr(t);
-      await t.tap(_switch);
-      await _passGate(t, 'Turn on');
-      await _wait(t, 600);
-      expect(_qr(t), contains('pj='));
-
-      // The first poll holds the session for 5 s: PAYJOIN_BUSY.
-      await t.tap(_switch);
-      await _wait(t, 300);
-      expect(_qr(t), plain);
-      expect(find.text('Cancelling the payjoin link…'), findsOneWidget);
-      expect(_switchEnabled(t), isFalse);
-      await _wait(t, 6000);
-      expect(_calls('payjoin_receive_forget'), greaterThan(1));
-      expect(find.text('Cancelling the payjoin link…'), findsNothing);
-      expect(_switchOn(t), isFalse);
-      expect(_switchEnabled(t), isTrue);
-      expect(PayjoinReceiver.instance.sessionsOf('wallet-1'), isEmpty);
+      await _makeLink(t);
+      await _wait(t, 900);
+      expect(_calls('payjoin_receive_finish'), 1);
+      expect(
+        find.textContaining('The directory did not take the answer'),
+        findsOneWidget,
+      );
+      await _wait(t, 2500);
+      expect(_calls('payjoin_receive_finish'), 2);
+      expect(_rich('Answered · waiting for the payer'), findsWidgets);
       await _windDown(t);
     });
 
-    testWidgets('off just as the payment came: the link stays, and is '
-        'answered', (t) async {
-      _bridge.payjoinReceiveRoundDelay = const Duration(seconds: 2);
+    testWidgets('after a restart a request waits for the password, and '
+        'is answered only after it', (t) async {
+      _bridge.seedPayjoinReceive(
+        walletId: 'wallet-1',
+        state: PayjoinReceiveState.requestReady,
+      );
       await _pumpReceive(t);
-      await t.tap(_switch);
-      await _passGate(t, 'Turn on');
+      await _wait(t, 3000);
+      expect(_calls('payjoin_receive_finish'), 0);
+      // Setting off: the session keeps its button, and says so.
+      expect(_rich('A payment arrived · confirm to answer'), findsOneWidget);
+      expect(_useEdge(t).mode, LiveEdgeMode.breathing);
+
+      await t.tap(_use);
+      await _wait(t, 400);
+      expect(find.text('Confirm with your app password'), findsNothing);
+      // A decision waits: the window's edge is still.
+      expect(_windowEdge(t), LiveEdgeMode.off);
+      expect(_inWindow(find.text('Not added yet')), findsOneWidget);
+      await t.tap(find.widgetWithText(PrimaryButton, 'Answer with payjoin'));
+      await _passGate(t, 'Answer');
       await _wait(t, 600);
-      // The poll under way brings the payment; the forget is refused.
-      await t.tap(_switch);
-      await _wait(t, 5000);
       expect(_calls('payjoin_receive_finish'), 1);
-      expect(find.textContaining('PAYJOIN'), findsNothing);
+      await _windDown(t);
+    });
+
+    testWidgets('a request found after a restart can be received as a '
+        'normal payment', (t) async {
+      _bridge.seedPayjoinReceive(
+        walletId: 'wallet-1',
+        state: PayjoinReceiveState.requestReady,
+      );
+      await _pumpReceive(t);
+      await t.tap(_use);
+      await _wait(t, 400);
+      await t.tap(
+        find.widgetWithText(SecondaryButton, 'Receive as a normal payment'),
+      );
+      await _wait(t, 3000);
+      expect(_calls('payjoin_receive_fallback'), 1);
+      expect(_calls('payjoin_receive_finish'), 0);
+      final s = PayjoinReceiver.instance.sessionsOf('wallet-1').single;
+      expect(s.state, PayjoinReceiveState.paidOriginal);
+      expect(
+        payjoinReceiveReason(s),
+        'You chose to receive it as a normal payment',
+      );
       await _windDown(t);
     });
 
@@ -447,13 +684,13 @@ void main() {
       _bridge
         ..payjoinReceiveFinishRefuses = true
         ..payjoinReceiveFallbackDelay = const Duration(seconds: 2);
+      await enable();
       await _pumpReceive(t);
-      await t.tap(_switch);
-      await _passGate(t, 'Turn on');
-      // Start, a poll, the refused finish, the session read again.
-      await _wait(t, 1600);
+      await _makeLink(t);
+      // A poll, the refused finish, the session read again.
+      await _wait(t, 1000);
       expect(_calls('payjoin_receive_finish'), 1);
-      expect(_rich('Receiving it as a normal payment…'), findsOneWidget);
+      expect(_rich('Receiving it as a normal payment…'), findsWidgets);
       expect(
         find.text('The answer to the payer could not be built or sent'),
         findsOneWidget,
@@ -490,14 +727,13 @@ void main() {
       final s = PayjoinReceiver.instance.sessionsOf('wallet-1').single;
       expect(s.state, PayjoinReceiveState.paidOriginal);
 
-      // Its reason is Activity's; Receive shows the address again.
+      // Its reason is Activity's; ended, it keeps no button on Receive.
       expect(
         payjoinReceiveReason(s),
         'The link expired before the answer went out',
       );
       await _pumpReceive(t);
-      expect(_rich('Received as a normal payment'), findsNothing);
-      expect(_switchOn(t), isFalse);
+      expect(_use, findsNothing);
       await _windDown(t);
     });
 
@@ -512,6 +748,7 @@ void main() {
         reasonCode: 'proposal_failed',
         withPayment: true,
       );
+      await enable();
       await _pumpReceive(t);
       await _wait(t, 1000);
       expect(_calls('payjoin_receive_fallback'), 1);
@@ -547,9 +784,10 @@ void main() {
       _bridge
         ..payjoinReceivePayerAfterRounds = null
         ..payjoinReceivePollMisses = 1;
+      await enable();
       await _pumpReceive(t);
-      await t.tap(_switch);
-      await _passGate(t, 'Turn on');
+      await t.tap(_use);
+      await _passGate(t, 'Make link');
       await _wait(t, 800);
       expect(find.text('No relay answered · trying again'), findsOneWidget);
       await _wait(t, 4000);
@@ -557,15 +795,16 @@ void main() {
       await _windDown(t);
     });
 
-    testWidgets('no coin to add: on, with a calm line', (t) async {
+    testWidgets('no coin to add: the link is made, with a calm line', (
+      t,
+    ) async {
       _bridge
         ..payjoinReceivePayerAfterRounds = null
         ..payjoinReceiveCanContribute = false;
+      await enable();
       await _pumpReceive(t);
-      await t.tap(_switch);
-      await _passGate(t, 'Turn on');
-      await _wait(t, 600);
-      expect(_switchOn(t), isTrue);
+      await _makeLink(t);
+      expect(_payload(t, _linkQr), contains('pj='));
       expect(
         find.text(
           'No coin of yours can be added right now: the payment will '
@@ -576,53 +815,51 @@ void main() {
       await _windDown(t);
     });
 
-    testWidgets('a hardware wallet: off, disabled, and why', (t) async {
+    testWidgets('"Request an amount" changed under a hidden link: it is '
+        'made again for the new amount, without the password', (t) async {
+      _bridge.payjoinReceivePayerAfterRounds = null;
+      await enable();
+      await _pumpReceive(t);
+      await _makeLink(t);
+      await _tapInWindow(t, 'Hide');
+      await t.tap(find.text('Request an amount'));
+      await _wait(t, 300);
+      await t.enterText(find.byType(TextField).first, '0.0004');
+      await _wait(t, 2000);
+      expect(find.text('Confirm with your app password'), findsNothing);
+      expect(_calls('payjoin_receive_start'), 2);
+      expect(_lastCall('payjoin_receive_start')['amount_sats'], 40000);
+      expect(PayjoinReceiver.instance.sessionsOf('wallet-1'), hasLength(1));
+      await _windDown(t);
+    });
+
+    testWidgets('a hardware wallet: disabled, and why', (t) async {
       _app = _appFor('Hardware (73c5da0a)');
+      await enable();
       await _pumpReceive(t);
-      expect(_switchOn(t), isFalse);
-      expect(_switchEnabled(t), isFalse);
-      expect(
-        find.text(
-          'Not with this wallet yet: answering a payjoin needs a key on '
-          'this device',
-        ),
-        findsOneWidget,
-      );
+      expect(_useEnabled(t), isFalse);
+      expect(find.text(kPayjoinReceiveUnsupported), findsOneWidget);
     });
 
-    testWidgets('a multisig wallet: off and disabled', (t) async {
+    testWidgets('a multisig wallet: disabled', (t) async {
       _app = _appFor('Multisig 2-of-3', id: 'wallet-2');
+      await enable();
       await _pumpReceive(t);
-      expect(_switchEnabled(t), isFalse);
+      expect(_useEnabled(t), isFalse);
     });
 
-    testWidgets('the engine refuses the wallet: the tag says why', (t) async {
+    testWidgets('the engine refuses the wallet: the window and the button '
+        'say why', (t) async {
       _bridge.payjoinReceiveUnsupported = true;
+      await enable();
       await _pumpReceive(t);
-      await t.tap(_switch);
-      await _passGate(t, 'Turn on');
-      await _wait(t, 600);
-      expect(
-        find.text(
-          'Not with this wallet yet: answering a payjoin needs a key on '
-          'this device',
-        ),
-        findsOneWidget,
-      );
-      expect(_switchOn(t), isFalse);
-    });
-
-    testWidgets('Liquid Receive has no payjoin row', (t) async {
-      _app = AppState()
-        ..setActiveWallet(
-          'wallet-1',
-          name: 'Test',
-          type: 'Standard',
-          bitcoin: false,
-          liquid: true,
-        );
-      await _pumpReceive(t);
-      expect(find.text('Receive with Payjoin'), findsNothing);
+      await _makeLink(t);
+      expect(_inWindow(find.text(kPayjoinReceiveUnsupported)), findsOneWidget);
+      expect(_windowEdge(t), LiveEdgeMode.off);
+      await _tapInWindow(t, 'Close');
+      expect(_window, findsNothing);
+      expect(find.text(kPayjoinReceiveUnsupported), findsOneWidget);
+      expect(PayjoinReceiver.instance.sessionsOf('wallet-1'), isEmpty);
     });
   });
 
@@ -631,10 +868,9 @@ void main() {
       t,
     ) async {
       _bridge.payjoinReceivePayerAfterRounds = null;
+      await enable();
       await _pumpReceive(t);
-      await t.tap(_switch);
-      await _passGate(t, 'Turn on');
-      await _wait(t, 600);
+      await _makeLink(t);
 
       // Away from Receive: the polls go on.
       await t.pumpWidget(const SizedBox());
@@ -653,11 +889,10 @@ void main() {
 
     testWidgets('a session opened again after a lock is not answered by '
         'itself', (t) async {
+      await enable();
       await _pumpReceive(t);
       _bridge.payjoinReceivePayerAfterRounds = null;
-      await t.tap(_switch);
-      await _passGate(t, 'Turn on');
-      await _wait(t, 600);
+      await _makeLink(t);
       _app.setActiveWallet(null);
       await _wait(t, 1000);
 
@@ -677,9 +912,10 @@ void main() {
       _bridge
         ..payjoinReceivePayerAfterRounds = null
         ..payjoinReceiveFailingSteps = 2;
+      await enable();
       await _pumpReceive(t);
-      await t.tap(_switch);
-      await _passGate(t, 'Turn on');
+      await t.tap(_use);
+      await _passGate(t, 'Make link');
       await _wait(t, 800);
       expect(
         find.text('The directory did not answer in time · trying again'),
@@ -691,7 +927,34 @@ void main() {
       expect(_calls('payjoin_receive_step'), afterFirst);
       await _wait(t, 6000);
       expect(find.textContaining('trying again'), findsNothing);
-      expect(_rich('Waiting for the payer'), findsOneWidget);
+      expect(_rich('Waiting for the payer'), findsWidgets);
+      await _windDown(t);
+    });
+
+    testWidgets('while the payer signs again, the history is checked every '
+        '10 s', (t) async {
+      expect(PayjoinReceiver.syncGap, const Duration(seconds: 10));
+      _bridge.payjoinReceivePayerFinishes = false;
+      await enable();
+      await _pumpReceive(t);
+      await _makeLink(t);
+      await _wait(t, 3000);
+      expect(
+        PayjoinReceiver.instance.sessionsOf('wallet-1').single.state,
+        PayjoinReceiveState.proposalSent,
+      );
+      // Each check is a sync (2 s in the mock); the next starts 10 s after
+      // one ends — not a minute.
+      final at = _bridge.syncCount;
+      for (var i = 0; i < 150 && _bridge.syncCount == at; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      final first = _bridge.syncCount;
+      expect(first, greaterThan(at));
+      await _wait(t, 11000);
+      expect(_bridge.syncCount, first);
+      await _wait(t, 1500);
+      expect(_bridge.syncCount, first + 1);
       await _windDown(t);
     });
 

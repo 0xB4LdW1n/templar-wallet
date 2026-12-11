@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -20,9 +22,7 @@ import '../../shared/widgets/chain_switch.dart';
 import '../../shared/widgets/cards.dart';
 import '../../shared/widgets/hybrid_kit.dart';
 import '../../shared/widgets/list_rows.dart';
-import '../../shared/widgets/live_edge.dart';
 import '../../shared/widgets/page_header.dart';
-import '../../shared/widgets/payjoin_mark.dart';
 import '../../shared/widgets/unit_chip.dart';
 import '../../theme/app_motion.dart';
 import '../../theme/app_scheme.dart';
@@ -147,6 +147,12 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       ..addListener(_onPriceChanged)
       ..fetch();
     _load();
+    // The wallet's payjoin receive sessions (read offline): one still under
+    // way keeps "Use Payjoin" on screen even with the setting off.
+    final walletId = st.activeWalletId;
+    if (walletId != null && st.activeWalletBitcoin) {
+      unawaited(PayjoinReceiver.instance.open(_bridge, st, walletId));
+    }
   }
 
   @override
@@ -217,9 +223,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
   /// something is asked for, the whole request afterwards.
   String get _copyLabel {
     if (_copied) return 'Copied';
-    return _paymentUri != null || _payjoinLink != null
-        ? 'Copy payment link'
-        : 'Copy address';
+    return _paymentUri != null ? 'Copy payment link' : 'Copy address';
   }
 
   /// What this chain calls its coin, for the unit chip and the ≈ line.
@@ -256,38 +260,25 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     );
   }
 
-  /// What the QR carries and what Copy and Share hand over — the payjoin
-  /// link while one waits for the payer, else the payment link once one has
-  /// been asked for, the bare address otherwise.
-  String get _shareData => _payjoinLink ?? _paymentUri ?? _current!.address;
+  /// What the QR carries and what Copy and Share hand over — the payment
+  /// link once one has been asked for, the bare address otherwise. A payjoin
+  /// link lives in its own window, with its own code ([PayjoinReceiveRow]).
+  String get _shareData => _paymentUri ?? _current!.address;
 
-  /// The payjoin link of this wallet, on the Bitcoin side, while it waits.
-  String? get _payjoinLink {
-    if (_selectedAsset != 'BTC') return null;
+  /// "Use Payjoin", under the request: Bitcoin only, once Payjoin receive
+  /// is on in Settings › Advanced or while a session is under way.
+  Widget? _payjoinRow(BuildContext context) {
     final st = context.read<AppState>();
     final walletId = st.activeWalletId;
-    if (walletId == null || !st.isActiveWalletSoftware) return null;
-    return payjoinReceiveLink(walletId);
-  }
-
-  /// A payjoin link of this wallet is being made: the QR shows the wait.
-  bool get _payjoinMaking {
-    final walletId = context.read<AppState>().activeWalletId;
-    return _selectedAsset == 'BTC' &&
-        walletId != null &&
-        PayjoinReceiver.instance.makingIn(walletId);
-  }
-
-  /// "Receive with Payjoin", under the request: Bitcoin only.
-  Widget? _payjoinRow(BuildContext context) {
-    final walletId = context.read<AppState>().activeWalletId;
-    if (_selectedAsset != 'BTC' || walletId == null || _current == null) {
+    if (_selectedAsset != 'BTC' ||
+        walletId == null ||
+        _current == null ||
+        !showsPayjoinReceive(st, walletId)) {
       return null;
     }
     return PayjoinReceiveRow(
       bridge: _bridge,
       walletId: walletId,
-      shownAddress: _current!.address,
       amountSats: _requestSats,
       label: _requestNote,
     );
@@ -360,7 +351,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     await SharePlus.instance.share(
       ShareParams(
         text: _shareData,
-        subject: _paymentUri != null || _payjoinLink != null
+        subject: _paymentUri != null
             ? 'Payment request'
             : (_selectedAsset == 'BTC'
                   ? 'Bitcoin ${app.bitcoinNetworkName} address'
@@ -543,7 +534,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
           )
         : null;
 
-    // The QR, Copy and Share follow the payjoin link as it comes and goes.
+    // "Use Payjoin" comes and goes with the wallet's receive sessions.
     return ListenableBuilder(
       listenable: PayjoinReceiver.instance,
       builder: (context, _) => _page(context, phone, chainSwitch),
@@ -633,17 +624,10 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Center(
-            child: _QrTile(
-              data: _shareData,
-              side: _qrSideDesktop,
-              payjoin: _payjoinLink != null,
-              making: _payjoinMaking,
-            ),
+            child: _QrTile(data: _shareData, side: _qrSideDesktop),
           ),
           const SizedBox(height: AppSpacing.lg),
-          // The well holds the address, or the whole payjoin link while one
-          // waits (the owner's call: the payer's wallet reads all of it).
-          _AddressWell(info: _current!, link: _payjoinLink),
+          _AddressWell(info: _current!),
           const SizedBox(height: AppSpacing.sm),
           Text(
             _caption,
@@ -746,12 +730,10 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                   child: _QrTile(
                     data: _shareData,
                     side: AppLayout.qrSide(context),
-                    payjoin: _payjoinLink != null,
-                    making: _payjoinMaking,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.lg),
-                _AddressWell(info: _current!, link: _payjoinLink),
+                _AddressWell(info: _current!),
                 const SizedBox(height: AppSpacing.sm),
                 Text(
                   _caption,
@@ -814,7 +796,12 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                 _requestSection(context),
                 if (_payjoinRow(context) case final row?) ...[
                   Divider(height: 1, thickness: 1, color: s.edge),
-                  row,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: AppSpacing.md,
+                    ),
+                    child: row,
+                  ),
                 ],
               ],
             ),
@@ -1053,109 +1040,39 @@ String _plainError(String raw) {
 
 /// The QR on a white square in both themes: a code needs its quiet zone,
 /// and a camera reads dark modules on white. No glow, no shadow — the
-/// square is the frame.
-///
-/// A payjoin link wears the Payjoin mark in its centre, on a white disc
-/// just larger than the mark, so no module touches it and no plate shows on
-/// the code's white. The disc covers [discShare] of the side across (about
-/// 2 % of the code's area), which error correction level Q (a quarter of
-/// the code words) rebuilds with room to spare. Turning payjoin on or off
-/// swaps the code with a short fade and scale; the payload changing within
-/// one mode (an amount typed) does not animate. While the link is being
-/// made ([making]) the code fades back and a stroke in the wallet's accent
-/// runs round the square: the app is working on it.
+/// square is the frame. It carries the address or the request; a payjoin
+/// link has its own code, in its window (`PayjoinQr`).
 class _QrTile extends StatelessWidget {
-  const _QrTile({
-    required this.data,
-    required this.side,
-    this.payjoin = false,
-    this.making = false,
-  });
+  const _QrTile({required this.data, required this.side});
 
   final String data;
   final double side;
-  final bool payjoin;
-  final bool making;
-
-  /// The disc's diameter over the code's side.
-  static const double discShare = 0.165;
-
-  /// The mark's side over the code's side: inside the plate, with a margin.
-  static const double markShare = 0.14;
 
   @override
   Widget build(BuildContext context) {
-    // The payload is this QR's identity: a new one is a different code,
-    // not a repaint of the old. It is also the only way a test can read
-    // back what a payer's camera would — the package keeps `data` private.
-    //
-    // The frame is pinned to [side] on both axes: a longer payload means
-    // more modules inside the same square, never a bigger square.
-    final code = QrImageView(
-      key: ValueKey<String>(data),
-      data: data,
-      version: QrVersions.auto,
-      errorCorrectionLevel: payjoin
-          ? QrErrorCorrectLevel.Q
-          : QrErrorCorrectLevel.L,
-      size: side,
-      padding: EdgeInsets.zero,
-      semanticsLabel: payjoin
-          ? 'Payjoin link QR code'
-          : 'Receive address QR code',
-    );
-    final tile = Container(
+    return Container(
       padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
       ),
+      // The payload is this QR's identity: a new one is a different code,
+      // not a repaint of the old. It is also the only way a test can read
+      // back what a payer's camera would — the package keeps `data` private.
+      //
+      // The frame is pinned to [side] on both axes: a longer payload means
+      // more modules inside the same square, never a bigger square.
       child: SizedBox.square(
         dimension: side,
-        child: AnimatedOpacity(
-          opacity: making ? 0.15 : 1,
-          duration: AppMotion.of(context, AppMotion.standard),
-          curve: AppMotion.settle,
-          child: AnimatedSwitcher(
-            duration: AppMotion.of(context, AppMotion.emphasized),
-            switchInCurve: AppMotion.enter,
-            switchOutCurve: AppMotion.exit,
-            transitionBuilder: (child, animation) => FadeTransition(
-              opacity: animation,
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.92, end: 1).animate(animation),
-                child: child,
-              ),
-            ),
-            child: payjoin
-                ? Stack(
-                    key: const ValueKey<bool>(true),
-                    alignment: Alignment.center,
-                    children: [
-                      code,
-                      Container(
-                        width: side * discShare,
-                        height: side * discShare,
-                        alignment: Alignment.center,
-                        decoration: const BoxDecoration(
-                          color: Colors.white,
-                          shape: BoxShape.circle,
-                        ),
-                        child: PayjoinMark(size: side * markShare),
-                      ),
-                    ],
-                  )
-                : KeyedSubtree(key: const ValueKey<bool>(false), child: code),
-          ),
+        child: QrImageView(
+          key: ValueKey<String>(data),
+          data: data,
+          version: QrVersions.auto,
+          size: side,
+          padding: EdgeInsets.zero,
+          semanticsLabel: 'Receive address QR code',
         ),
       ),
-    );
-    return LiveEdge(
-      mode: making ? LiveEdgeMode.working : LiveEdgeMode.off,
-      color: AppScheme.of(context).accent,
-      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-      width: 2,
-      child: tile,
     );
   }
 }
@@ -1224,12 +1141,8 @@ class _HwVerify extends StatelessWidget {
 /// address), with the copy control at the edge. The copy turns into a check
 /// for a moment.
 class _AddressWell extends StatefulWidget {
-  const _AddressWell({required this.info, this.link});
+  const _AddressWell({required this.info});
   final AddressInfo info;
-
-  /// The payjoin link while one waits: shown whole, the address in it in
-  /// the ink, the rest lighter; the copy control copies it.
-  final String? link;
 
   @override
   State<_AddressWell> createState() => _AddressWellState();
@@ -1239,9 +1152,7 @@ class _AddressWellState extends State<_AddressWell> {
   bool _copied = false;
 
   Future<void> _copy() async {
-    await Clipboard.setData(
-      ClipboardData(text: widget.link ?? widget.info.address),
-    );
+    await Clipboard.setData(ClipboardData(text: widget.info.address));
     if (!mounted) return;
     confirmCopyOnPhone(context);
     setState(() => _copied = true);
@@ -1303,16 +1214,10 @@ class _AddressWellState extends State<_AddressWell> {
                         tooltip: 'Edit label',
                       ),
                     SizedBox(height: phone ? 0 : AppSpacing.sm),
-                    if (widget.link case final link?)
-                      SelectableText.rich(
-                        _linkSpans(link, widget.info.address, s),
-                        style: AppTypography.monoSmall,
-                      )
-                    else
-                      SelectableText(
-                        widget.info.address,
-                        style: AppTypography.mono.copyWith(color: s.ink),
-                      ),
+                    SelectableText(
+                      widget.info.address,
+                      style: AppTypography.mono.copyWith(color: s.ink),
+                    ),
                     if (widget.info.unconfidentialAddress case final plain?)
                       _UnconfidentialLine(address: plain),
                   ],
@@ -1321,9 +1226,7 @@ class _AddressWellState extends State<_AddressWell> {
               const SizedBox(width: AppSpacing.xs),
               action(
                 _copied ? Icons.check_outlined : Icons.copy_outlined,
-                _copied
-                    ? 'Copied'
-                    : (widget.link == null ? 'Copy address' : 'Copy link'),
+                _copied ? 'Copied' : 'Copy address',
                 _copy,
               ),
             ],
@@ -1332,25 +1235,6 @@ class _AddressWellState extends State<_AddressWell> {
       },
     );
   }
-}
-
-/// [link] as spans: the [address] in it (found whatever its case — a
-/// payjoin link may carry it upper-cased) in the ink, the rest lighter.
-TextSpan _linkSpans(String link, String address, AppScheme s) {
-  final at = link.toLowerCase().indexOf(address.toLowerCase());
-  final rest = TextStyle(color: s.inkSecondary);
-  if (at < 0) return TextSpan(text: link, style: rest);
-  final end = at + address.length;
-  return TextSpan(
-    children: [
-      if (at > 0) TextSpan(text: link.substring(0, at), style: rest),
-      TextSpan(
-        text: link.substring(at, end),
-        style: TextStyle(color: s.ink),
-      ),
-      if (end < link.length) TextSpan(text: link.substring(end), style: rest),
-    ],
-  );
 }
 
 /// A Liquid address's unconfidential form, under the confidential one: the
