@@ -351,8 +351,10 @@ Desktop metrics; the phone's follow below.
   turns into a check for a moment.
   A payjoin link on Receive is shown whole in `monoSmall`: the address in
   it in `ink`, the rest in `inkSecondary`; its QR (correction level Q)
-  wears the Payjoin mark on a white plate in the centre, and turning
-  payjoin on or off swaps the code with a fade and a slight scale.
+  wears the Payjoin mark on a white disc just larger than the mark (no
+  plate shows on the code's white), and turning payjoin on or off swaps
+  the code with a fade and a slight scale. While the link is being made
+  the code fades back and the working edge runs round its square.
   Activity flags a payjoin, sent or received, with the mark and the word
   in the accent.
 
