@@ -641,6 +641,14 @@ seals counts them again.
   tooltip and the semantic label. From six on the ring is gone; a row with
   no count of its own (an operation, a Liquid leg) draws none. A block
   that lands while it is on screen draws its sixth in (`standard`).
+- **The privacy eye rolls.** Toggled, every `Amount` on screen rolls its
+  characters to bullets — the figure slides up out of its line as the
+  bullets come up from under it, one character after another from the
+  left, clipped to the line — and back the other way (`emphasized`, the
+  one curve). No blur, no fade to grey. The layout is the new string's
+  from the first frame and the roll is paint over it, so no width is ever
+  animated. At rest an amount is a plain line of text; nothing rolls on
+  opening a page or on a rebuild.
 - **The wallet ring** (`WalletRing`, the entry screen) moves three ways,
   each for a fact. *It changes shape* when the cursor moves to another
   wallet: its arcs settle from one policy to the next (`emphasized`) while

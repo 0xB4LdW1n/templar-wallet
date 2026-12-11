@@ -946,6 +946,33 @@ void main() {
       LiveEdge.debugStill = true;
     }
 
+    if (_want('eye')) {
+      // The privacy eye rolls the figures to bullets: the list mid-roll,
+      // then a payment's figure in its detail mid-roll back.
+      Future<void> midRoll(String tooltip, String name) async {
+        final eye = find.byTooltip(tooltip).hitTestable();
+        if (eye.evaluate().isEmpty) {
+          debugPrint('MISS tooltip "$tooltip"');
+          return;
+        }
+        await tester.tap(eye.last, warnIfMissed: false);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 60));
+        await _shot(tester, name, settle: 0);
+        await _wait(tester, 600);
+      }
+
+      await _go(tester, AppRoutes.history, ms: 1800);
+      await midRoll('Hide amounts', 'eye-activity-rolling');
+      await _shot(tester, 'eye-activity-hidden');
+      if (await _reveal(tester, 'Received') &&
+          await _tapText(tester, 'Received', ms: 1000)) {
+        await midRoll('Show amounts', 'eye-detail-rolling');
+        await _shot(tester, 'eye-detail-shown');
+        await _tapText(tester, 'Close', last: true);
+      }
+    }
+
     if (_want('wizard')) {
       await _go(tester, AppRoutes.walletType, ms: 1500);
       await _shot(tester, 'wizard-1');

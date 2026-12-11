@@ -237,6 +237,10 @@ any release may change anything.
   counts; from six on the ring is gone. The detail reads "3 of 6
   confirmations" beside the same ring. Operations and Liquid legs, which
   have no count of their own, draw none.
+- **The privacy eye rolls the figures.** Hiding amounts no longer snaps
+  them to bullets: each figure rolls out of its line, one character after
+  another, as the bullets roll in, and back when they are shown again. At
+  rest an amount is the same plain text as before; reduced motion snaps.
 - **A Liquid transaction is one row.** Sending a token listed two rows with
   one txid — the token, and "Sent 33 sats" of L-BTC that was the network fee.
   Activity now folds the rows of one transaction into one: it leads with what
