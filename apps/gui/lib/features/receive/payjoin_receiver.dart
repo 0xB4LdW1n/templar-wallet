@@ -21,17 +21,22 @@ import '../send/models/payjoin.dart';
 ///   any other way (after a restart, or after the wallet was closed or
 ///   locked) waits for [answer], which the screen calls only after asking
 ///   the password again;
-/// - `proposal_sent`: sync and settle from the history now and then, for as
-///   long as the link lives: the payer signs again in their own time. The
-///   payment as they signed it is received the normal way
-///   (`payjoin_receive_fallback`) only when the user asks ([receiveAsNormal]):
-///   it would beat the payjoin the payer is about to sign.
+/// - `proposal_sent`: sync and settle from the history every [syncGap], for
+///   as long as the link lives: the payer signs again in their own time, and
+///   their signature is seen within seconds. The payment as they signed it
+///   is received the normal way (`payjoin_receive_fallback`) only when the
+///   user asks ([receiveAsNormal]): it would beat the payjoin the payer is
+///   about to sign.
 ///
 /// A session that ends `expired` or `failed` while it still holds the
 /// payer's payment as signed ([payjoinReceiveCanFallBack]) receives it the
 /// normal way by itself, once, whether or not it was authorised — nothing
 /// is signed, the payment is the payer's — also one an earlier run left.
 /// Until then it counts as under way.
+///
+/// A payment that comes in on a link while the app watches — the payjoin
+/// seen, or the payment received the normal way — is told once, wherever
+/// the user is ([arrivals]); not while the link's own window shows it.
 ///
 /// Loops stop when their session ends, and all of them when the wallet is
 /// closed or locked (the active wallet changes). Every check, coin, figure
@@ -48,8 +53,9 @@ class PayjoinReceiver extends ChangeNotifier {
   /// Between two settles of a request waiting for the password (offline).
   static const Duration settleGap = Duration(seconds: 30);
 
-  /// Between two syncs while the payer has the answer.
-  static const Duration syncGap = Duration(seconds: 60);
+  /// Between two syncs while the payer has the answer: their second
+  /// signature is noticed within seconds.
+  static const Duration syncGap = Duration(seconds: 10);
 
   /// After a call that answered `PAYJOIN_BUSY`.
   static const Duration busyGap = Duration(seconds: 2);
@@ -97,6 +103,20 @@ class PayjoinReceiver extends ChangeNotifier {
   /// Links being made (or remade) right now: the directory is asked for its
   /// keys, which takes a moment the QR shows.
   int _making = 0;
+
+  /// Sessions whose arrival was told (or seen in their window).
+  final Set<String> _announced = {};
+
+  /// Sessions whose window is open, and how many times.
+  final Map<String, int> _inView = {};
+
+  final StreamController<PayjoinArrival> _arrivals =
+      StreamController<PayjoinArrival>.broadcast();
+
+  /// A payment came in on a link of the active wallet, as the app watched:
+  /// once per session, never for one found already paid, never while its
+  /// window is open (the window shows it).
+  Stream<PayjoinArrival> get arrivals => _arrivals.stream;
 
   // ── Reading ─────────────────────────────────────────────────────────────────
 
@@ -167,6 +187,24 @@ class PayjoinReceiver extends ChangeNotifier {
       walletId == _walletId && _cancelling.isNotEmpty;
 
   String? errorOf(String id) => _errors[id];
+
+  /// The link's window shows session [id]: its arrival needs no notice.
+  /// Pair with [hidden].
+  void showing(String id) =>
+      _inView.update(id, (n) => n + 1, ifAbsent: () => 1);
+
+  /// The window of session [id] closed.
+  void hidden(String id) {
+    final n = (_inView[id] ?? 0) - 1;
+    if (n > 0) {
+      _inView[id] = n;
+    } else {
+      _inView.remove(id);
+    }
+  }
+
+  /// A window shows session [id] right now.
+  bool inView(String id) => _inView.containsKey(id);
 
   // ── Binding ─────────────────────────────────────────────────────────────────
 
@@ -243,6 +281,7 @@ class PayjoinReceiver extends ChangeNotifier {
     _heldTried.clear();
     _heldFailed.clear();
     _errors.clear();
+    _announced.clear();
     _walletId = null;
     _loading = null;
     if (notify) notifyListeners();
@@ -253,6 +292,9 @@ class PayjoinReceiver extends ChangeNotifier {
   static void debugReset() {
     instance
       .._making = 0
+      .._inView.clear()
+      // A test that failed mid-call never returns from it.
+      .._busy.clear()
       .._close(notify: false)
       .._detachApp()
       .._bridge = null;
@@ -635,11 +677,27 @@ class PayjoinReceiver extends ChangeNotifier {
   /// not bring it back.
   void _put(int epoch, PayjoinReceiveSession s, {bool add = false}) {
     if (epoch != _epoch || (!add && !_sessions.containsKey(s.id))) return;
+    final before = _sessions[s.id];
     _sessions[s.id] = s;
+    _announce(before, s);
     _settleHeld(s);
     _publish();
     // An ended session's loop leaves at its next turn; do not let it sleep.
     if (!s.state.isOpen) _loops[s.id]?.wake();
+  }
+
+  /// [s] got paid as the app watched (it was not before): told once.
+  void _announce(PayjoinReceiveSession? before, PayjoinReceiveSession s) {
+    final walletId = _walletId;
+    if (walletId == null ||
+        before == null ||
+        before.state.isPaid ||
+        !s.state.isPaid ||
+        !_announced.add(s.id) ||
+        inView(s.id)) {
+      return;
+    }
+    _arrivals.add(PayjoinArrival(walletId: walletId, session: s));
   }
 
   void _publish() {
@@ -652,6 +710,26 @@ class PayjoinReceiver extends ChangeNotifier {
     }
     notifyListeners();
   }
+}
+
+/// A payment that came in on a payjoin link ([PayjoinReceiver.arrivals]).
+class PayjoinArrival {
+  const PayjoinArrival({required this.walletId, required this.session});
+
+  final String walletId;
+  final PayjoinReceiveSession session;
+
+  /// With payjoin (`completed`); false: as a normal payment.
+  bool get joined => session.state == PayjoinReceiveState.completed;
+
+  /// What the wallet gained, as the engine said: the payment less the fee
+  /// share for a payjoin (the coin added comes back whole).
+  int? get sats => joined
+      ? (session.proposal?.receiveSats ?? session.receivedSats)
+      : session.receivedSats;
+
+  /// The transaction that went out, for Activity.
+  String? get txid => session.txid;
 }
 
 /// Another call of the same session is under way here: wait for it.
