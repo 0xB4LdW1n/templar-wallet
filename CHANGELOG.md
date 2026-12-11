@@ -72,6 +72,19 @@ any release may change anything.
   closes it once the wallet is open. The keys are the same: arrows, Enter,
   1–9. New wallet and Restore moved to the register's foot.
 
+### Payjoin
+
+- **Receive with Payjoin: the link arrives as one thing.** While the link is
+  made, the code's frame is the well's own tone with a quiet field of dots,
+  a ring of them brightening outward from the centre, and the accent's
+  stroke running round it; no mark, no label and no Copy stand over a link
+  that does not exist yet. When the link is there the frame turns white and
+  the code comes in with its mark in one motion, then the link, Copy (and
+  Share) and Cancel link, into places kept for them, so nothing moves. The
+  Payjoin mark in the code is larger (its white disc a quarter of the
+  code's side, still error correction level Q; checked to decode with the
+  system's QR readers). Reduced motion shows the states without the motion.
+
 ### Test servers
 
 - **Join a test server with one setting.** Settings › Network › Nodes and explorers ›

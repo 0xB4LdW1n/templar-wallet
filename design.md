@@ -365,14 +365,25 @@ Desktop metrics; the phone's follow below.
   while a link of the wallet is still out) asks the password once and
   opens the link's own window, a sheet on a phone. Its stage is one
   rectangle, a `well` with a hairline, radius 12. While the link waits it
-  holds the QR (correction level Q; the Payjoin mark on a white disc just
-  larger than the mark, no plate on the code's white), the whole link in
+  holds the QR (correction level Q; the Payjoin mark at 21 % of the code's
+  side on a white disc a quarter of it across, no plate on the code's
+  white — about 5 % of the code; it grazes at most 6 code words of any
+  block, where Q rebuilds 10 to 15), the whole link in
   `monoSmall` — the address in it in `ink`, the rest in `inkSecondary` —
-  and Copy (Share too on a phone). While the link is made the code's frame
-  is empty and the working edge runs round it; the code comes in with a
-  fade and a slight scale. Once the payer pays, the code fades and shrinks
-  a little and the same rectangle shows the payment going through: the
-  steps (`PhaseSteps`), a seal stamped for each signature — yours on the
+  and Copy (Share too on a phone). The code and its mark are one thing:
+  never a mark without a code. While the link is made the code's frame is
+  the well's own tone and holds the code's loading — a field of faint ink
+  dots where a soft ring brightens outward from the centre, again and
+  again — with the working edge running round it; no label, no Copy, no
+  Cancel link over a link that does not exist yet, their places kept, and
+  under the stage what the link is made to ask for. When the link is there
+  the frame turns white, the loading and the edge fade, and the code comes
+  in with its mark in one motion (a fade and a slight scale); a beat later
+  the link and its buttons fade in, rising a few pixels, into their kept
+  places, so the window does not change size. Once the payer pays, the
+  code fades and shrinks a little and the same rectangle shows the
+  payment going through: the steps (`PhaseSteps`), a seal stamped for
+  each signature — yours on the
   coin added, the payer's when they sign again — and the payjoin drawn to
   scale (`TxFlowDiagram`, compact, both columns even on a phone), the
   place of your coin dashed until it is added; then the rectangle folds to
@@ -554,7 +565,15 @@ about a multisig and nothing has been signed, the mark is the key ring
 - A hover is a surface change; a press is a 0.98 scale; a menu fades and
   rises a few pixels; a changed figure tweens.
 - Nothing loops unless it is live (a sync in progress, a pending
-  transaction). Nothing bounces, floats or parallaxes.
+  transaction, a payjoin link being made). Nothing bounces, floats or
+  parallaxes.
+- **A code being made** (the payjoin window) is its frame in the well's
+  tone with a field of faint dots; a soft ring of them brightens and
+  swells a little as it travels from the centre to the corners, once every
+  2.4 s, each dot a touch early or late so the ring is never quite a
+  circle. When the code is there it takes the frame's place in one motion
+  (`grand`: the frame to white and the code with its mark in, over its
+  first 360 ms; what goes with the code follows 140 ms behind).
 - **The live edge** (`LiveEdge`) is how a thing in motion says so: an
   outline painted over its own border, never around it. Three states.
   *Breathing* — it waits on the network: the row of a pending transaction
