@@ -22,6 +22,7 @@ import '../shared/widgets/wallet_plate.dart';
 import '../features/wallet_picker/wallet_flags.dart';
 import '../features/vault/lock_action.dart';
 import '../features/send/payjoin_settle.dart';
+import '../features/receive/payjoin_arrival_notice.dart';
 import '../features/receive/payjoin_receiver.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
@@ -60,6 +61,11 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     _stampOpened(context.select<AppState, String?>((st) => st.activeWalletId));
+    // A payment on a payjoin link is told on whatever page is open.
+    return PayjoinArrivalNotices(child: _frame(context));
+  }
+
+  Widget _frame(BuildContext context) {
     // Phones and tablets get the header + tab bar shell.
     if (AppLayout.isMobilePlatform) {
       return MobileShell(currentPath: widget.currentPath, child: widget.child);
