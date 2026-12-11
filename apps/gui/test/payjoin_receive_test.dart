@@ -33,6 +33,7 @@ import 'package:templar_wallet/shared/widgets/live_edge.dart';
 import 'package:templar_wallet/shared/widgets/mobile_tab_bar.dart';
 import 'package:templar_wallet/shared/widgets/payjoin_mark.dart';
 import 'package:templar_wallet/shared/widgets/phase_steps.dart';
+import 'package:templar_wallet/theme/app_layout.dart';
 import 'package:templar_wallet/theme/app_scheme.dart';
 
 late MockWalletBridge _bridge;
@@ -121,6 +122,20 @@ LiveEdgeMode _codeEdge(WidgetTester t) => t
       ),
     )
     .mode;
+
+/// The layer the code and its mark come in by: the nearest fade above [of]
+/// inside the code's frame.
+Opacity _codeLayer(WidgetTester t, Finder of) => t.widget<Opacity>(
+  find
+      .ancestor(
+        of: of,
+        matching: find.descendant(
+          of: find.byType(PayjoinQr),
+          matching: find.byType(Opacity),
+        ),
+      )
+      .first,
+);
 
 Future<void> _passGate(WidgetTester t, String confirm) async {
   await _wait(t, 300);
@@ -364,8 +379,9 @@ void main() {
       await _windDown(t);
     });
 
-    testWidgets('while the link is made, its frame is empty and the accent '
-        'runs round it; then the code comes in', (t) async {
+    testWidgets('while the link is made, the frame holds its loading and '
+        'nothing else: no mark, no code, no label, no Copy; then the code '
+        'and its mark come in together', (t) async {
       _bridge.payjoinReceivePayerAfterRounds = null;
       await enable();
       await _pumpReceive(t);
@@ -374,13 +390,125 @@ void main() {
       await t.pump(const Duration(milliseconds: 100));
       expect(_window, findsOneWidget);
       expect(_linkQr, findsNothing);
+      // The mark never stands on an empty frame.
+      expect(_inWindow(find.byType(PayjoinMark)), findsNothing);
+      expect(_inWindow(find.text('Payjoin link')), findsNothing);
+      expect(_inWindow(find.text('Copy')), findsNothing);
+      // "Cancel link" keeps its place but is not there to press.
+      expect(_inWindow(find.text('Cancel link')).hitTestable(), findsNothing);
       expect(_codeEdge(t), LiveEdgeMode.working);
       expect(_rich('Making the payjoin link…'), findsWidgets);
+      // What the link is made to ask for is already said.
+      expect(_inWindow(find.text('Amount')), findsOneWidget);
       expect(t.widget<SecondaryButton>(_use).isLoading, isTrue);
+
+      // The link: on its first frame the code and the mark are there
+      // together, in one layer that has just begun to come in.
+      for (var i = 0; i < 40 && _linkQr.evaluate().isEmpty; i++) {
+        await t.pump(const Duration(milliseconds: 20));
+      }
+      expect(_linkQr, findsOneWidget);
+      expect(_inWindow(find.byType(PayjoinMark)), findsOneWidget);
+      final layer = _codeLayer(t, _linkQr);
+      expect(_codeLayer(t, _inWindow(find.byType(PayjoinMark))), same(layer));
+      expect(layer.opacity, lessThan(1));
       await _wait(t, 1000);
+      expect(_codeLayer(t, _linkQr).opacity, 1);
       expect(_codeEdge(t), LiveEdgeMode.off);
       expect(_payload(t, _linkQr), contains('pj='));
+      expect(_inWindow(find.text('Payjoin link')), findsOneWidget);
+      expect(_inWindow(find.text('Copy')).hitTestable(), findsOneWidget);
+      expect(_inWindow(find.text('Cancel link')).hitTestable(), findsOneWidget);
       expect(t.widget<SecondaryButton>(_use).isLoading, isFalse);
+      await _windDown(t);
+    });
+
+    testWidgets('nothing moves when the link comes: the window is as tall '
+        'while it is made as once it is there', (t) async {
+      _bridge.payjoinReceivePayerAfterRounds = null;
+      await enable();
+      await _pumpReceive(t);
+      await t.tap(find.text('Request an amount'));
+      await _wait(t, 300);
+      await t.enterText(find.byType(TextField).first, '0.0004');
+      await t.enterText(find.byType(TextField).last, 'Rent');
+      await _wait(t, 100);
+      await t.tap(_use);
+      await _passGate(t, 'Make link');
+      await t.pump(const Duration(milliseconds: 100));
+      expect(_linkQr, findsNothing);
+      final making = t.getSize(_window);
+      await _wait(t, 1000);
+      expect(_linkQr, findsOneWidget);
+      expect(t.getSize(_window), making);
+      await _windDown(t);
+    });
+
+    testWidgets('on a phone too: the link and its two buttons come into a '
+        'place kept for them', (t) async {
+      AppLayout.debugMobileOverride = true;
+      addTearDown(() => AppLayout.debugMobileOverride = null);
+      _bridge.payjoinReceivePayerAfterRounds = null;
+      await enable();
+      await _pumpReceive(t);
+      t.view.physicalSize = const Size(411, 2000);
+      await _wait(t, 300);
+      await t.tap(_use);
+      await _passGate(t, 'Make link');
+      await t.pump(const Duration(milliseconds: 100));
+      expect(_linkQr, findsNothing);
+      expect(_inWindow(find.text('Share')), findsNothing);
+      final making = t.getSize(_window);
+      await _wait(t, 1000);
+      expect(_linkQr, findsOneWidget);
+      expect(_inWindow(find.text('Share')).hitTestable(), findsOneWidget);
+      expect(t.getSize(_window), making);
+      await _windDown(t);
+    });
+
+    testWidgets('reduced motion: the states without the motion — the code, '
+        'its mark and its words are simply there', (t) async {
+      t.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      _bridge.payjoinReceivePayerAfterRounds = null;
+      await enable();
+      await _pumpReceive(t);
+      await t.tap(_use);
+      await _passGate(t, 'Make link');
+      await t.pump(const Duration(milliseconds: 100));
+      expect(_linkQr, findsNothing);
+      expect(_inWindow(find.byType(PayjoinMark)), findsNothing);
+      for (var i = 0; i < 40 && _linkQr.evaluate().isEmpty; i++) {
+        await t.pump(const Duration(milliseconds: 20));
+      }
+      expect(_linkQr, findsOneWidget);
+      expect(_codeLayer(t, _linkQr).opacity, 1);
+      expect(_codeLayer(t, _inWindow(find.byType(PayjoinMark))).opacity, 1);
+      expect(_inWindow(find.text('Copy')).hitTestable(), findsOneWidget);
+      await _windDown(t);
+    });
+
+    testWidgets('the mark is larger, on a white disc a quarter of the code '
+        'across, inside what level Q rebuilds', (t) async {
+      _bridge.payjoinReceivePayerAfterRounds = null;
+      await enable();
+      await _pumpReceive(t);
+      await _makeLink(t);
+      final side = t.getSize(_linkQr).width;
+      final mark = t.getSize(_inWindow(find.byType(PayjoinMark)));
+      expect(mark.width / side, closeTo(PayjoinQr.markShare, 0.01));
+      final disc = t.getSize(
+        find
+            .ancestor(
+              of: _inWindow(find.byType(PayjoinMark)),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      expect(disc.width / side, closeTo(PayjoinQr.discShare, 0.01));
+      expect(PayjoinQr.discShare, lessThanOrEqualTo(0.25));
+      expect(PayjoinQr.errorCorrection, QrErrorCorrectLevel.Q);
       await _windDown(t);
     });
 

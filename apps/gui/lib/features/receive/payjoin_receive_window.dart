@@ -33,6 +33,7 @@ import '../../app/app_state.dart';
 import '../../app/routes.dart';
 import '../../bridge/wallet_bridge.dart';
 import '../../services/price_service.dart';
+import '../../shared/payment_uri.dart';
 import '../../shared/widgets/app_dialog.dart';
 import '../../shared/widgets/app_password_gate.dart';
 import '../../shared/widgets/buttons.dart';
@@ -179,6 +180,12 @@ class _PayjoinReceiveWindowState extends State<PayjoinReceiveWindow> {
 
   bool _linkCopied = false;
   bool _closing = false;
+
+  /// The window's content and its "Cancel link" keep their state when the
+  /// dialog's edge starts to run round them (the edge wraps them anew):
+  /// what arrives with the link must see it arrive.
+  final GlobalKey _contentKey = GlobalKey();
+  final GlobalKey _cancelKey = GlobalKey();
 
   @override
   void initState() {
@@ -400,9 +407,16 @@ class _PayjoinReceiveWindowState extends State<PayjoinReceiveWindow> {
     final lines = session == null
         ? _makingLines(context)
         : _statusLines(context, session, view);
-    final facts = session == null ? const <Widget>[] : _facts(session, view);
+    // While it is made, what it is made to ask for: the same rows it will
+    // carry, so nothing moves when it comes.
+    final facts = session != null
+        ? _facts(session, view)
+        : view.face == _Face.making
+        ? _asked(widget.amountSats, widget.label)
+        : const <Widget>[];
 
     final content = Column(
+      key: _contentKey,
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -464,8 +478,11 @@ class _PayjoinReceiveWindowState extends State<PayjoinReceiveWindow> {
     );
   }
 
-  /// The QR, the whole link and Copy — or, while there is no link, the
-  /// code's empty frame and why.
+  /// The QR, the whole link and Copy. While the link is made, the code's
+  /// frame carries its loading and nothing else is drawn: no label, no
+  /// Copy, nothing to copy — their place is kept, so nothing moves when
+  /// they come in after the code. Once there is no link (making it failed,
+  /// or it closed), the frame and why.
   Widget _linkFace(
     BuildContext context,
     PayjoinReceiveSession? session,
@@ -475,6 +492,7 @@ class _PayjoinReceiveWindowState extends State<PayjoinReceiveWindow> {
     final s = AppScheme.of(context);
     final uri = session != null && session.uri.isNotEmpty ? session.uri : null;
     final live = view.face == _Face.link || view.face == _Face.payment;
+    final link = live ? uri : null;
     final side = phone
         ? math.min(
             AppLayout.qrSide(context, max: PayjoinReceiveWindow.qrSidePhone),
@@ -482,39 +500,83 @@ class _PayjoinReceiveWindowState extends State<PayjoinReceiveWindow> {
           )
         : PayjoinReceiveWindow.qrSideDesktop;
     final qr = PayjoinQr(
-      uri: live ? uri : null,
+      uri: link,
       side: side,
       making: view.face == _Face.making,
     );
 
     final Widget words;
-    if (live && uri != null) {
-      words = SelectableText.rich(
-        payjoinLinkSpans(uri, session!.address, s),
-        style: AppTypography.monoSmall,
+    if (link != null) {
+      final copy = SecondaryButton(
+        label: _linkCopied ? 'Copied' : 'Copy',
+        icon: _linkCopied ? Icons.check_outlined : Icons.copy_outlined,
+        isFullWidth: phone,
+        onPressed: () => _copyLink(link),
       );
-    } else {
-      // While it is made, the line under the stage says so.
-      words = switch (view.face) {
-        _Face.making => const SizedBox.shrink(),
-        _ => Text(
-          view.face == _Face.failed
-              ? 'No link was made'
-              : 'This link is closed',
-          style: AppTypography.caption.copyWith(color: s.inkSecondary),
+      words = _LinkWords(
+        eyebrow: Text(
+          'Payjoin link',
+          style: AppTypography.eyebrow.copyWith(color: s.inkSecondary),
         ),
-      };
+        link: SelectableText.rich(
+          payjoinLinkSpans(link, session!.address, s),
+          style: AppTypography.monoSmall,
+        ),
+        actions: phone
+            ? Row(
+                children: [
+                  Expanded(child: copy),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: SecondaryButton(
+                      label: 'Share',
+                      icon: Icons.share_outlined,
+                      isFullWidth: true,
+                      onPressed: () => _shareLink(link),
+                    ),
+                  ),
+                ],
+              )
+            : copy,
+      );
+    } else if (view.face == _Face.making) {
+      // The line under the stage says it is being made.
+      words = const SizedBox.shrink();
+    } else {
+      words = Text(
+        view.face == _Face.failed ? 'No link was made' : 'This link is closed',
+        style: AppTypography.caption.copyWith(color: s.inkSecondary),
+      );
     }
-    final copy = SecondaryButton(
-      label: _linkCopied ? 'Copied' : 'Copy',
-      icon: _linkCopied ? Icons.check_outlined : Icons.copy_outlined,
-      isFullWidth: phone,
-      onPressed: live && uri != null ? () => _copyLink(uri) : null,
+
+    // The words come in a beat after the code, rising a little; their
+    // place is held while the link is made, the size of a link like the
+    // one being asked for.
+    // Both are laid out: the stack is as tall as the longer of the two.
+    final arriving = Stack(
+      children: [
+        _LinkWords.reserve(
+          phone: phone,
+          template: payjoinLinkTemplate(widget.amountSats, widget.label),
+        ),
+        _Arrival(
+          shown: link != null,
+          builder: (context, t) {
+            final k = AppMotion.settle.transform(
+              const Interval(0.28, 1).transform(t),
+            );
+            return Opacity(
+              opacity: k,
+              child: Transform.translate(
+                offset: Offset(0, AppSpacing.sm * (1 - k)),
+                child: words,
+              ),
+            );
+          },
+        ),
+      ],
     );
-    final eyebrow = Text(
-      'Payjoin link',
-      style: AppTypography.eyebrow.copyWith(color: s.inkSecondary),
-    );
+    final below = link == null && view.face != _Face.making ? words : arriving;
 
     if (phone) {
       return Column(
@@ -523,24 +585,7 @@ class _PayjoinReceiveWindowState extends State<PayjoinReceiveWindow> {
         children: [
           Center(child: qr),
           const SizedBox(height: AppSpacing.lg),
-          eyebrow,
-          const SizedBox(height: AppSpacing.sm),
-          words,
-          const SizedBox(height: AppSpacing.md),
-          Row(
-            children: [
-              Expanded(child: copy),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: SecondaryButton(
-                  label: 'Share',
-                  icon: Icons.share_outlined,
-                  isFullWidth: true,
-                  onPressed: live && uri != null ? () => _shareLink(uri) : null,
-                ),
-              ),
-            ],
-          ),
+          below,
         ],
       );
     }
@@ -549,19 +594,7 @@ class _PayjoinReceiveWindowState extends State<PayjoinReceiveWindow> {
       children: [
         qr,
         const SizedBox(width: AppSpacing.xl),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              eyebrow,
-              const SizedBox(height: AppSpacing.sm),
-              words,
-              const SizedBox(height: AppSpacing.md),
-              copy,
-            ],
-          ),
-        ),
+        Expanded(child: below),
       ],
     );
   }
@@ -760,11 +793,18 @@ class _PayjoinReceiveWindowState extends State<PayjoinReceiveWindow> {
           KvRow(label: 'Received', value: _coin(received), labelWidth: width),
       ];
     }
-    final note = session.label?.trim() ?? '';
+    return _asked(session.amountSats, session.label);
+  }
+
+  /// What a link asks for: the amount, and the note when there is one.
+  List<Widget> _asked(int? amountSats, String? label) {
+    // A row too long for a phone stacks its value under its label.
+    const width = 120.0;
+    final note = label?.trim() ?? '';
     return [
       KvRow(
         label: 'Amount',
-        value: session.amountSats == null ? 'Any' : _coin(session.amountSats!),
+        value: amountSats == null ? 'Any' : _coin(amountSats),
         labelWidth: width,
       ),
       if (note.isNotEmpty) KvRow(label: 'Note', value: note, labelWidth: width),
@@ -786,8 +826,31 @@ class _PayjoinReceiveWindowState extends State<PayjoinReceiveWindow> {
       isFullWidth: phone,
       onPressed: _close,
     );
+    // "Cancel link" comes in with the link, where its place was kept.
+    Widget cancel(PayjoinReceiveSession? s) => _Arrival(
+      key: _cancelKey,
+      shown: s != null,
+      builder: (context, t) => IgnorePointer(
+        ignoring: s == null,
+        child: ExcludeSemantics(
+          excluding: s == null,
+          child: Opacity(
+            opacity: AppMotion.settle.transform(
+              const Interval(0.28, 1).transform(t),
+            ),
+            child: GhostButton(
+              label: 'Cancel link',
+              isFullWidth: phone,
+              onPressed: s == null ? null : () => _cancel(s),
+            ),
+          ),
+        ),
+      ),
+    );
     if (session == null) {
-      return [if (_makeError != null) close else hide(false)];
+      return [
+        if (_makeError != null) close else ...[cancel(null), hide(false)],
+      ];
     }
     if (!session.state.isOpen && !view.plain) {
       final txid = session.txid;
@@ -807,14 +870,7 @@ class _PayjoinReceiveWindowState extends State<PayjoinReceiveWindow> {
     if (view.plain || _cancelling || _updating) return [hide(false)];
     switch (session.state) {
       case PayjoinReceiveState.waiting:
-        return [
-          GhostButton(
-            label: 'Cancel link',
-            isFullWidth: phone,
-            onPressed: () => _cancel(session),
-          ),
-          hide(false),
-        ];
+        return [cancel(session), hide(false)];
       case PayjoinReceiveState.requestReady when !view.authorised:
         return [
           hide(true),
@@ -1225,15 +1281,25 @@ Widget? payjoinReceivePicture(
 
 /// A payjoin link as a QR code, the Payjoin mark in its centre.
 ///
-/// The mark sits on a white disc just larger than itself, so no module
+/// The mark sits on a white disc a little larger than itself, so no module
 /// touches it and no plate shows on the code's white. The disc covers
-/// [discShare] of the side across (about 2 % of the code's area), which
-/// error correction level Q (a quarter of the code words) rebuilds with room
-/// to spare. With no [uri] the frame is empty and the mark faded: the link
-/// is being made ([making]: a stroke in the wallet's accent runs round the
-/// frame) or is no longer open. The code comes in with a short fade and
-/// scale; the mark stays where it is.
-class PayjoinQr extends StatelessWidget {
+/// [discShare] of the side across — about 5 % of the code's area. Counting
+/// every code word a module it so much as grazes belongs to, it spoils at
+/// most 6 in any block of the codes a payjoin link makes (versions 13 to
+/// 18), where error correction level Q rebuilds 10 to 15 per block.
+///
+/// The code and its mark are one thing: there is never a mark without a
+/// code. While the link is made ([making]) the frame is the well's own tone
+/// and holds the code's loading — a field of dots, a soft ring of them
+/// brightening outward from the centre, again and again, like the code
+/// growing from where its mark will be — with a stroke in the wallet's
+/// accent running round it. When the link is there the frame turns to the
+/// code's white, the field and the stroke fade, and the code comes in with
+/// its mark in one motion (a fade and a slight scale). Without a link and
+/// not being made (making it failed, or it closed) the frame is empty.
+/// Under reduced motion the field stands still and the code is simply
+/// there.
+class PayjoinQr extends StatefulWidget {
   const PayjoinQr({
     super.key,
     required this.uri,
@@ -1246,80 +1312,416 @@ class PayjoinQr extends StatelessWidget {
   final bool making;
 
   /// The disc's diameter over the code's side.
-  static const double discShare = 0.165;
+  static const double discShare = 0.25;
 
   /// The mark's side over the code's side: inside the disc, with a margin.
-  static const double markShare = 0.14;
+  static const double markShare = 0.21;
 
   static const int errorCorrection = QrErrorCorrectLevel.Q;
 
+  /// One ring of the loading field, from the centre to the corners.
+  static const Duration ripple = Duration(milliseconds: 2400);
+
+  /// The dots of the loading field across.
+  static const int fieldCells = 25;
+
   @override
-  Widget build(BuildContext context) {
-    final data = uri;
-    // Keyed by its payload, like Receive's code: a new link is a new code,
-    // and a test reads back what a camera would.
-    final Widget code = data == null
-        ? SizedBox.square(key: const ValueKey<String>(''), dimension: side)
-        : QrImageView(
-            key: ValueKey<String>(data),
-            data: data,
-            version: QrVersions.auto,
-            errorCorrectionLevel: errorCorrection,
-            size: side,
-            padding: EdgeInsets.zero,
-            semanticsLabel: 'Payjoin link QR code',
-          );
-    final tile = Container(
-      padding: const EdgeInsets.all(AppSpacing.lg),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-      ),
-      child: SizedBox.square(
-        dimension: side,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            AnimatedSwitcher(
-              duration: AppMotion.of(context, AppMotion.emphasized),
-              switchInCurve: AppMotion.enter,
-              switchOutCurve: AppMotion.exit,
-              transitionBuilder: (child, animation) => FadeTransition(
-                opacity: animation,
-                child: ScaleTransition(
-                  scale: Tween<double>(begin: 0.92, end: 1).animate(animation),
-                  child: child,
-                ),
-              ),
-              child: code,
-            ),
-            AnimatedOpacity(
-              opacity: data == null ? 0.3 : 1,
-              duration: AppMotion.of(context, AppMotion.standard),
-              curve: AppMotion.settle,
-              child: Container(
-                width: side * discShare,
-                height: side * discShare,
-                alignment: Alignment.center,
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                ),
-                child: PayjoinMark(size: side * markShare),
-              ),
-            ),
-          ],
-        ),
-      ),
+  State<PayjoinQr> createState() => _PayjoinQrState();
+}
+
+class _PayjoinQrState extends State<PayjoinQr>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _arrive = AnimationController(
+    vsync: this,
+    duration: AppMotion.grand,
+    value: widget.uri == null ? 0 : 1,
+  );
+
+  /// The link came while it was being made: the field and the stroke fade
+  /// as the code comes in (a link already there when the window opened has
+  /// nothing to give way to).
+  bool _fromMaking = false;
+
+  /// The code last drawn, kept while it fades out (the link closed).
+  String? _last;
+
+  @override
+  void initState() {
+    super.initState();
+    _last = widget.uri;
+  }
+
+  @override
+  void didUpdateWidget(PayjoinQr old) {
+    super.didUpdateWidget(old);
+    final uri = widget.uri;
+    if (uri != null) _last = uri;
+    if ((old.uri == null) == (uri == null)) return;
+    final reduced = AppMotion.reduced(context);
+    if (uri != null) {
+      _fromMaking = old.making;
+      if (reduced) {
+        _arrive.value = 1;
+      } else {
+        _arrive.forward(from: 0);
+      }
+    } else {
+      _fromMaking = false;
+      if (reduced) {
+        _arrive.value = 0;
+      } else {
+        _arrive.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _arrive.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _arrive,
+    builder: (context, _) => _build(context, _arrive.value),
+  );
+
+  Widget _build(BuildContext context, double t) {
+    final s = AppScheme.of(context);
+    final side = widget.side;
+    const pad = AppSpacing.lg;
+    final outer = side + 2 * pad;
+    // The code over the first 360 ms of the arrival; the field gives way
+    // over its first 200.
+    final code = AppMotion.settle.transform(
+      const Interval(0, 0.72).transform(t),
     );
-    return LiveEdge(
-      mode: making ? LiveEdgeMode.working : LiveEdgeMode.off,
-      color: AppScheme.of(context).accent,
-      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-      width: 2,
-      child: tile,
+    final field = widget.making
+        ? 1.0
+        : _fromMaking
+        ? 1 - AppMotion.settle.transform(const Interval(0, 0.4).transform(t))
+        : 0.0;
+    final data = widget.uri ?? (t > 0 ? _last : null);
+    final radius = BorderRadius.circular(AppSpacing.radiusMd);
+
+    final Widget? drawn = data == null
+        ? null
+        : SizedBox.square(
+            dimension: side,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                // A new link (the request changed) is a new code: it
+                // crosses over the old one, under the same mark.
+                AnimatedSwitcher(
+                  duration: AppMotion.of(context, AppMotion.emphasized),
+                  switchInCurve: AppMotion.enter,
+                  switchOutCurve: AppMotion.exit,
+                  child: QrImageView(
+                    // Keyed by its payload, like Receive's code: a test
+                    // reads back what a camera would.
+                    key: ValueKey<String>(data),
+                    data: data,
+                    version: QrVersions.auto,
+                    errorCorrectionLevel: PayjoinQr.errorCorrection,
+                    size: side,
+                    padding: EdgeInsets.zero,
+                    semanticsLabel: 'Payjoin link QR code',
+                  ),
+                ),
+                Container(
+                  width: side * PayjoinQr.discShare,
+                  height: side * PayjoinQr.discShare,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                  ),
+                  child: PayjoinMark(size: side * PayjoinQr.markShare),
+                ),
+              ],
+            ),
+          );
+
+    return SizedBox.square(
+      dimension: outer,
+      child: Stack(
+        children: [
+          // The frame: the well's tone while there is no code, the code's
+          // white under it.
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Color.lerp(s.well, Colors.white, code),
+                borderRadius: radius,
+                border: Border.all(
+                  color: Color.lerp(s.edge, s.edge.withValues(alpha: 0), code)!,
+                ),
+              ),
+            ),
+          ),
+          if (field > 0)
+            Positioned.fill(
+              child: Padding(
+                padding: const EdgeInsets.all(pad),
+                child: Opacity(
+                  opacity: field,
+                  child: _LoadingField(running: field > 0),
+                ),
+              ),
+            ),
+          if (drawn != null)
+            Positioned.fill(
+              child: Padding(
+                padding: const EdgeInsets.all(pad),
+                child: Opacity(
+                  opacity: code,
+                  child: Transform.scale(
+                    scale: 0.96 + 0.04 * code,
+                    child: drawn,
+                  ),
+                ),
+              ),
+            ),
+          // The stroke of the wallet's accent while the link is made; it
+          // fades with the field.
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: field,
+                child: LiveEdge(
+                  mode: field > 0 ? LiveEdgeMode.working : LiveEdgeMode.off,
+                  color: s.accent,
+                  borderRadius: radius,
+                  width: 2,
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
+}
+
+/// The code's loading: a square field of dots in the ink, faint, where the
+/// code will stand. A soft ring of them brightens and swells a little as it
+/// travels from the centre to the corners, once every [PayjoinQr.ripple],
+/// each dot a touch early or late so the ring is never quite a circle.
+/// Live — the link is being made — so it loops while it lasts; under
+/// reduced motion it is the still field.
+class _LoadingField extends StatefulWidget {
+  const _LoadingField({required this.running});
+
+  final bool running;
+
+  @override
+  State<_LoadingField> createState() => _LoadingFieldState();
+}
+
+class _LoadingFieldState extends State<_LoadingField>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ripple = AnimationController(
+    vsync: this,
+    duration: PayjoinQr.ripple,
+  );
+  bool _still = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _still = AppMotion.reduced(context);
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_LoadingField old) {
+    super.didUpdateWidget(old);
+    _sync();
+  }
+
+  void _sync() {
+    if (_still || !widget.running) {
+      _ripple.stop();
+    } else if (!_ripple.isAnimating) {
+      _ripple.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ripple.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: CustomPaint(
+      painter: _FieldPainter(
+        ripple: _ripple,
+        ink: AppScheme.of(context).ink,
+        still: _still,
+      ),
+      child: const SizedBox.expand(),
+    ),
+  );
+}
+
+class _FieldPainter extends CustomPainter {
+  _FieldPainter({required this.ripple, required this.ink, required this.still})
+    : super(repaint: ripple);
+
+  final Animation<double> ripple;
+  final Color ink;
+  final bool still;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const n = PayjoinQr.fieldCells;
+    final pitch = size.shortestSide / n;
+    final dot = pitch * 0.15;
+    const mid = (n - 1) / 2;
+    final far = math.sqrt2 * mid;
+    final pen = Paint()..isAntiAlias = true;
+    for (var y = 0; y < n; y++) {
+      for (var x = 0; x < n; x++) {
+        final d =
+            math.sqrt((x - mid) * (x - mid) + (y - mid) * (y - mid)) / far;
+        // Each dot's own small offset: the same dot, the same offset.
+        final h = ((x * 73856093) ^ (y * 19349663)) & 0xffff;
+        final jitter = h / 0xffff;
+        var k = 0.0;
+        if (!still) {
+          final p = (ripple.value - 0.85 * d - 0.08 * jitter) % 1.0;
+          final c = 0.5 + 0.5 * math.cos(2 * math.pi * p);
+          // A narrow ring, softer as it nears the corners.
+          k = c * c * c * c * (1 - 0.45 * d);
+        }
+        pen.color = ink.withValues(alpha: 0.1 + 0.05 * jitter + 0.34 * k);
+        canvas.drawCircle(
+          Offset((x + 0.5) * pitch, (y + 0.5) * pitch),
+          dot * (0.85 + 0.55 * k),
+          pen,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_FieldPainter old) =>
+      old.ink != ink || old.still != still || old.ripple != ripple;
+}
+
+/// What comes with the link: driven from 0 while there is none to 1 once it
+/// is there, over [AppMotion.grand], so the pieces can follow one another
+/// inside it. Built at 1 when the link is already there (a window opened on
+/// it): nothing arrives. Under reduced motion it jumps.
+class _Arrival extends StatefulWidget {
+  const _Arrival({super.key, required this.shown, required this.builder});
+
+  final bool shown;
+  final Widget Function(BuildContext context, double t) builder;
+
+  @override
+  State<_Arrival> createState() => _ArrivalState();
+}
+
+class _ArrivalState extends State<_Arrival>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _t = AnimationController(
+    vsync: this,
+    duration: AppMotion.grand,
+    value: widget.shown ? 1 : 0,
+  );
+
+  @override
+  void didUpdateWidget(_Arrival old) {
+    super.didUpdateWidget(old);
+    if (old.shown == widget.shown) return;
+    final target = widget.shown ? 1.0 : 0.0;
+    if (AppMotion.reduced(context)) {
+      _t.value = target;
+    } else if (widget.shown) {
+      _t.forward(from: 0);
+    } else {
+      _t.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _t.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _t,
+    builder: (context, _) => widget.builder(context, _t.value),
+  );
+}
+
+/// The link's words beside (under, on a phone) its code: "Payjoin link",
+/// the whole link, Copy (and Share on a phone).
+class _LinkWords extends StatelessWidget {
+  const _LinkWords({
+    required this.eyebrow,
+    required this.link,
+    required this.actions,
+  });
+
+  /// The same block, invisible, holding the place of a link like
+  /// [template] while the real one is made.
+  static Widget reserve({required bool phone, required String template}) =>
+      Visibility(
+        visible: false,
+        maintainSize: true,
+        maintainAnimation: true,
+        maintainState: true,
+        child: _LinkWords(
+          eyebrow: Text(' ', style: AppTypography.eyebrow),
+          link: Text(template, style: AppTypography.monoSmall),
+          actions: SecondaryButton(
+            label: ' ',
+            isFullWidth: phone,
+            onPressed: null,
+          ),
+        ),
+      );
+
+  final Widget eyebrow;
+  final Widget link;
+  final Widget actions;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      eyebrow,
+      const SizedBox(height: AppSpacing.sm),
+      link,
+      const SizedBox(height: AppSpacing.md),
+      Align(alignment: AlignmentDirectional.centerStart, child: actions),
+    ],
+  );
+}
+
+/// A stand-in as long as the payjoin link the engine makes for this
+/// request: a testnet address, the amount and note, and a v2 `pj=` (its
+/// directory, mailbox, expiry and keys). Never shown, never copied: it
+/// only measures.
+String payjoinLinkTemplate(int? amountSats, String label) {
+  final base = PaymentUri.build(
+    address: 'tb1q${'q' * 38}',
+    asset: 'BTC',
+    amountSats: amountSats,
+    label: label,
+  );
+  return '$base${base.contains('?') ? '&' : '?'}pjos=0&pj=HTTPS://PAYJO.IN/'
+      '${'X' * 13}%23EX1${'X' * 7}-OH1${'X' * 54}-RK1${'X' * 54}';
 }
 
 /// [link] as spans: the [address] in it (found whatever its case — a
