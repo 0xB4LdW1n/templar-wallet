@@ -349,14 +349,35 @@ Desktop metrics; the phone's follow below.
 - **Code box** (`CodeBox`, `CopyRow`, `DataWell`) — a `well` with a hairline,
   radius 8, `mono` in `ink`; copy and QR are icon buttons at its edge. Copy
   turns into a check for a moment.
-  A payjoin link on Receive is shown whole in `monoSmall`: the address in
-  it in `ink`, the rest in `inkSecondary`; its QR (correction level Q)
-  wears the Payjoin mark on a white disc just larger than the mark (no
-  plate shows on the code's white), and turning payjoin on or off swaps
-  the code with a fade and a slight scale. While the link is being made
-  the code fades back and the working edge runs round its square.
   Activity flags a payjoin, sent or received, with the mark and the word
   in the accent.
+- **Payjoin window** (`PayjoinReceiveWindow`) — "Use Payjoin" on Bitcoin
+  Receive (shown once Payjoin receive is on in Settings › Advanced, or
+  while a link of the wallet is still out) asks the password once and
+  opens the link's own window, a sheet on a phone. Its stage is one
+  rectangle, a `well` with a hairline, radius 12. While the link waits it
+  holds the QR (correction level Q; the Payjoin mark on a white disc just
+  larger than the mark, no plate on the code's white), the whole link in
+  `monoSmall` — the address in it in `ink`, the rest in `inkSecondary` —
+  and Copy (Share too on a phone). While the link is made the code's frame
+  is empty and the working edge runs round it; the code comes in with a
+  fade and a slight scale. Once the payer pays, the code fades and shrinks
+  a little and the same rectangle shows the payment going through: the
+  steps (`PhaseSteps`), a seal stamped for each signature — yours on the
+  coin added, the payer's when they sign again — and the payjoin drawn to
+  scale (`TxFlowDiagram`, compact, both columns even on a phone), the
+  place of your coin dashed until it is added; then the rectangle folds to
+  its new height. Under it, where the session stands in one line, what the
+  link asks for and how long it lives. Receive's own QR, Copy and Share
+  stay on the address or the request. "Hide" keeps the link out: the
+  button breathes in `pending` with one line under it and opens the same
+  window again, without the password. "Cancel link" while nobody paid;
+  after, receiving the payment the normal way is asked first.
+  A payment that lands while its window is not open is told once on
+  whatever page is open: a notice at the foot of the page — the mark,
+  "Received with Payjoin", the figure (masked like every holding), "View"
+  to its row in Activity — gone by itself after a few seconds. Inside the
+  app only, never a system notification.
 
 ## Navigation
 
@@ -500,14 +521,19 @@ about a multisig and nothing has been signed, the mark is the key ring
   outline painted over its own border, never around it. Three states.
   *Breathing* — it waits on the network: the row of a pending transaction
   or operation in Activity, in `pending` orange, swelling and fading
-  slowly. *Working* — the app is doing something to it now: a stroke runs
-  round the dialog while a transaction is signed, answered or broadcast
-  and round the flow on Send's review while it is sent (in the accent, the
+  slowly; also "Use Payjoin" while its link is out. *Working* — the app
+  is doing something to it now: a stroke runs round the dialog while a
+  transaction is signed, answered or broadcast, or while a payjoin waits
+  for the other side (the payer of a link, the receiver of a payment), and
+  round the flow on Send's review while it is sent (in the accent, the
   colour chosen in Settings), round a coin that is on its way (in the
   secondary ink). *Done* — it landed: the outline draws itself closed, in
   `success`, once, and stays — the signed transaction's dialog, the "Sent"
-  receipt. Green only once it landed.
-- Animate colour, opacity and transform. Never width, height or position.
+  receipt, the payment received on a payjoin link. Green only once it
+  landed.
+- Animate colour, opacity and transform. Never width, height or position
+  — except a panel folding open or shut (an expander, the payjoin stage
+  once its code is gone), which settles to its new height.
 - Small rewards, each tied to something true: the chart draws itself and
   lands a dot on "now"; a copy turns into a green check; the seal stamps
   and the dialog's edge closes in green when a signature lands; amounts
