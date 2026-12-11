@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../theme/app_colors.dart';
 import '../../theme/app_motion.dart';
 import '../../theme/app_scheme.dart';
 import '../../theme/app_spacing.dart';
@@ -32,6 +33,7 @@ class _Button extends StatefulWidget {
     this.dense = false,
     this.isLoading = false,
     this.large = false,
+    this.tint,
   });
 
   final _Voice voice;
@@ -57,6 +59,9 @@ class _Button extends StatefulWidget {
   /// wallet) — 48 tall, radius 12, a 16 px label. A phone button is already
   /// that size and ignores it.
   final bool large;
+
+  /// Primary only: the fill, in place of the accent.
+  final Color? tint;
 
   @override
   State<_Button> createState() => _ButtonState();
@@ -98,9 +103,12 @@ class _ButtonState extends State<_Button> {
     final Color glyphInk;
     switch (widget.voice) {
       case _Voice.primary:
-        fill = enabled ? layered(s.accent, s.onAccent) : s.panelInset;
+        final tint = widget.tint;
+        final base = tint ?? s.accent;
+        final on = tint == null ? s.onAccent : AppColors.inkOn(tint);
+        fill = enabled ? layered(base, on) : s.panelInset;
         edge = Colors.transparent;
-        ink = enabled ? s.onAccent : s.inkFaint;
+        ink = enabled ? on : s.inkFaint;
         glyphInk = ink;
       case _Voice.secondary:
         fill = enabled ? layered(s.panelInset, s.ink) : Colors.transparent;
@@ -247,6 +255,7 @@ class PrimaryButton extends StatelessWidget {
     this.isLoading = false,
     this.isFullWidth = false,
     this.large = false,
+    this.tint,
   });
 
   final String label;
@@ -258,6 +267,11 @@ class PrimaryButton extends StatelessWidget {
   /// Desktop only — the screen's lead pair: 48 tall, a 16 px label.
   final bool large;
 
+  /// Fills the button with this colour in place of the accent. One use: the
+  /// entry screen's "Open" wears the colour of the wallet it opens, which
+  /// is the accent the app takes once that wallet is open.
+  final Color? tint;
+
   @override
   Widget build(BuildContext context) => _Button(
     voice: _Voice.primary,
@@ -267,6 +281,7 @@ class PrimaryButton extends StatelessWidget {
     isLoading: isLoading,
     isFullWidth: isFullWidth,
     large: large,
+    tint: tint,
   );
 }
 

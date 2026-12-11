@@ -17,9 +17,13 @@ abstract final class AppColors {
 
   /// Ink that reads on a fill of the current accent: white on the brand
   /// crimson, near-black on a pale accent a wallet may have been given.
-  static Color get onAccent => _accent.computeLuminance() > 0.42
-      ? const Color(0xFF16171A)
-      : Colors.white;
+  static Color get onAccent => inkOn(_accent);
+
+  /// Ink that reads on a fill of [fill]: white on a deep colour, near-black
+  /// on a pale one. The rule [onAccent] follows, for a fill that is a
+  /// wallet's colour before that wallet is the one open.
+  static Color inkOn(Color fill) =>
+      fill.computeLuminance() > 0.42 ? const Color(0xFF16171A) : Colors.white;
 
   /// Re-tint the whole app. Pass null to fall back to the brand default.
   static void applyAccent(Color? c) {
