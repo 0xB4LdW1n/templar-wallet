@@ -14,6 +14,7 @@
 // `integration_test/screenshots_test.dart` stays the source of the manuals'
 // pictures: it drives the real desktop runner.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -25,6 +26,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:templar_wallet/app/app_state.dart';
 import 'package:templar_wallet/app/router.dart';
@@ -32,6 +34,10 @@ import 'package:templar_wallet/app/routes.dart';
 import 'package:templar_wallet/bridge/bridge_provider.dart';
 import 'package:templar_wallet/bridge/mock_wallet_bridge.dart';
 import 'package:templar_wallet/features/create_wallet/models/new_wallet_draft.dart';
+import 'package:templar_wallet/features/receive/payjoin_receive_window.dart';
+import 'package:templar_wallet/features/receive/payjoin_receiver.dart';
+import 'package:templar_wallet/features/receive/receive_screen.dart';
+import 'package:templar_wallet/features/send/models/payjoin.dart';
 import 'package:templar_wallet/main.dart';
 import 'package:templar_wallet/services/fee_bump_store.dart';
 import 'package:templar_wallet/services/issued_asset_store.dart';
@@ -386,6 +392,65 @@ void main() {
       }
       await _go(tester, AppRoutes.receiveAddresses, ms: 1400);
       await _shot(tester, 'receive-addresses');
+    }
+
+    if (_want('payjoin-receive')) {
+      // "Receive with Payjoin": the link being made (the code's loading,
+      // two moments of it), the code and its mark arriving, the link ready.
+      // The window is opened on a link held back, so the loading lasts as
+      // long as the shots need; then the mock makes it, with a long note
+      // so the code is as dense as a real v2 link's. Its link is printed,
+      // so a decoder can be checked against the shot.
+      final mock = walletBridge as MockWalletBridge;
+      final payer = mock.payjoinReceivePayerAfterRounds;
+      mock.payjoinReceivePayerAfterRounds = null;
+      await tester.runAsync(() => appState.setPayjoinReceiveEnabled(true));
+      await _go(tester, AppRoutes.receive, ms: 1600);
+      const amount = 40000;
+      const note = 'December rent, flat 4B, Via Roma 12 Milano';
+      final held = Completer<PayjoinReceiveSession>();
+      final context = tester.element(find.byType(ReceiveScreen));
+      unawaited(
+        showPayjoinReceiveWindow(
+          context,
+          bridge: walletBridge,
+          walletId: appState.activeWalletId!,
+          making: held.future,
+          amountSats: amount,
+          label: note,
+        ),
+      );
+      await _wait(tester, 900);
+      await _shot(tester, 'payjoin-1-making', settle: 0);
+      await _wait(tester, 800);
+      await _shot(tester, 'payjoin-2-making-later', settle: 0);
+      final made = PayjoinReceiver.instance.start(
+        bridge: walletBridge,
+        app: appState,
+        walletId: appState.activeWalletId!,
+        amountSats: amount,
+        label: note,
+      );
+      held.complete(made);
+      final codes = find.descendant(
+        of: find.byType(PayjoinQr),
+        matching: find.byType(QrImageView),
+      );
+      for (var i = 0; i < 40 && codes.evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      // A third of the way into the code's arrival (its curve is fast).
+      await tester.pump(const Duration(milliseconds: 40));
+      await _shot(tester, 'payjoin-3-arriving', settle: 0);
+      await _shot(tester, 'payjoin-4-link');
+      final link = PayjoinReceiver.instance
+          .sessionsOf(appState.activeWalletId!)
+          .first
+          .uri;
+      debugPrint('PAYJOIN LINK (${link.length}) $link');
+      await _tapText(tester, 'Cancel link', ms: 1200, last: true);
+      mock.payjoinReceivePayerAfterRounds = payer;
+      await tester.runAsync(() => appState.setPayjoinReceiveEnabled(false));
     }
 
     if (_want('send')) {
