@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+
 import 'wallet_bridge.dart';
 import '../shared/payment_uri.dart';
 import '../features/create_wallet/models/hw_device.dart';
@@ -314,6 +316,12 @@ class MockWalletBridge implements WalletBridge {
     ];
   }
 
+  /// Test seam: transactions listed before the mock's own, so a test or the
+  /// tour can show a payment at a given depth and then confirm it under a
+  /// sync. Empty (the default) lists the mock's activity as always.
+  @visibleForTesting
+  List<Transaction> debugExtraActivity = const [];
+
   @override
   Future<List<Transaction>> listActivity(
     String walletId, {
@@ -322,6 +330,7 @@ class MockWalletBridge implements WalletBridge {
   }) async {
     await Future.delayed(const Duration(milliseconds: 400));
     return [
+      ...debugExtraActivity,
       Transaction(
         txid:
             '9999999999999999999999999999999999999999999999999999999999999999',

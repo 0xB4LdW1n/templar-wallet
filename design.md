@@ -125,11 +125,11 @@ read it as `AppScheme.accent`, with `onAccent` for ink on top of it).
 - `success` and `warning` carry meaning only, as a 6 px dot or as the ink of
   a short status. Never a filled pill, never a tinted panel. `success` is
   also the check a copy turns into, a step that landed, the live edge
-  closed once a signature or a broadcast landed (while it runs, the edge is
-  the accent), and the circle a sync's mark closes when the sync went
-  through; `pending` — orange, apart from the
-  warning's amber — is a wait: the dot of a pending status and the
-  breathing edge of its row (see "Motion").
+  closed once a signature or a broadcast landed, or a payment confirmed
+  while the user watched (while it runs, the edge is the accent), and the
+  circle a sync's mark closes when the sync went through; `pending` —
+  orange, apart from the warning's amber — is a wait: the dot of a pending
+  status and the breathing edge of its row (see "Motion").
 - Chains own a hue for identification only — Bitcoin orange, Liquid teal —
   and it appears on the asset's glyph (`AssetLogo`, also the chain's logo
   in a `ChainSwitch`), as a 6 px dot beside a network name, as the line
@@ -623,6 +623,24 @@ seals counts them again.
   that stands after it (`standard`). A partial or failed sync does not
   close: the circle fades and its own dot — warning, danger — stands with
   its word, as before.
+- **A payment that confirms in front of the user** (Activity). When a sync
+  brings the first confirmation of a row the list was showing as pending,
+  its breathing edge closes in `success`, once, where the row stood
+  (`LiveEdge.close`, then a beat); then the row fades and rises 8 px into
+  its day group (`emphasized`) — opacity and a transform in its new place,
+  never a slide down the list, and the list's layout simply settles. Only
+  a row that was on screen as pending: opening the page, scrolling, a
+  rebuild or a row already confirmed play nothing, and it never replays.
+  The row stays tappable throughout.
+- **How deep it sits.** A transaction one to five blocks deep carries a
+  ring of six in its status dot's place (`ConfirmationArc`, 12 px): a
+  whole track in `edgeStrong`, one sixth lit in ink per confirmation the
+  engine counts, a hair between sixths. Ink, not a status colour:
+  confirmed is the normal state. The words say the same — "3
+  confirmations" on the row, "3 of 6 confirmations" in the detail, the
+  tooltip and the semantic label. From six on the ring is gone; a row with
+  no count of its own (an operation, a Liquid leg) draws none. A block
+  that lands while it is on screen draws its sixth in (`standard`).
 - **The wallet ring** (`WalletRing`, the entry screen) moves three ways,
   each for a fact. *It changes shape* when the cursor moves to another
   wallet: its arcs settle from one policy to the next (`emphasized`) while

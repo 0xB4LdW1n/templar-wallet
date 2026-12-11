@@ -226,6 +226,17 @@ any release may change anything.
 
 ### Activity
 
+- **A payment you watch confirm closes.** When a sync brings the first
+  confirmation of a payment that Activity was showing as pending, its
+  breathing orange edge draws itself closed in green, once, where the row
+  stood; then the row fades and rises into its day group. Only for a row
+  that was on screen as pending: nothing plays on opening the page, on a
+  rebuild or for rows confirmed already, and nothing under reduced motion.
+- **How deep a payment sits.** A transaction one to five blocks deep shows a
+  small ring of six in its status, one sixth lit per confirmation the engine
+  counts; from six on the ring is gone. The detail reads "3 of 6
+  confirmations" beside the same ring. Operations and Liquid legs, which
+  have no count of their own, draw none.
 - **A Liquid transaction is one row.** Sending a token listed two rows with
   one txid — the token, and "Sent 33 sats" of L-BTC that was the network fee.
   Activity now folds the rows of one transaction into one: it leads with what

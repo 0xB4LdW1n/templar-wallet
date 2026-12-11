@@ -41,8 +41,10 @@ import '../receive/payjoin_receiver.dart';
 import 'activity_details.dart';
 import 'activity_rows.dart';
 import 'activity_sources.dart';
+import 'confirmation_arc.dart';
 import 'fee_bump_dialog.dart';
 import 'fee_bump_fold.dart';
+import 'landing.dart';
 import 'liquid_leg_fold.dart';
 import 'models/activity_entry.dart';
 import 'models/fee_bump_preview.dart';
@@ -108,6 +110,23 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   /// The transaction whose detail is still owed ([HistoryScreen.openTxid]).
   late String? _openTxid = widget.openTxid;
+
+  /// The payments the user watched confirm, while their moment plays
+  /// (landing.dart).
+  late final ActivityLandings _landings = ActivityLandings(
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
+  );
+
+  /// The pending payments on screen at the last build, by txid (and the
+  /// other txid of a bump folded into one): the place each row holds in
+  /// "Pending". A sync that confirms one of these is a confirmation the
+  /// user saw; nothing else is.
+  Map<String, int> _shownPending = const {};
+
+  /// Reduced motion, as the last build read it: no landing at all.
+  bool _reduced = false;
 
   @override
   void didUpdateWidget(HistoryScreen old) {
@@ -194,6 +213,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   void dispose() {
     _appState?.removeListener(_onAppStateChanged);
     PayjoinReceiver.instance.removeListener(_onReceives);
+    _landings.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -230,10 +250,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final version = _appState?.syncVersion ?? 0;
     if (version == _lastSyncVersion || !mounted) return;
     _lastSyncVersion = version;
-    _load();
+    _load(fromSync: true);
   }
 
-  Future<void> _load() async {
+  /// Reads the timeline again. [fromSync]: a finished sync asked for it —
+  /// the only load whose confirmations count as seen (opening the page,
+  /// a retry or a fee bump play nothing).
+  Future<void> _load({bool fromSync = false}) async {
     final appState = context.read<AppState>();
     final walletId = appState.activeWalletId ?? 'wallet-1';
     final extras = _loadExtras(appState, walletId);
@@ -265,6 +288,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final merged = await _withPegLabels(walletId, bumped);
     if (mounted) {
       appState.cachedTransactions = merged;
+      if (fromSync && !_reduced) _landings.land(_landed(merged));
       setState(() {
         _txs = merged;
         _loading = false;
@@ -275,6 +299,65 @@ class _HistoryScreenState extends State<HistoryScreen> {
     await extras;
     await payjoins;
     if (mounted) _scheduleOpen();
+  }
+
+  /// The rows of [txs] the user watched confirm: on screen as pending at
+  /// the last build, confirmed now — with the place each held.
+  Map<String, int> _landed(List<Transaction> txs) {
+    final shown = _shownPending;
+    if (shown.isEmpty) return const {};
+    return {
+      for (final tx in txs)
+        if (tx.isConfirmed)
+          tx.txid: ?(shown[tx.txid] ?? shown[tx.bump?.otherTxid]),
+    };
+  }
+
+  /// While a landing row's edge closes it keeps its place in "Pending",
+  /// though it is confirmed; it moves to its day group only after.
+  List<({String label, List<ActivityEntry> entries})> _holdLanding(
+    List<({String label, List<ActivityEntry> entries})> grouped,
+  ) {
+    final closing = _landings.closing;
+    if (closing.isEmpty) return grouped;
+    final ids = {for (final c in closing) c.$1};
+    final held = <String, ActivityEntry>{};
+    final out = <({String label, List<ActivityEntry> entries})>[];
+    for (final g in grouped) {
+      final keep = <ActivityEntry>[];
+      for (final e in g.entries) {
+        if (e is PaymentEntry && !e.isPending && ids.contains(e.tx.txid)) {
+          held[e.tx.txid] = e;
+        } else {
+          keep.add(e);
+        }
+      }
+      if (keep.isNotEmpty) out.add((label: g.label, entries: keep));
+    }
+    if (held.isEmpty) return grouped;
+    final hasPending = out.isNotEmpty && out.first.label == 'Pending';
+    final pending = hasPending ? out.first.entries : <ActivityEntry>[];
+    for (final (id, slot) in closing) {
+      final e = held[id];
+      if (e != null) pending.insert(slot.clamp(0, pending.length), e);
+    }
+    if (!hasPending) out.insert(0, (label: 'Pending', entries: pending));
+    return out;
+  }
+
+  /// The pending payments [grouped] shows, by txid, with their place.
+  static Map<String, int> _pendingSlots(
+    List<({String label, List<ActivityEntry> entries})> grouped,
+  ) {
+    if (grouped.isEmpty || grouped.first.label != 'Pending') return const {};
+    final entries = grouped.first.entries;
+    return {
+      for (var i = 0; i < entries.length; i++)
+        if (entries[i] case final PaymentEntry p when p.isPending) ...{
+          p.tx.txid: i,
+          ?p.tx.bump?.otherTxid: i,
+        },
+    };
   }
 
   /// Best effort: an engine without payjoin, or one that fails here, leaves
@@ -690,7 +773,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final st = context.watch<AppState>();
     final flags = _flags(st);
     final timeline = _timeline(flags);
-    final grouped = _grouped(timeline, flags);
+    final grouped = _holdLanding(_grouped(timeline, flags));
+    _reduced = AppMotion.reduced(context);
+    // What the user has in front of them as pending right now.
+    _shownPending = _loading || _error != null
+        ? const {}
+        : _pendingSlots(grouped);
     final useSats = st.useSats;
     final phone = AppSpacing.isPhone(context);
     final pad = AppSpacing.pagePadding(context);
@@ -809,7 +897,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     Widget row(ActivityEntry e) => switch (e) {
       PaymentEntry(:final tx) => _TxRow(
+        key: ValueKey(e.id),
         tx: tx,
+        landing: _landings.phaseOf(tx.txid),
         useSats: useSats,
         cancelsPayjoin: _payjoins[tx.txid]?.state == PayjoinState.cancelled,
         onTap: () => _showDetail(context, tx),
@@ -1373,9 +1463,20 @@ InlineSpan _dotSpan(Color color) => WidgetSpan(
   ),
 );
 
+/// The confirmations ring in the status dot's place.
+InlineSpan _arcSpan(int confirmations) => WidgetSpan(
+  alignment: PlaceholderAlignment.middle,
+  child: Padding(
+    padding: const EdgeInsets.only(right: AppSpacing.xs),
+    child: ConfirmationArc(confirmations: confirmations),
+  ),
+);
+
 class _TxRow extends StatefulWidget {
   const _TxRow({
+    super.key,
     required this.tx,
+    this.landing,
     required this.useSats,
     this.cancelsPayjoin = false,
     required this.onTap,
@@ -1386,6 +1487,9 @@ class _TxRow extends StatefulWidget {
     required this.busy,
   });
   final Transaction tx;
+
+  /// It just confirmed under the user's eyes (landing.dart).
+  final LandingPhase? landing;
   final bool useSats;
 
   /// The transaction a cancelled payjoin payment ended in: its coins back
@@ -1423,6 +1527,7 @@ class _TxRowState extends State<_TxRow> {
 
     // Confirmed is the normal state and needs no colour: only a wait or a
     // loss earns a dot.
+    final ringed = showsConfirmationArc(tx.confirmations);
     final List<InlineSpan> state;
     if (!tx.isConfirmed) {
       state = [_dotSpan(s.pending), TextSpan(text: 'Pending', style: faint)];
@@ -1430,6 +1535,9 @@ class _TxRowState extends State<_TxRow> {
       final n = tx.confirmations;
       final when = relativeTimeShort(tx.timestamp);
       state = [
+        // How deep it sits, in the dot's place: one sixth a block, up to
+        // six (only the engine's count; gone from six on).
+        if (ringed) _arcSpan(n),
         TextSpan(
           text: phone ? when : '$n confirmation${n == 1 ? '' : 's'} · $when',
           style: faint,
@@ -1448,7 +1556,9 @@ class _TxRowState extends State<_TxRow> {
                 : tx.shortTxidCompact,
             style: AppTypography.monoSmall.copyWith(color: s.inkFaint),
           ),
-          TextSpan(text: ' · ', style: faint),
+          // A phone's column is narrow: there the ring is its own
+          // separator, so the time beside it is not cut.
+          TextSpan(text: phone && ringed ? ' ' : ' · ', style: faint),
           ...state,
           // A payjoin, sent or received, says so in the accent with the
           // Payjoin mark; a payment sent without one does not (its detail
@@ -1657,8 +1767,17 @@ class _TxRowState extends State<_TxRow> {
           onTapDown: (_) => setState(() => _down = true),
           onTapUp: (_) => setState(() => _down = false),
           onTapCancel: () => setState(() => _down = false),
-          // Unconfirmed: the row breathes.
-          child: PendingEdge(pending: !tx.isConfirmed, child: body),
+          // Unconfirmed: the row breathes. Watched confirm: the edge
+          // closes green where the row stood, then the row settles into
+          // its day group.
+          child: switch (widget.landing) {
+            LandingPhase.settling => SettleIn(child: body),
+            final phase => PendingEdge(
+              pending: !tx.isConfirmed,
+              landed: phase == LandingPhase.closing,
+              child: body,
+            ),
+          },
         ),
       ),
     );
@@ -1769,6 +1888,47 @@ class _PendingActions extends StatelessWidget {
 }
 
 // ── Detail ────────────────────────────────────────────────────────────────────
+
+/// The detail's Status row for a transaction one to five blocks deep: the
+/// ring before the count, the count against six in words. Drawn as a
+/// [KvRow] is — the label's column, the value in mono, a hairline under.
+class _DepthRow extends StatelessWidget {
+  const _DepthRow({required this.confirmations});
+  final int confirmations;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScheme.of(context);
+    return Container(
+      constraints: const BoxConstraints(minHeight: 40),
+      alignment: Alignment.centerLeft,
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: s.edge)),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 96,
+            child: Text(
+              'Status',
+              style: AppTypography.label.copyWith(color: s.inkSecondary),
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          ConfirmationArc(confirmations: confirmations, tooltip: false),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: SelectableText(
+              confirmationArcLabel(confirmations),
+              style: AppTypography.mono.copyWith(color: s.ink),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 /// The transaction's detail on the dialog material (a sheet on a phone):
 /// the amount, its facts as key/value rows, the txid in a code box, and the
@@ -1892,14 +2052,17 @@ class _TxDetail extends StatelessWidget {
               style: AppTypography.numericSmall.copyWith(color: s.inkFaint),
             ),
           const SizedBox(height: AppSpacing.lg),
-          KvRow(
-            label: 'Status',
-            value: tx.isConfirmed
-                ? '${tx.confirmations} confirmation'
-                      '${tx.confirmations == 1 ? '' : 's'}'
-                : 'Unconfirmed',
-            divider: true,
-          ),
+          if (showsConfirmationArc(tx.confirmations))
+            _DepthRow(confirmations: tx.confirmations)
+          else
+            KvRow(
+              label: 'Status',
+              value: tx.isConfirmed
+                  ? '${tx.confirmations} confirmation'
+                        '${tx.confirmations == 1 ? '' : 's'}'
+                  : 'Unconfirmed',
+              divider: true,
+            ),
           KvRow(
             label: 'Date',
             value: tx.isConfirmed ? _formatDate(tx.timestamp) : 'Pending',

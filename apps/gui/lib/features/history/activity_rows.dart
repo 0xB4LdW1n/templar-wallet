@@ -350,18 +350,30 @@ class _ActivityEntryRowState extends State<ActivityEntryRow> {
 /// orange outline just inside the row, breathing for as long as the
 /// transaction or the operation is pending. The row's status word and its
 /// dot say the same thing; the edge is how the eye finds it in a long list.
+///
+/// A row the user watched confirm is [landed] for a moment: the same edge
+/// draws itself closed in `success`, once (landing.dart).
 class PendingEdge extends StatelessWidget {
-  const PendingEdge({super.key, required this.pending, required this.child});
+  const PendingEdge({
+    super.key,
+    required this.pending,
+    required this.child,
+    this.landed = false,
+  });
 
   final bool pending;
   final Widget child;
 
+  /// It just confirmed under the user's eyes: the edge closes in green.
+  final bool landed;
+
   @override
   Widget build(BuildContext context) {
-    if (!pending) return child;
+    if (!pending && !landed) return child;
+    final s = AppScheme.of(context);
     return LiveEdge(
-      mode: LiveEdgeMode.breathing,
-      color: AppScheme.of(context).pending,
+      mode: pending ? LiveEdgeMode.breathing : LiveEdgeMode.done,
+      color: pending ? s.pending : s.success,
       // A row sits in a card of radius 12: four in, the corner is 8.
       borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
       inset: AppSpacing.xs,

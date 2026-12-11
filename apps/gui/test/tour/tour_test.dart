@@ -35,6 +35,7 @@ import 'package:templar_wallet/app/shell.dart' show syncActiveWallet;
 import 'package:templar_wallet/bridge/bridge_provider.dart';
 import 'package:templar_wallet/bridge/mock_wallet_bridge.dart';
 import 'package:templar_wallet/features/create_wallet/models/new_wallet_draft.dart';
+import 'package:templar_wallet/features/history/models/transaction.dart';
 import 'package:templar_wallet/features/receive/payjoin_receive_window.dart';
 import 'package:templar_wallet/features/receive/payjoin_receiver.dart';
 import 'package:templar_wallet/features/receive/receive_screen.dart';
@@ -867,6 +868,82 @@ void main() {
         await _shot(tester, 'activity-sped-up-detail');
         await _tapText(tester, 'Close', last: true);
       }
+    }
+
+    if (_want('landing')) {
+      // How deep a payment sits (a ring of six, one sixth a block), then a
+      // pending payment confirming in front of the user: its edge closing
+      // green where it stood, then the row settling into its day group.
+      final mock = walletBridge as MockWalletBridge;
+      final now = DateTime.now();
+      Transaction depth(String txid, int confirmations, String note) =>
+          Transaction(
+            txid: txid * 32,
+            direction: TxDirection.incoming,
+            chain: TxChain.bitcoin,
+            amount: '+0.00250000 BTC',
+            ticker: 'BTC',
+            timestamp: confirmations == 0
+                ? DateTime.fromMillisecondsSinceEpoch(0)
+                : now.subtract(Duration(minutes: 10 * confirmations)),
+            confirmations: confirmations,
+            note: note,
+          );
+      mock.debugExtraActivity = [
+        depth('d0', 0, 'Rent'),
+        depth('d1', 1, 'Invoice 112'),
+        depth('d3', 3, 'Exchange withdrawal'),
+        depth('d6', 6, 'Salary'),
+      ];
+      // The edges move for real here (the suite draws them still).
+      LiveEdge.debugStill = false;
+      await _go(tester, AppRoutes.walletPicker, ms: 1200);
+      if (_phone) {
+        await _tapText(tester, 'Primary', ms: 2500);
+      } else {
+        await _tapText(tester, 'Open', ms: 2500);
+      }
+      await _go(tester, AppRoutes.history, ms: 1800);
+      await _shot(tester, 'landing-depth');
+      if (!_tall) {
+        // The confirmed rows under "Pending": one, three and six blocks.
+        await tester.dragFrom(
+          Offset(_phone ? 200 : 900, 600),
+          Offset(0, _phone ? -560 : -460),
+        );
+        await _shot(tester, 'landing-depth-2');
+      }
+      if (await _reveal(tester, 'Exchange withdrawal') &&
+          await _tapText(tester, 'Exchange withdrawal', ms: 1000)) {
+        await _shot(tester, 'landing-depth-detail');
+        await _tapText(tester, 'Close', last: true);
+      }
+      // Back to the top, where Rent waits in "Pending".
+      await tester.dragFrom(
+        Offset(_phone ? 200 : 900, 400),
+        const Offset(0, 4000),
+      );
+      await _wait(tester, 600);
+      // A sync brings Rent its first block.
+      mock.debugExtraActivity = [
+        depth('d0', 1, 'Rent'),
+        ...mock.debugExtraActivity.skip(1),
+      ];
+      appState.bumpSync();
+      final closing = find.byWidgetPredicate(
+        (w) => w is LiveEdge && w.mode == LiveEdgeMode.done,
+      );
+      for (var i = 0; i < 40 && closing.evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.pump(const Duration(milliseconds: 160));
+      await _shot(tester, 'landing-closing', settle: 0);
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump(const Duration(milliseconds: 90));
+      await _shot(tester, 'landing-settling', settle: 0);
+      await _shot(tester, 'landing-landed', settle: 1200);
+      mock.debugExtraActivity = const [];
+      LiveEdge.debugStill = true;
     }
 
     if (_want('wizard')) {
