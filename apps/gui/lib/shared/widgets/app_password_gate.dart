@@ -7,6 +7,7 @@ import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import 'buttons.dart';
 import 'app_dialog.dart';
+import 'signing_wallet_line.dart';
 
 /// Ask for the app password immediately before a signature.
 ///
@@ -23,6 +24,10 @@ import 'app_dialog.dart';
 /// fingerprint" / "Use Touch ID", and the passphrase field stays as the way
 /// past a failed or dismissed prompt. See [BiometricUnlockService.confirm]
 /// for what a sensor pass proves.
+///
+/// The gate names the wallet it confirms for — the active wallet, the one
+/// every caller signs with — at its head ([SigningWalletLine]): its circle,
+/// its name, how its keys are held and its key fingerprint.
 ///
 /// Returns true when the password was proven.
 Future<bool> showSpendPasswordGate(
@@ -103,6 +108,7 @@ class _SpendPasswordGateDialogState extends State<_SpendPasswordGateDialog> {
   Widget build(BuildContext context) {
     final phone = AppLayout.isPhone(context);
     final s = AppScheme.of(context);
+    final walletId = SigningWalletLine.walletIdIn(context);
     // One primary — the confirm. Cancel is the quiet way out.
     final cancel = GhostButton(
       label: 'Cancel',
@@ -122,7 +128,9 @@ class _SpendPasswordGateDialogState extends State<_SpendPasswordGateDialog> {
       canPop: !_checking,
       child: PromptDialog(
         title: widget.title,
-        icon: Icons.lock_outline,
+        // One lead mark: the wallet's circle says what this confirms for;
+        // the lock stands in only when no wallet is open to name.
+        icon: walletId == null ? Icons.lock_outline : null,
         // Dialog order, quiet first: the phone sheet stacks them reversed,
         // so the confirm lands on top where the thumb is.
         actions: [cancel, confirm],
@@ -130,6 +138,10 @@ class _SpendPasswordGateDialogState extends State<_SpendPasswordGateDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (walletId != null) ...[
+              SigningWalletLine(walletId: walletId),
+              const SizedBox(height: AppSpacing.lg),
+            ],
             Text(
               widget.message,
               style: AppTypography.bodyOf(

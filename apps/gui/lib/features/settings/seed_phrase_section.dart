@@ -11,6 +11,7 @@ import '../../services/screen_security.dart';
 import '../../shared/widgets/app_password_gate.dart' show BiometricGateButton;
 import '../../shared/widgets/app_dialog.dart';
 import '../../shared/widgets/list_rows.dart';
+import '../../shared/widgets/signing_wallet_line.dart';
 import '../../theme/app_scheme.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
@@ -48,12 +49,15 @@ class SeedRevealGate {
 
   /// Ask for the app password unless it was proven in the last minute.
   /// Returns true when the caller may go on to read secret material.
-  static Future<bool> open(BuildContext context) async {
+  ///
+  /// [walletId] is the wallet whose secret is about to be shown: the gate
+  /// names it at its head, as the signing gate names the wallet that signs.
+  static Future<bool> open(BuildContext context, {String? walletId}) async {
     if (_inGrace) return true;
     final ok = await showAppDialog<bool>(
       context,
       barrierDismissible: false,
-      builder: (_) => const _AppPasswordGateDialog(),
+      builder: (_) => _AppPasswordGateDialog(walletId: walletId),
     );
     if (ok != true) return false;
     _lastPassed = DateTime.now();
@@ -120,7 +124,8 @@ class SeedPhraseCard extends StatelessWidget {
 
   final String walletId;
 
-  Future<bool> _passGate(BuildContext context) => SeedRevealGate.open(context);
+  Future<bool> _passGate(BuildContext context) =>
+      SeedRevealGate.open(context, walletId: walletId);
 
   /// Reveal the recovery phrase. The words are handed straight to the dialog
   /// and never stored on this widget — the shorter a secret lives in the Dart
@@ -199,7 +204,10 @@ class SeedPhraseCard extends StatelessWidget {
 // ── Gates ─────────────────────────────────────────────────────────────────────
 
 class _AppPasswordGateDialog extends StatefulWidget {
-  const _AppPasswordGateDialog();
+  const _AppPasswordGateDialog({this.walletId});
+
+  /// The wallet whose secret is behind the gate; the active one when null.
+  final String? walletId;
 
   @override
   State<_AppPasswordGateDialog> createState() => _AppPasswordGateDialogState();
@@ -247,9 +255,11 @@ class _AppPasswordGateDialogState extends State<_AppPasswordGateDialog> {
   Widget build(BuildContext context) {
     final s = AppScheme.of(context);
     final phone = AppLayout.isPhone(context);
+    final walletId = SigningWalletLine.walletIdIn(context, widget.walletId);
     return PromptDialog(
       title: 'Enter your app password',
-      icon: Icons.shield_outlined,
+      // One lead mark: the wallet's circle when there is a wallet to name.
+      icon: walletId == null ? Icons.shield_outlined : null,
       // In a sheet the actions land in an end-aligned Wrap: full width, they
       // stack as bars instead of two right-hugging chips.
       actions: [
@@ -269,6 +279,10 @@ class _AppPasswordGateDialogState extends State<_AppPasswordGateDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (walletId != null) ...[
+            SigningWalletLine(walletId: walletId),
+            const SizedBox(height: AppSpacing.lg),
+          ],
           Text(
             'This is the password that encrypts wallet storage — the same one '
             'you enter when Templar starts. You are about to reveal secret key '

@@ -14,6 +14,7 @@ import '../../shared/widgets/asset_logo.dart';
 import '../../shared/widgets/app_logo.dart';
 import '../../shared/widgets/buttons.dart';
 import '../../shared/widgets/app_dialog.dart';
+import '../../shared/widgets/signing_wallet_line.dart';
 import '../../shared/widgets/wallet_ring.dart';
 import '../hardware/ledger_connect_dialog.dart';
 import '../send/models/payjoin.dart';
@@ -187,6 +188,8 @@ class _WalletPickerScreenState extends State<WalletPickerScreen>
       }
       return;
     }
+    // The password gates name their wallet from what was read here.
+    KnownWallets.remember(wallets);
     if (!mounted) return;
     // Entry screen always shows the brand accent, not the last wallet's tint.
     context.read<AppState>().setAccent(null);
