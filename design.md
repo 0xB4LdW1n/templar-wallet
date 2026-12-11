@@ -93,6 +93,8 @@ read it as `AppScheme.accent`, with `onAccent` for ink on top of it).
     on its row on the entry screen and on its plate in the shell
     (`WalletPlate`, the same mark) —, the seal of a signature, this
     wallet's key on a key ring (`KeyRingMark`).
+    The same circle opens every password confirmation
+    (`SigningWalletLine`): the wallet that signs, or whose secret is shown.
 - In data it is two things more: the Dashboard chart's line, and the
   recipient of a transaction's flow.
 - **It is also the colour of small glyphs** (`AppScheme.accentGlyph`): the
@@ -352,6 +354,13 @@ Desktop metrics; the phone's follow below.
   shows two things side by side (`maxWidth`); a list inside one scrolls in
   its own card instead of growing the window ("Use my own address"). Its
   edge can be live (`edge`, see "Motion").
+  A password confirmation says which wallet it is for, before anything
+  else under its title: one line (`SigningWalletLine`) — the wallet's
+  circle round the glyph of its kind (40 px, 44 on a phone), its name in
+  ink, and under it how its keys are held and its fingerprint in mono, the
+  registry's or none. The circle is the dialog's one lead mark, so no lock
+  beside the title; it is simply there, never drawn round. The second line
+  is held open while the registry answers, so the field never moves.
 - **Page header** (`PageHeader`) — the page's name in `pageTitle`, actions
   on the right, 24 below it. One optional line of meta under the title.
 - **Steps** (`StepHeader`, `StepFlowScaffold`) — `Step 2 of 6` as an

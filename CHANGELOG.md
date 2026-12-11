@@ -354,6 +354,13 @@ any release may change anything.
   is proven by the engine (`verify_vault_key`). It is on once fingerprint
   unlock is on; Settings › "Also confirm with fingerprint" turns it off. The
   password always works too (decision 0006, amended).
+- **The password says which wallet it confirms for.** The confirmation
+  before every signature and every sharing of wallet data, and the one
+  before a recovery phrase or private key is shown, now open with the
+  wallet's own circle round the glyph of its kind (the entry screen's mark),
+  its name, how its keys are held and its key fingerprint — the registry's,
+  as the entry screen prints it; none where it gives none. The lock icon
+  gave it its place.
 
 ## [0.1.0] — 2026-09-24
 
