@@ -68,9 +68,6 @@ class PayjoinReceiveRow extends StatefulWidget {
 class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
   final PayjoinReceiver _receiver = PayjoinReceiver.instance;
 
-  /// Making a link (the password passed, `payjoin_receive_start` running).
-  bool _starting = false;
-
   /// Why the last start, stop or update failed.
   String? _error;
   Timer? _remake;
@@ -162,10 +159,7 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
 
   Future<void> _make() async {
     final app = context.read<AppState>();
-    setState(() {
-      _starting = true;
-      _error = null;
-    });
+    setState(() => _error = null);
     try {
       await _receiver.start(
         bridge: widget.bridge,
@@ -177,7 +171,6 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
     } catch (e) {
       if (mounted) setState(() => _error = _startError(e));
     }
-    if (mounted) setState(() => _starting = false);
   }
 
   Future<void> _turnOff(PayjoinReceiveSession s) async {
@@ -203,7 +196,6 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
         !_receiver.isAuthorised(s.id)) {
       return;
     }
-    setState(() => _starting = true);
     try {
       await _receiver.remake(
         s.id,
@@ -213,7 +205,6 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
     } catch (e) {
       if (mounted) setState(() => _error = _startError(e));
     }
-    if (mounted) setState(() => _starting = false);
   }
 
   Future<void> _update(PayjoinReceiveSession s) async {
@@ -268,11 +259,13 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
     final caption = AppTypography.caption.copyWith(color: s.inkSecondary);
     final session = supported ? _receiver.shownOf(widget.walletId) : null;
     final open = session != null && session.state.isOpen;
-    final on = _starting || open;
+    // Making a link: the password passed, `payjoin_receive_start` running.
+    final starting = _receiver.makingIn(widget.walletId);
+    final on = starting || open;
     final cancelling = _receiver.cancellingIn(widget.walletId);
 
     final ValueChanged<bool>? onChanged;
-    if (!supported || _starting || cancelling) {
+    if (!supported || starting || cancelling) {
       onChanged = null;
     } else if (session != null && session.state.requestLive) {
       // A payment is in it: it cannot be dropped now.
@@ -286,7 +279,7 @@ class _PayjoinReceiveRowState extends State<PayjoinReceiveRow> {
     final lines = <Widget>[
       if (!supported)
         Text(_unsupported, style: caption)
-      else if (_starting)
+      else if (starting)
         Text('Making the payjoin link…', style: caption)
       else if (cancelling)
         Text('Cancelling the payjoin link…', style: caption)

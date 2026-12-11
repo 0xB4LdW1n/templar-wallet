@@ -21,6 +21,8 @@ import 'package:templar_wallet/features/receive/receive_screen.dart';
 import 'package:templar_wallet/features/send/models/payjoin.dart';
 import 'package:templar_wallet/services/price_service.dart';
 import 'package:templar_wallet/shared/widgets/buttons.dart';
+import 'package:templar_wallet/shared/widgets/live_edge.dart';
+import 'package:templar_wallet/shared/widgets/payjoin_mark.dart';
 import 'package:templar_wallet/shared/widgets/mobile_tab_bar.dart';
 
 late MockWalletBridge _bridge;
@@ -169,6 +171,34 @@ void main() {
   });
 
   group('Receive', () {
+    testWidgets('while the link is made, the QR fades back and the accent '
+        'runs round it; then the link\'s code, the mark in its centre', (
+      t,
+    ) async {
+      _bridge.payjoinReceivePayerAfterRounds = null;
+      await _pumpReceive(t);
+      LiveEdgeMode qrEdge() => t
+          .widget<LiveEdge>(
+            find.ancestor(
+              of: find.byType(QrImageView).last,
+              matching: find.byType(LiveEdge),
+            ),
+          )
+          .mode;
+      expect(qrEdge(), LiveEdgeMode.off);
+      await t.tap(_switch);
+      await _passGate(t, 'Turn on');
+      await t.pump(const Duration(milliseconds: 50));
+      expect(find.text('Making the payjoin link…'), findsOneWidget);
+      expect(qrEdge(), LiveEdgeMode.working);
+      expect(find.byType(PayjoinMark), findsNothing);
+      await _wait(t, 1000);
+      expect(qrEdge(), LiveEdgeMode.off);
+      expect(_qr(t), contains('pj='));
+      expect(find.byType(PayjoinMark), findsOneWidget);
+      await _windDown(t);
+    });
+
     testWidgets('on: the password once, then the QR and Copy carry the '
         'payjoin link with the request\'s amount and note', (t) async {
       _bridge.payjoinReceivePayerAfterRounds = null;

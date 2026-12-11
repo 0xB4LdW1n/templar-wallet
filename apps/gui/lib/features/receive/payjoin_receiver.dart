@@ -94,6 +94,10 @@ class PayjoinReceiver extends ChangeNotifier {
   /// One call at a time per session, whoever makes it.
   final Set<String> _busy = {};
 
+  /// Links being made (or remade) right now: the directory is asked for its
+  /// keys, which takes a moment the QR shows.
+  int _making = 0;
+
   // ── Reading ─────────────────────────────────────────────────────────────────
 
   /// The wallet's sessions, newest first; empty for another wallet.
@@ -140,6 +144,20 @@ class PayjoinReceiver extends ChangeNotifier {
   }
 
   bool isAuthorised(String id) => _authorised.contains(id);
+
+  /// A link of [walletId] is being made: Receive's QR and row say so.
+  bool makingIn(String walletId) => walletId == _walletId && _making > 0;
+
+  Future<T> _whileMaking<T>(Future<T> Function() make) async {
+    _making++;
+    notifyListeners();
+    try {
+      return await make();
+    } finally {
+      _making--;
+      notifyListeners();
+    }
+  }
 
   /// The user asked to receive it as a normal payment; it is under way.
   bool receivingAsNormal(String id) => _plainWanted.contains(id);
@@ -234,6 +252,7 @@ class PayjoinReceiver extends ChangeNotifier {
   @visibleForTesting
   static void debugReset() {
     instance
+      .._making = 0
       .._close(notify: false)
       .._detachApp()
       .._bridge = null;
@@ -248,6 +267,20 @@ class PayjoinReceiver extends ChangeNotifier {
     required WalletBridge bridge,
     required AppState app,
     required String walletId,
+    int? amountSats,
+    String? label,
+  }) async {
+    // [_start] opens the wallet first, synchronously setting it as this
+    // receiver's, so [makingIn] answers for it from the first frame.
+    return _whileMaking(
+      () => _start(bridge, app, walletId, amountSats: amountSats, label: label),
+    );
+  }
+
+  Future<PayjoinReceiveSession> _start(
+    WalletBridge bridge,
+    AppState app,
+    String walletId, {
     int? amountSats,
     String? label,
   }) async {
@@ -348,14 +381,16 @@ class PayjoinReceiver extends ChangeNotifier {
     final app = _app;
     if (walletId == null || bridge == null || app == null) return null;
     if (!_authorised.contains(id)) return null;
-    await cancel(id);
-    return start(
-      bridge: bridge,
-      app: app,
-      walletId: walletId,
-      amountSats: amountSats,
-      label: label,
-    );
+    return _whileMaking(() async {
+      await cancel(id);
+      return _start(
+        bridge,
+        app,
+        walletId,
+        amountSats: amountSats,
+        label: label,
+      );
+    });
   }
 
   /// The user gave the password for a request found without one: answer it

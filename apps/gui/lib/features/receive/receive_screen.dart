@@ -20,6 +20,7 @@ import '../../shared/widgets/chain_switch.dart';
 import '../../shared/widgets/cards.dart';
 import '../../shared/widgets/hybrid_kit.dart';
 import '../../shared/widgets/list_rows.dart';
+import '../../shared/widgets/live_edge.dart';
 import '../../shared/widgets/page_header.dart';
 import '../../shared/widgets/payjoin_mark.dart';
 import '../../shared/widgets/unit_chip.dart';
@@ -267,6 +268,14 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     final walletId = st.activeWalletId;
     if (walletId == null || !st.isActiveWalletSoftware) return null;
     return payjoinReceiveLink(walletId);
+  }
+
+  /// A payjoin link of this wallet is being made: the QR shows the wait.
+  bool get _payjoinMaking {
+    final walletId = context.read<AppState>().activeWalletId;
+    return _selectedAsset == 'BTC' &&
+        walletId != null &&
+        PayjoinReceiver.instance.makingIn(walletId);
   }
 
   /// "Receive with Payjoin", under the request: Bitcoin only.
@@ -628,6 +637,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
               data: _shareData,
               side: _qrSideDesktop,
               payjoin: _payjoinLink != null,
+              making: _payjoinMaking,
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
@@ -737,6 +747,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                     data: _shareData,
                     side: AppLayout.qrSide(context),
                     payjoin: _payjoinLink != null,
+                    making: _payjoinMaking,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.lg),
@@ -1044,21 +1055,30 @@ String _plainError(String raw) {
 /// and a camera reads dark modules on white. No glow, no shadow — the
 /// square is the frame.
 ///
-/// A payjoin link wears the Payjoin mark in its centre, on a white plate
-/// so no module touches it. The plate covers [plateShare] of the side
-/// (about 3 % of the code's area), which error correction level Q (a
-/// quarter of the code words) rebuilds with room to spare. Turning payjoin
-/// on or off swaps the code with a short fade and scale; the payload
-/// changing within one mode (an amount typed) does not animate.
+/// A payjoin link wears the Payjoin mark in its centre, on a white disc
+/// just larger than the mark, so no module touches it and no plate shows on
+/// the code's white. The disc covers [discShare] of the side across (about
+/// 2 % of the code's area), which error correction level Q (a quarter of
+/// the code words) rebuilds with room to spare. Turning payjoin on or off
+/// swaps the code with a short fade and scale; the payload changing within
+/// one mode (an amount typed) does not animate. While the link is being
+/// made ([making]) the code fades back and a stroke in the wallet's accent
+/// runs round the square: the app is working on it.
 class _QrTile extends StatelessWidget {
-  const _QrTile({required this.data, required this.side, this.payjoin = false});
+  const _QrTile({
+    required this.data,
+    required this.side,
+    this.payjoin = false,
+    this.making = false,
+  });
 
   final String data;
   final double side;
   final bool payjoin;
+  final bool making;
 
-  /// The plate's side over the code's side.
-  static const double plateShare = 0.18;
+  /// The disc's diameter over the code's side.
+  static const double discShare = 0.165;
 
   /// The mark's side over the code's side: inside the plate, with a margin.
   static const double markShare = 0.14;
@@ -1084,7 +1104,7 @@ class _QrTile extends StatelessWidget {
           ? 'Payjoin link QR code'
           : 'Receive address QR code',
     );
-    return Container(
+    final tile = Container(
       padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -1092,40 +1112,50 @@ class _QrTile extends StatelessWidget {
       ),
       child: SizedBox.square(
         dimension: side,
-        child: AnimatedSwitcher(
-          duration: AppMotion.of(context, AppMotion.emphasized),
-          switchInCurve: AppMotion.enter,
-          switchOutCurve: AppMotion.exit,
-          transitionBuilder: (child, animation) => FadeTransition(
-            opacity: animation,
-            child: ScaleTransition(
-              scale: Tween<double>(begin: 0.92, end: 1).animate(animation),
-              child: child,
+        child: AnimatedOpacity(
+          opacity: making ? 0.15 : 1,
+          duration: AppMotion.of(context, AppMotion.standard),
+          curve: AppMotion.settle,
+          child: AnimatedSwitcher(
+            duration: AppMotion.of(context, AppMotion.emphasized),
+            switchInCurve: AppMotion.enter,
+            switchOutCurve: AppMotion.exit,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.92, end: 1).animate(animation),
+                child: child,
+              ),
             ),
-          ),
-          child: payjoin
-              ? Stack(
-                  key: const ValueKey<bool>(true),
-                  alignment: Alignment.center,
-                  children: [
-                    code,
-                    Container(
-                      width: side * plateShare,
-                      height: side * plateShare,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(
-                          AppSpacing.radiusSm,
+            child: payjoin
+                ? Stack(
+                    key: const ValueKey<bool>(true),
+                    alignment: Alignment.center,
+                    children: [
+                      code,
+                      Container(
+                        width: side * discShare,
+                        height: side * discShare,
+                        alignment: Alignment.center,
+                        decoration: const BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
                         ),
+                        child: PayjoinMark(size: side * markShare),
                       ),
-                      child: PayjoinMark(size: side * markShare),
-                    ),
-                  ],
-                )
-              : KeyedSubtree(key: const ValueKey<bool>(false), child: code),
+                    ],
+                  )
+                : KeyedSubtree(key: const ValueKey<bool>(false), child: code),
+          ),
         ),
       ),
+    );
+    return LiveEdge(
+      mode: making ? LiveEdgeMode.working : LiveEdgeMode.off,
+      color: AppScheme.of(context).accent,
+      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      width: 2,
+      child: tile,
     );
   }
 }
