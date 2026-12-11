@@ -8,6 +8,13 @@ any release may change anything.
 
 ### Repository
 
+- **Engine templarlib v0.6.0, on bdk_wallet 3.** Both manifests take the
+  engine from its `v0.6.0` tag, with the same features. The Bitcoin wallet
+  now runs on `bdk_wallet` 3: each wallet keeps a SQLite file beside its old
+  database folder (read once for the last shown addresses, so none is
+  handed out twice), a Bitcoin sync no longer blocks other engine calls
+  while it waits on the server, a sent transaction shows in the history at
+  once, and the old Electrum TLS stack and its advisories are gone.
 - **Engine templarlib v0.5.0, with payjoin.** Both manifests take the engine
   from its `v0.5.0` tag, and `crates/wallet-ffi` turns on its `payjoin`
   feature, so the app's payjoin send and receive run on the released engine
