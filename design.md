@@ -544,6 +544,16 @@ Desktop metrics; the phone's follow below.
   is no second half: "Wallets" and the count, Restore and New wallet as
   two halves, then the rows of one card, each with the same circle, its
   chains, a multisig's threshold and its fingerprint; a tap opens the row.
+- **The ring that counts signatures** (co-signing, the co-signatures sheet,
+  the review of a transaction several keys sign). The same ring
+  (`SignatureRing`), 88 px, before the state in words: one arc a key the
+  engine named, lit in the wallet's colour once the engine says that key has
+  signed, the count in its middle ("1 of 2" over "signed") and what the arcs
+  are under the state ("3 keys · 2 signatures needed"). A key keeps its arc
+  — the wallet's own key order, then any key it does not know by
+  fingerprint — so the arc that lights is the row whose seal stamps. Where
+  the engine named no keys there is no ring: a seal per required signature
+  says it.
 
 ## The seal
 
@@ -554,7 +564,9 @@ counted — a multisig's m-of-n, a PSBT being passed around, the moment a
 transaction is signed — and nowhere else. It is not a logo, not a bullet,
 not a success icon for anything that is not a signature. Where a block is
 about a multisig and nothing has been signed, the mark is the key ring
-(`KeyRingMark`), not the seal.
+(`KeyRingMark`), not the seal. The seal is stamped per signature; where
+the wallet ring stands beside them, the ring counts them, and no row of
+seals counts them again.
 
 ## Motion
 
@@ -600,6 +612,10 @@ about a multisig and nothing has been signed, the mark is the key ring
   holds a key press: a second Enter is ignored, not queued. The wallets
   themselves come in once when the list is read, one after the other
   (fade, 8 px rise), and never again on that page.
+- **A signature lights its arc.** On a ring that counts signatures, the arc
+  of the key that signed fills with the wallet's colour from its start
+  (`emphasized`), in the same frame its seal stamps. Nothing else moves, and
+  signing never waits for it.
 - Animate colour, opacity and transform. Never width, height or position
   — except a panel folding open or shut (an expander, the payjoin stage
   once its code is gone), which settles to its new height.

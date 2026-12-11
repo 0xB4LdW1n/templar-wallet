@@ -14,6 +14,7 @@ import 'package:templar_wallet/features/psbt/cosign_view.dart';
 import 'package:templar_wallet/features/psbt/models/psbt_inspection.dart';
 import 'package:templar_wallet/shared/widgets/seal_mark.dart';
 import 'package:templar_wallet/shared/widgets/signer_donut.dart';
+import 'package:templar_wallet/shared/widgets/wallet_ring.dart';
 
 /// A 2-of-3 with [signed] of the three signatures already collected.
 PsbtInspection inspection({required int signed, int? required_ = 2}) =>
@@ -97,18 +98,21 @@ void main() {
 
     expect(find.byType(SignerList), findsOneWidget);
     expect(find.text('Needs 1 more signature'), findsOneWidget);
-    expect(find.text('1 of 2 signatures'), findsOneWidget);
-    // One row per signer; a seal per row, and one per required signature
-    // in the tally beside the header.
+    expect(find.text('1 of 2'), findsOneWidget);
+    // One row per signer, a seal per row; the wallet ring beside the header
+    // counts them (an arc a key), so there is no tally of seals as well.
     expect(find.text('Signed'), findsOneWidget);
     expect(find.text('Not signed'), findsNWidgets(2));
-    expect(find.byType(SealMark), findsNWidgets(3 + 2));
+    expect(find.byType(SealMark), findsNWidgets(3));
+    expect(find.byType(SignatureRing), findsOneWidget);
+    expect(find.byType(SealTally), findsNothing);
+    expect(find.text('3 keys · 2 signatures needed'), findsOneWidget);
   });
 
   testWidgets('an unsigned PSBT lists every signer as not signed', (t) async {
     await pumpPanel(t, inspection(signed: 0));
     expect(find.text('Needs 2 more signatures'), findsOneWidget);
-    expect(find.text('0 of 2 signatures'), findsOneWidget);
+    expect(find.text('0 of 2'), findsOneWidget);
     expect(find.text('Signed'), findsNothing);
     expect(find.text('Not signed'), findsNWidgets(3));
   });
@@ -120,7 +124,7 @@ void main() {
     // signed — the list must not round that up.
     await pumpPanel(t, inspection(signed: 2));
     expect(find.text('Fully signed, ready to broadcast'), findsOneWidget);
-    expect(find.text('2 of 2 signatures'), findsOneWidget);
+    expect(find.text('2 of 2'), findsOneWidget);
     expect(find.text('Not signed'), findsOneWidget);
   });
 
@@ -128,7 +132,14 @@ void main() {
     t,
   ) async {
     await pumpPanel(t, inspection(signed: 1, required_: null));
-    expect(find.text('1 signature collected'), findsOneWidget);
+    // The ring's middle says what was collected, and nothing about a
+    // quorum the engine did not state.
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('3 keys'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('1 signature collected; 3 keys'),
+      findsOneWidget,
+    );
     // No quorum stated: no row of seals for it either.
     expect(find.byType(SealTally), findsNothing);
   });

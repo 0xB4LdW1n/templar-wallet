@@ -1229,10 +1229,13 @@ class PsbtInspectionPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // The wallet ring counts the signatures, an arc a key in the rows'
+        // order; each row's seal stamps for its own.
         SignatureHeader(
           state: _stateLine(i, rows),
           signed: i.sigsPresent,
           required: i.sigsRequired,
+          keys: [for (final x in rows) x.signed],
         ),
         if (rows.isNotEmpty) ...[
           const SizedBox(height: AppSpacing.lg),

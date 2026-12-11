@@ -17,6 +17,7 @@ import 'live_edge.dart';
 import 'phase_steps.dart';
 import 'seal_mark.dart';
 import 'ur_qr.dart';
+import 'wallet_ring.dart' show SignatureRing;
 
 /// Review → sign → review → broadcast, for a transaction this app can sign
 /// with its own key.
@@ -274,6 +275,19 @@ class _PsbtSignFlowDialogState extends State<_PsbtSignFlowDialog> {
     // The seal lands only once the engine, re-reading the signed copy, says
     // it carries a signature.
     final sealed = _isSigned && i != null && i.carriesSignature;
+    // A transaction several keys sign: the wallet ring counts the
+    // signatures, an arc a key the engine named — in fingerprint order, so
+    // a key keeps its arc when it signs — and stands where the seal row and
+    // the "Signatures" line would.
+    final keys = i == null || i.signers.length < 2
+        ? null
+        : ([...i.signers]..sort(
+                (a, b) => a.fingerprint.toLowerCase().compareTo(
+                  b.fingerprint.toLowerCase(),
+                ),
+              ))
+              .map((x) => x.hasSigned)
+              .toList();
 
     final body = Column(
       mainAxisSize: MainAxisSize.min,
@@ -288,7 +302,10 @@ class _PsbtSignFlowDialogState extends State<_PsbtSignFlowDialog> {
               : 'Not signed yet',
         ),
         const SizedBox(height: AppSpacing.lg),
-        if (sealed) ...[
+        if (keys != null) ...[
+          _RingHeader(inspection: i!, keys: keys, sealed: sealed),
+          const SizedBox(height: AppSpacing.lg),
+        ] else if (sealed) ...[
           Row(
             children: [
               const SealMark(stamped: true, size: 32),
@@ -317,7 +334,7 @@ class _PsbtSignFlowDialogState extends State<_PsbtSignFlowDialog> {
           style: AppTypography.caption.copyWith(color: s.inkSecondary),
         ),
         const SizedBox(height: AppSpacing.xl),
-        _details(i, s, phone),
+        _details(i, s, phone, ringed: keys != null),
         const SizedBox(height: AppSpacing.xl),
         if (phone) _phoneExportRow() else _desktopExportMenu(s),
         if (hidesSpend) ...[
@@ -521,7 +538,14 @@ class _PsbtSignFlowDialogState extends State<_PsbtSignFlowDialog> {
     );
   }
 
-  Widget _details(PsbtInspection? i, AppScheme s, bool phone) {
+  /// [ringed]: the wallet ring above already counts the signatures, so the
+  /// "Signatures" line is not printed a second time.
+  Widget _details(
+    PsbtInspection? i,
+    AppScheme s,
+    bool phone, {
+    bool ringed = false,
+  }) {
     if (i == null) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: AppSpacing.xl),
@@ -633,15 +657,16 @@ class _PsbtSignFlowDialogState extends State<_PsbtSignFlowDialog> {
         ),
         Divider(height: AppSpacing.xl, color: s.edge),
         _row('Fee', i.feeLabel, s, phone, figure: i.feeSats != null),
-        _row(
-          'Signatures',
-          i.sigsRequired != null
-              ? '${i.sigsPresent} of ${i.sigsRequired}'
-              : '${i.sigsPresent}',
-          s,
-          phone,
-          figure: true,
-        ),
+        if (!ringed)
+          _row(
+            'Signatures',
+            i.sigsRequired != null
+                ? '${i.sigsPresent} of ${i.sigsRequired}'
+                : '${i.sigsPresent}',
+            s,
+            phone,
+            figure: true,
+          ),
         if (i.policyHint.isNotEmpty) _row('Policy', i.policyHint, s, phone),
       ],
     );
@@ -682,6 +707,71 @@ class _PsbtSignFlowDialogState extends State<_PsbtSignFlowDialog> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The signatures of a transaction several keys sign: the wallet ring (an
+/// arc a key, lit once it has signed, the count inside), and beside it where
+/// that leaves the transaction — the seal stamped once this wallet's
+/// signature has landed — over what the arcs are.
+class _RingHeader extends StatelessWidget {
+  const _RingHeader({
+    required this.inspection,
+    required this.keys,
+    required this.sealed,
+  });
+
+  final PsbtInspection inspection;
+  final List<bool> keys;
+  final bool sealed;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScheme.of(context);
+    final i = inspection;
+    final r = i.sigsRequired;
+    final left = r == null ? null : r - i.sigsPresent;
+    final state = !sealed
+        ? 'Not signed yet'
+        : (left != null && left > 0)
+        ? 'Needs $left more signature${left == 1 ? '' : 's'}'
+        : 'Signed';
+    final n = keys.length;
+    return Row(
+      children: [
+        SignatureRing(signed: keys, collected: i.sigsPresent, required: r),
+        const SizedBox(width: AppSpacing.lg),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  if (sealed) ...[
+                    const SealMark(stamped: true, size: 24),
+                    const SizedBox(width: AppSpacing.sm),
+                  ],
+                  Flexible(
+                    child: Text(
+                      state,
+                      style: AppTypography.sectionTitle.copyWith(color: s.ink),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                r == null
+                    ? '$n keys'
+                    : '$n keys · $r signature${r == 1 ? '' : 's'} needed',
+                style: AppTypography.caption.copyWith(color: s.inkSecondary),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

@@ -154,6 +154,15 @@ any release may change anything.
 
 ### Multisig
 
+- **The signatures as the wallet ring.** Co-signing a transaction and the
+  **Co-signatures needed** sheet draw the entry screen's ring beside the
+  state: one arc a key the engine named, lit in the wallet's colour once that
+  key has signed, the count in its middle ("1 of 2 signed") and what the arcs
+  are under the state ("3 keys · 2 signatures needed"). An arc fills as its
+  key's seal stamps; each key keeps its arc, in the wallet's own key order,
+  whatever order the transaction lists its signers in. The row of seals
+  beside the state is gone where the ring stands; the seals stay on the
+  signer rows. A copy that names no keys keeps the seals.
 - **Signing with a device no longer depends on a key's label.** The
   **Co-signatures needed** sheet offers **Sign with USB hardware wallet**
   whenever the quorum is not met and a key this app does not hold is still to

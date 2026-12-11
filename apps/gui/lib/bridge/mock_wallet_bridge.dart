@@ -821,6 +821,63 @@ class MockWalletBridge implements WalletBridge {
     return 'mock_txid_${DateTime.now().millisecondsSinceEpoch}';
   }
 
+  /// Marks a mock PSBT as one of the Treasury's (wallet-2, 2-of-3): its
+  /// inspection names the Treasury's three keys in the order the engine's
+  /// list happens to give — not the wallet's — so the co-sign screens are
+  /// seen keeping each key on its own arc. This app's key (73c5da0a) has
+  /// signed once the copy carries a [_mockSigMarker]; a co-signer has once
+  /// it carries `~by-` and the co-signer's fingerprint
+  /// ([mockCosignerSignature]).
+  static const String mockTreasuryPsbtMarker = '~2of3';
+
+  /// What a co-signer's signature looks like on a Treasury mock PSBT.
+  static String mockCosignerSignature(String fingerprint) => '~by-$fingerprint';
+
+  PsbtInspection _mockTreasuryInspection(String psbtBase64) {
+    // The engine's order, deliberately not the wallet's (73c5da0a,
+    // f0b68896, a1b2c3d4).
+    const fingerprints = ['a1b2c3d4', '73c5da0a', 'f0b68896'];
+    bool signedBy(String fp) => fp == '73c5da0a'
+        ? psbtBase64.contains(_mockSigMarker)
+        : psbtBase64.contains(mockCosignerSignature(fp));
+    final present = fingerprints.where(signedBy).length;
+    return PsbtInspection(
+      inputs: const [
+        PsbtInput(
+          outpoint: 'feedface0001:0',
+          amountSats: 5000000,
+          displayAmount: '0.05000000 BTC',
+          isMine: true,
+        ),
+      ],
+      outputs: const [
+        PsbtOutput(
+          address: 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx',
+          amountSats: 1500000,
+          displayAmount: '0.01500000 BTC',
+          isMine: false,
+        ),
+        PsbtOutput(
+          address: 'tb1qtreasurychange0000000000000000000000',
+          amountSats: 3497800,
+          displayAmount: '0.03497800 BTC',
+          isMine: true,
+        ),
+      ],
+      feeSats: 2200,
+      feeDisplay: '2200 sats',
+      sigsPresent: present,
+      sigsRequired: 2,
+      signers: [
+        for (final fp in fingerprints)
+          PsbtSigner(fingerprint: fp, hasSigned: signedBy(fp)),
+      ],
+      policyHint: '2-of-3 multisig',
+      rawPsbt: psbtBase64,
+      ownershipKnown: true,
+    );
+  }
+
   /// Body of every mock PSBT. Signatures are appended as [_mockSigMarker]s,
   /// so pasting a "signed" copy back moves the quorum chart the way a real
   /// one does.
@@ -2185,6 +2242,9 @@ class MockWalletBridge implements WalletBridge {
         .clamp(0, fingerprints.length);
     if (psbtBase64.contains(_mockBumpMarker)) {
       return _mockBumpInspection(psbtBase64, signed);
+    }
+    if (psbtBase64.contains(mockTreasuryPsbtMarker)) {
+      return _mockTreasuryInspection(psbtBase64);
     }
     // The shape a current engine answers with a wallet open: every input
     // priced and owned, the recipient not ours, the change ours — so the

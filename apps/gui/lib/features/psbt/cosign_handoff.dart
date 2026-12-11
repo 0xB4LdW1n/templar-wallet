@@ -1,19 +1,21 @@
 // The co-signature hand-off sheets: the surface a transaction sits on while it
 // is out with its co-signers.
 //
-// One shape, two chains. The quorum sits at the top — the state in words, a
-// seal per required signature, and a row per co-signer whose seal is stamped
-// once the engine sees that key's signature — and, while a key this app does
-// not hold is still to sign, the button that plugs a device in and signs
-// right here. Below it, the copy going out: a QR
-// where the chain has one, the artifact itself, and Copy · Save · Paste in
-// one row. Paste is the way a signed copy comes back: it opens a box (filled
-// from the clipboard when a transaction is on it), the copy is read, and its
-// signatures are FOLDED INTO the copy being handed out. Signing in turn or
-// in parallel both work; a copy that brings nothing new is refused with the
-// reason instead of quietly replacing what was there. Every collected
-// signature is shown landing: the co-signer's seal stamps, the header line
-// moves, and a note says whose signature arrived and how many are left.
+// One shape, two chains. The quorum sits at the top — the state in words
+// beside the wallet ring (an arc a co-signer, lit once its signature is in;
+// a seal per required signature where the engine named nobody), and a row
+// per co-signer whose seal is stamped once the engine sees that key's
+// signature — and, while a key this app does not hold is still to sign, the
+// button that plugs a device in and signs right here. Below it, the copy
+// going out: a QR where the chain has one, the artifact itself, and Copy ·
+// Save · Paste in one row. Paste is the way a signed copy comes back: it
+// opens a box (filled from the clipboard when a transaction is on it), the
+// copy is read, and its signatures are FOLDED INTO the copy being handed
+// out. Signing in turn or in parallel both work; a copy that brings nothing
+// new is refused with the reason instead of quietly replacing what was
+// there. Every collected signature is shown landing: the co-signer's seal
+// stamps, its arc on the ring fills, the header line moves, and a note says
+// whose signature arrived and how many are left.
 // Scan and file remain as the other ways back.
 //
 // Lives here rather than inside the Send screen because it is also where a
@@ -1421,10 +1423,15 @@ class _HandoffBody extends StatelessWidget {
         ],
         // ── Who has signed ──────────────────────────────────────────────
         if (q != null) ...[
+          // With the keys named, the wallet ring counts the signatures, an
+          // arc a key in the rows' order; with only counts, the seals do.
           SignatureHeader(
             state: remaining ?? '',
             signed: q.collected,
             required: q.needed,
+            keys: slots == null || slots!.isEmpty
+                ? null
+                : [for (final x in slots!) x.signed],
           ),
           if (slots != null && slots!.isNotEmpty) ...[
             const SizedBox(height: AppSpacing.lg),

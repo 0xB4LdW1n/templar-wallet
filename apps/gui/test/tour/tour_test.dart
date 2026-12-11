@@ -692,6 +692,45 @@ void main() {
       }
     }
 
+    if (_want('ring')) {
+      // The wallet ring on the Treasury's (2-of-3) signing screen: nothing
+      // signed, this wallet's signature, then a copy Key 3 signed that this
+      // wallet completes — an arc lit per signature, each on its key.
+      const treasury =
+          'cHNidP8BAH0ringtour${MockWalletBridge.mockTreasuryPsbtMarker}';
+      await _go(tester, AppRoutes.walletPicker, ms: 1200);
+      await _tapText(tester, 'Treasury 2-of-3', ms: 2500);
+      if (find.text('Open').hitTestable().evaluate().isNotEmpty) {
+        await _tapText(tester, 'Open', ms: 2500);
+      }
+      Future<void> load(String psbt) async {
+        await _tapText(tester, 'Bitcoin', ms: 1200);
+        await _tapText(tester, 'Paste', ms: 800);
+        await _type(tester, 'Base64 PSBT', psbt);
+        await _tapText(tester, 'Load and inspect', ms: 1800);
+      }
+
+      await _go(tester, AppRoutes.cosign, ms: 1800);
+      await load(treasury);
+      await _shot(tester, 'ring-sign-0');
+      Future<void> sign() async {
+        await _reveal(tester, 'Decline');
+        await _tapText(tester, 'Sign', ms: 1800);
+        // Back to the top, where the ring is.
+        await _scroll(tester, 2000);
+      }
+
+      await sign();
+      await _shot(tester, 'ring-sign-1');
+      await _go(tester, AppRoutes.dashboard, ms: 600);
+      await _go(tester, AppRoutes.cosign, ms: 1800);
+      await load(
+        '$treasury${MockWalletBridge.mockCosignerSignature('a1b2c3d4')}',
+      );
+      await sign();
+      await _shot(tester, 'ring-sign-2');
+    }
+
     if (_want('rbf')) {
       // The fee-bump dialog on the mock's pending payment: the form, then
       // the priced bump with its before and after.

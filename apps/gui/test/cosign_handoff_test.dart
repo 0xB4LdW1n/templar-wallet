@@ -253,7 +253,7 @@ void main() {
       await _pump(t, sheet(_QuorumBridge()));
 
       expect(find.byType(SignerList), findsOneWidget);
-      expect(find.text('1 of 2 signatures'), findsOneWidget);
+      expect(find.text('1 of 2'), findsOneWidget);
       expect(find.text('Needs 1 more signature'), findsOneWidget);
       // Every signer is a row: the local key tagged as this wallet, the
       // others by their position until they are named — the same "Key N"
@@ -309,11 +309,11 @@ void main() {
       t,
     ) async {
       await _pump(t, sheet(_QuorumBridge()));
-      expect(find.text('1 of 2 signatures'), findsOneWidget);
+      expect(find.text('1 of 2'), findsOneWidget);
 
       await _paste(t, '$_psbt~sigB');
 
-      expect(find.text('2 of 2 signatures'), findsOneWidget);
+      expect(find.text('2 of 2'), findsOneWidget);
       expect(find.text('Fully signed, ready to broadcast'), findsOneWidget);
       expect(find.text('Signed'), findsNWidgets(2));
       // The note says whose signature arrived and where that leaves things.
@@ -357,10 +357,10 @@ void main() {
         ),
       );
       await _paste(t, 'cHNidP8BAH0partial~sigB');
-      expect(find.text('1 of 2 signatures'), findsOneWidget);
+      expect(find.text('1 of 2'), findsOneWidget);
 
       await _paste(t, 'cHNidP8BAH0partial~sigC');
-      expect(find.text('2 of 2 signatures'), findsOneWidget);
+      expect(find.text('2 of 2'), findsOneWidget);
       expect(_artifactOnScreen(t), 'cHNidP8BAH0partial~sigB~sigC');
     });
 
@@ -375,7 +375,7 @@ void main() {
       await _paste(t, _psbt);
 
       expect(find.textContaining('carries nothing new'), findsOneWidget);
-      expect(find.text('1 of 2 signatures'), findsOneWidget);
+      expect(find.text('1 of 2'), findsOneWidget);
       expect(bridge.combines, 0);
       // The box stays open, with the verdict in it.
       expect(find.byType(TextField), findsOneWidget);
@@ -389,7 +389,7 @@ void main() {
         find.textContaining('No new signature in that copy'),
         findsOneWidget,
       );
-      expect(find.text('1 of 2 signatures'), findsOneWidget);
+      expect(find.text('1 of 2'), findsOneWidget);
     });
 
     testWidgets('an unreadable paste says so and leaves the chart alone', (
@@ -401,7 +401,7 @@ void main() {
 
       expect(find.textContaining('that is not a PSBT'), findsOneWidget);
       // Still the quorum of the copy that went out — nothing was adopted.
-      expect(find.text('1 of 2 signatures'), findsOneWidget);
+      expect(find.text('1 of 2'), findsOneWidget);
       expect(_artifactOnScreen(t), _psbt);
     });
 
@@ -458,7 +458,7 @@ void main() {
         ),
       );
 
-      expect(find.text('1 of 2 signatures'), findsOneWidget);
+      expect(find.text('1 of 2'), findsOneWidget);
       expect(find.text('Needs 1 more signature'), findsOneWidget);
       // The PSET goes out as a QR too — the ur:bytes frames the stub hands
       // back — beside the clipboard, file and paste routes.
@@ -469,7 +469,7 @@ void main() {
 
       await _paste(t, 'cHNldP8Bpartial~sigB');
 
-      expect(find.text('2 of 2 signatures'), findsOneWidget);
+      expect(find.text('2 of 2'), findsOneWidget);
       expect(find.text('Fully signed, ready to broadcast'), findsOneWidget);
       expect(bridge.combines, 1);
       expect(_artifactOnScreen(t), 'cHNldP8Bpartial~sigA~sigB');

@@ -87,6 +87,13 @@ List<CosignerEntry> resolveCosigners({
 /// each is paired with the entry of the same fingerprint, when the wallet has
 /// one. A fingerprint the wallet does not know still gets a slot, shown by
 /// its fingerprint — the chart must never drop a signer the engine reported.
+///
+/// The slots come back in the wallet's own key order (Key 1, Key 2, …), then
+/// any key the wallet does not know by fingerprint — never in the order the
+/// transaction happens to list them, which can change as signatures come in
+/// (a PSET lists the signers present first). A slot is a key, and on the
+/// ring it is an arc: the same key keeps the same place before and after it
+/// signs.
 List<SignerSlot> signerSlotsFor({
   required List<CosignerEntry> entries,
   required Iterable<String> signerFingerprints,
@@ -94,6 +101,15 @@ List<SignerSlot> signerSlotsFor({
 }) {
   final byFp = {for (final e in entries) e.fingerprint.toLowerCase(): e};
   final signed = signedFingerprints.map((f) => f.toLowerCase()).toSet();
+  int rank(SignerSlot a, SignerSlot b) {
+    final ea = byFp[a.id.toLowerCase()];
+    final eb = byFp[b.id.toLowerCase()];
+    if (ea != null && eb != null) return ea.index.compareTo(eb.index);
+    if (ea != null) return -1;
+    if (eb != null) return 1;
+    return a.id.toLowerCase().compareTo(b.id.toLowerCase());
+  }
+
   return [
     for (final fp in signerFingerprints)
       () {
@@ -107,7 +123,7 @@ List<SignerSlot> signerSlotsFor({
           isLocal: e?.isLocal ?? false,
         );
       }(),
-  ];
+  ]..sort(rank);
 }
 
 /// The mark of a multisig, small: the key ring with one arc of several in

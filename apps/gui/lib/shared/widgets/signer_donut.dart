@@ -1,9 +1,11 @@
 // Who has signed a transaction, and how many signatures are still missing.
 //
 // Two pictures of the same fact. [SignatureHeader] + [SignerList] are what
-// the co-sign panel and the hand-off sheets draw: the state in words, a seal
-// per required signature, and one row per key with its seal stamped once the
-// engine says that key has signed. [SignerDonut] / [SignerChart] are the
+// the co-sign panel and the hand-off sheets draw: the state in words beside
+// the wallet ring (an arc a key, lit once it has signed) — or, where the
+// engine named no keys, a seal per required signature — and one row per key
+// with its seal stamped once the engine says that key has signed.
+// [SignerDonut] / [SignerChart] are the
 // older ring form, kept for callers that still want a ring; they draw in the
 // same neutral material — a key is a hairline arc, a signature is ink.
 //
@@ -21,6 +23,7 @@ import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import 'list_rows.dart' show ListCard, kListPad, kListTile, kListGap;
 import 'seal_mark.dart';
+import 'wallet_ring.dart' show SignatureRing;
 
 /// One signer of a transaction, as the chart draws it.
 ///
@@ -71,6 +74,12 @@ const int maxTallySeals = 7;
 /// [signed] and [required] are the engine's numbers (signatures present,
 /// signatures the policy needs). With no [required] the tally is not drawn:
 /// a row of seals for an unknown quorum would be a number nobody gave us.
+///
+/// With [keys] — one entry a key the engine named, in a stable order,
+/// whether it has signed — the wallet ring stands before the words instead
+/// of the tally: an arc a key, lit once its signature is in, the count in
+/// its middle ([SignatureRing]); the caption then says what the arcs are
+/// ("3 keys · 2 signatures needed"). The seals stay on the signer rows.
 class SignatureHeader extends StatelessWidget {
   const SignatureHeader({
     super.key,
@@ -78,6 +87,7 @@ class SignatureHeader extends StatelessWidget {
     required this.signed,
     this.required,
     this.caption,
+    this.keys,
   });
 
   /// "Needs 1 more signature", "Fully signed, ready to broadcast", …
@@ -88,10 +98,44 @@ class SignatureHeader extends StatelessWidget {
   /// Replaces the default "1 of 2 signatures" line.
   final String? caption;
 
+  /// Whether each key the transaction names has signed, in a stable order.
+  /// Two or more draw the ring.
+  final List<bool>? keys;
+
   @override
   Widget build(BuildContext context) {
     final s = AppScheme.of(context);
     final r = required;
+    final ring = keys;
+    if (ring != null && ring.length > 1) {
+      final n = ring.length;
+      final needs = r == null
+          ? ''
+          : ' · $r signature${r == 1 ? '' : 's'} needed';
+      return Row(
+        children: [
+          SignatureRing(signed: ring, collected: signed, required: r),
+          const SizedBox(width: AppSpacing.lg),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  state,
+                  style: AppTypography.sectionTitle.copyWith(color: s.ink),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  caption ?? '$n keys$needs',
+                  style: AppTypography.caption.copyWith(color: s.inkSecondary),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
     final count =
         caption ??
         (r != null
