@@ -27,6 +27,7 @@ import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import '../receive/address_dialogs.dart' show showAddressLabelPrompt;
 import 'models/pending_consolidation.dart';
+import 'consolidation_flow.dart';
 import 'models/utxo.dart';
 import 'selection_counter.dart';
 import 'utxo_wall.dart';
@@ -496,6 +497,10 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
         context,
         walletId: walletId,
         unsignedPsbt: unsigned,
+        bridge: _bridge,
+        // Many coins into one, drawn from the engine's reading of what it
+        // built: the coins, the new coin and the fee, to scale.
+        flowOf: ConsolidationFlow.of,
         title: 'Consolidate coins',
         summary:
             'Merging ${merged.length} coins into a single new coin of '

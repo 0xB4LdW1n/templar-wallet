@@ -125,6 +125,13 @@ any release may change anything.
   sit on 3 addresses; spending them together links them"), on the
   selection bar and on the consolidation bar alike. Frozen coins are not
   spent, so they link nothing and are not counted.
+- **A consolidation drawn as a flow.** Its review draws the transaction
+  the engine built: the coins on the left, the one new coin and the fee on
+  the right, to scale, every figure from the engine's reading of it. With
+  an amount or the fee unknown nothing is drawn. The sign flow takes an
+  optional drawing for this (`showPsbtSignFlow(flowOf:)`); Send and
+  Activity are unchanged. The mock bridge reads back the consolidation it
+  built.
 
 ### Test servers
 

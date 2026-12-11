@@ -752,6 +752,25 @@ void main() {
         }
       }
       await _shot(tester, 'utxo-use-counter');
+      // The consolidation: its bar (fee, the privacy line), then its review
+      // with the coins drawn into one.
+      if (await _tapText(tester, 'Consolidate', ms: 800, last: true)) {
+        await _shot(tester, 'utxo-use-consolidate');
+        if (await _tapText(
+          tester,
+          _phone ? 'Review' : 'Review & consolidate',
+          ms: 2500,
+          last: true,
+        )) {
+          await _shot(tester, 'utxo-use-flow', settle: 1200);
+          if (_phone) {
+            await _scroll(tester, -400);
+            await _shot(tester, 'utxo-use-flow-2');
+          }
+          await _tapText(tester, 'Cancel', ms: 800, last: true);
+        }
+        await _tapText(tester, 'Cancel', ms: 800, last: true);
+      }
     }
 
     if (_want('cosign')) {

@@ -2255,6 +2255,11 @@ class MockWalletBridge implements WalletBridge {
     if (psbtBase64.contains(mockTreasuryPsbtMarker)) {
       return _mockTreasuryInspection(psbtBase64);
     }
+    final consolidation = _lastConsolidation;
+    if (consolidation != null &&
+        psbtBase64.startsWith(_mockConsolidationPsbt)) {
+      return _mockConsolidationInspection(consolidation, psbtBase64, signed);
+    }
     // The shape a current engine answers with a wallet open: every input
     // priced and owned, the recipient not ours, the change ours — so the
     // co-sign screen's ownership banner and its YOURS chips are exercised on
@@ -3309,7 +3314,59 @@ class MockWalletBridge implements WalletBridge {
     required double feeRate,
   }) async {
     await Future.delayed(const Duration(milliseconds: 400));
-    return 'cHNidP8BAHECAAAAAWNvbnNvbGlkYXRlbW9jaw==';
+    _lastConsolidation = (outpoints: List.of(outpoints), feeRate: feeRate);
+    return _mockConsolidationPsbt;
+  }
+
+  static const _mockConsolidationPsbt =
+      'cHNidP8BAHECAAAAAWNvbnNvbGlkYXRlbW9jaw==';
+
+  /// The coins and rate of the last consolidation built, so its inspection
+  /// reads back what was asked for: those coins in, one new coin of this
+  /// wallet out, a fee at that rate (one-key P2WPKH sizes).
+  ({List<String> outpoints, double feeRate})? _lastConsolidation;
+
+  PsbtInspection _mockConsolidationInspection(
+    ({List<String> outpoints, double feeRate}) c,
+    String psbtBase64,
+    int signed,
+  ) {
+    String btc(int sats) => '${(sats / 1e8).toStringAsFixed(8)} BTC';
+    final coins = [
+      for (final o in c.outpoints)
+        _mockUtxos.where((u) => u.outpoint == o).firstOrNull,
+    ];
+    final total = coins.fold<int>(0, (sum, u) => sum + (u?.amount ?? 0));
+    final fee = (c.feeRate * (11 + 68 * c.outpoints.length + 31)).round();
+    return PsbtInspection(
+      inputs: [
+        for (var i = 0; i < c.outpoints.length; i++)
+          PsbtInput(
+            outpoint: c.outpoints[i],
+            amountSats: coins[i]?.amount,
+            displayAmount: coins[i]?.displayAmount ?? 'unknown',
+            utxoStatus: PsbtUtxoStatus.ok,
+            isMine: true,
+          ),
+      ],
+      outputs: [
+        PsbtOutput(
+          address: 'tb1qmockconsolidated0newcoin0of0this0wallet0x7q',
+          amountSats: total - fee,
+          displayAmount: btc(total - fee),
+          isMine: true,
+        ),
+      ],
+      feeSats: fee,
+      feeDisplay: '$fee sats',
+      sigsPresent: signed.clamp(0, 1),
+      sigsRequired: 1,
+      signers: [PsbtSigner(fingerprint: 'deadbeef', hasSigned: signed > 0)],
+      policyHint: 'Single key',
+      rawPsbt: psbtBase64,
+      utxoCheck: PsbtUtxoStatus.ok,
+      ownershipKnown: true,
+    );
   }
 
   @override

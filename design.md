@@ -533,6 +533,13 @@ Desktop metrics; the phone's follow below.
   the engine gave. The inspection of a transaction to co-sign tells the
   same story as a list, because there every outpoint and address is
   printed in full.
+  A consolidation's review draws its flow too: many coins into one, the
+  coins on the left, the new coin ("New coin", change's hue — it comes
+  back) and the fee on the right, compact and to scale against what the
+  coins hold together, both columns even on a phone. It is drawn from the
+  engine's reading of the transaction it built (`ConsolidationFlow`), and
+  not at all when that reading leaves an amount or the fee unknown. A
+  frozen coin is never among its inputs.
 - **The ring and the register** (the entry screen). One card of two
   halves, alone on the page. The right half is the register: a row a
   wallet — a 40 px circle in the wallet's own colour round the glyph of

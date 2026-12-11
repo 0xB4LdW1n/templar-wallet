@@ -46,6 +46,7 @@ Future<String?> showPsbtSignFlow(
   required String title,
   String? summary,
   WalletBridge? bridge,
+  PsbtFlowBuilder? flowOf,
 }) {
   // Dialog on desktop, bottom sheet on a phone. Neither can be dismissed by
   // tapping outside: backing out of a signing flow is an explicit Cancel.
@@ -58,9 +59,15 @@ Future<String?> showPsbtSignFlow(
       title: title,
       summary: summary,
       bridge: bridge,
+      flowOf: flowOf,
     ),
   );
 }
+
+/// Draws the transaction from the engine's own reading of it
+/// ([PsbtInspection]) — the coin screen's consolidation as a flow. Null
+/// when the reading does not allow a truthful drawing.
+typedef PsbtFlowBuilder = Widget? Function(PsbtInspection inspection);
 
 class _PsbtSignFlowDialog extends StatefulWidget {
   const _PsbtSignFlowDialog({
@@ -69,6 +76,7 @@ class _PsbtSignFlowDialog extends StatefulWidget {
     required this.title,
     this.summary,
     this.bridge,
+    this.flowOf,
   });
 
   final String walletId;
@@ -78,6 +86,9 @@ class _PsbtSignFlowDialog extends StatefulWidget {
 
   /// Test seam. Null in the app, where the global engine is used.
   final WalletBridge? bridge;
+
+  /// Draws the transaction above its details; null draws nothing.
+  final PsbtFlowBuilder? flowOf;
 
   @override
   State<_PsbtSignFlowDialog> createState() => _PsbtSignFlowDialogState();
@@ -334,6 +345,11 @@ class _PsbtSignFlowDialogState extends State<_PsbtSignFlowDialog> {
           style: AppTypography.caption.copyWith(color: s.inkSecondary),
         ),
         const SizedBox(height: AppSpacing.xl),
+        if (i != null)
+          if (widget.flowOf?.call(i) case final flow?) ...[
+            flow,
+            const SizedBox(height: AppSpacing.xl),
+          ],
         _details(i, s, phone, ringed: keys != null),
         const SizedBox(height: AppSpacing.xl),
         if (phone) _phoneExportRow() else _desktopExportMenu(s),
