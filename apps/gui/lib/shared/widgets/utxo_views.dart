@@ -1752,10 +1752,11 @@ class MiniNote extends StatelessWidget {
     required this.seed,
     this.drained = false,
     this.provisional = false,
+    this.tight = false,
   });
 
   /// The coin's own note.
-  MiniNote.of(Utxo utxo, {super.key, required this.tier})
+  MiniNote.of(Utxo utxo, {super.key, required this.tier, this.tight = false})
     : seed = _stableHash(utxo.outpoint),
       drained = utxo.isFrozen,
       provisional = utxo.isPending;
@@ -1766,6 +1767,10 @@ class MiniNote extends StatelessWidget {
   final int seed;
   final bool drained;
   final bool provisional;
+
+  /// The note alone, as long as its tier, outside a list's note column
+  /// (the coin screen's selection counter lays several side by side).
+  final bool tight;
 
   static const double height = AppSpacing.xl;
 
@@ -1797,6 +1802,7 @@ class MiniNote extends StatelessWidget {
         ),
       ),
     );
+    if (tight) return note;
     return SizedBox(
       width: CoinColumns.note,
       height: height,

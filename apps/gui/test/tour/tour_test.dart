@@ -716,6 +716,44 @@ void main() {
       }
     }
 
+    // The coin screen in use: a selection across addresses (the counter at
+    // the foot), the keys on the wall, a consolidation's review drawn as a
+    // flow. Asked for by name only: `--dart-define=TOUR_SCENES=utxo-use`.
+    if (_scenes.split(',').contains('utxo-use')) {
+      await _go(tester, AppRoutes.utxos, ms: 1800);
+      // The coin labels are read from a real file: give it real time.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
+      await _wait(tester, 1200);
+      if (!_phone) await _tapText(tester, 'Notes', ms: 800);
+      // Three coins on three addresses.
+      if (_phone) {
+        // Only the checks on screen: a tap past the list's foot would land
+        // on the tab bar.
+        final checks = find
+            .byWidgetPredicate(
+              (w) => w is Semantics && w.properties.label == 'Select',
+            )
+            .hitTestable();
+        for (final i in const [0, 1, 2]) {
+          if (checks.evaluate().length <= i) break;
+          await tester.tap(checks.at(i), warnIfMissed: false);
+          await _wait(tester, 400);
+        }
+      } else {
+        for (final amount in const [
+          '0.00600000 BTC',
+          '0.00334567 BTC',
+          '0.00200000 BTC',
+        ]) {
+          // The note, not its card's head (the last match on the page).
+          await _tapText(tester, amount, ms: 400, last: true);
+        }
+      }
+      await _shot(tester, 'utxo-use-counter');
+    }
+
     if (_want('cosign')) {
       // The co-sign flow, state by state. The mock reads one signature per
       // `~sig` mark in the blob, so a copy carrying one mark opens as

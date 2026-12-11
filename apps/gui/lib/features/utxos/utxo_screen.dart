@@ -28,6 +28,7 @@ import '../../theme/app_typography.dart';
 import '../receive/address_dialogs.dart' show showAddressLabelPrompt;
 import 'models/pending_consolidation.dart';
 import 'models/utxo.dart';
+import 'selection_counter.dart';
 import 'utxo_wall.dart';
 
 /// How the UTXO set is rendered.
@@ -271,9 +272,29 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
         );
       return;
     }
-    setState(
-      () => _utxos[i] = _utxos[i].copyWith(isSelected: !_utxos[i].isSelected),
-    );
+    setState(() {
+      final picked = !_utxos[i].isSelected;
+      _utxos[i] = _utxos[i].copyWith(isSelected: picked);
+      _pickOrder.remove(_utxos[i].outpoint);
+      if (picked) _pickOrder.add(_utxos[i].outpoint);
+    });
+  }
+
+  /// The outpoints in the order the user picked them: the counter lays the
+  /// picked coins out in it, the newest last.
+  final List<String> _pickOrder = [];
+
+  /// The selection in the order it was picked; coins picked before a reload
+  /// that lost the order follow in the engine's order.
+  List<Utxo> get _selectedInPickOrder {
+    final rank = {for (var i = 0; i < _pickOrder.length; i++) _pickOrder[i]: i};
+    final picked = _selected;
+    final order = {for (var i = 0; i < picked.length; i++) picked[i]: i};
+    return picked..sort((a, b) {
+      final ra = rank[a.outpoint] ?? _pickOrder.length + order[a]!;
+      final rb = rank[b.outpoint] ?? _pickOrder.length + order[b]!;
+      return ra.compareTo(rb);
+    });
   }
 
   bool _freezing = false;
@@ -333,9 +354,10 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
       _selected.isNotEmpty && _selected.every((u) => u.isFrozen);
 
   void _clearSelection() {
-    setState(
-      () => _utxos = _utxos.map((u) => u.copyWith(isSelected: false)).toList(),
-    );
+    setState(() {
+      _utxos = _utxos.map((u) => u.copyWith(isSelected: false)).toList();
+      _pickOrder.clear();
+    });
   }
 
   /// Labels every selected coin at once, from the selection bar.
@@ -808,31 +830,15 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
     _load();
   }
 
-  /// The one quiet line under the title: what is on screen, or what is
-  /// selected once something is.
-  String _summary(
-    BuildContext context, {
-    bool withStates = true,
-    bool followSelection = true,
-  }) {
-    if (followSelection && _selected.isNotEmpty) {
-      return _selectionSummary(context);
-    }
+  /// The one quiet line under the title: what is on screen. The selection
+  /// is stated by its counter at the foot.
+  String _summary(BuildContext context, {bool withStates = true}) {
     final n = _utxos.length;
     final sum = coinSumText(_utxos);
     return [
       n == 1 ? '1 coin' : '$n coins',
       if (withStates && _pendingCount > 0) '$_pendingCount pending',
       if (withStates && _frozenCount > 0) '$_frozenCount frozen',
-      if (sum != null) maskAmount(context, sum),
-    ].join(' · ');
-  }
-
-  String _selectionSummary(BuildContext context) {
-    final selected = _selected;
-    final sum = coinSumText(selected);
-    return [
-      '${selected.length} selected',
       if (sum != null) maskAmount(context, sum),
     ].join(' · ');
   }
@@ -887,6 +893,8 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
               padding: EdgeInsets.fromLTRB(pad, pad, pad, 0),
               child: PageHeader(
                 title: 'UTXOs',
+                // The counter at the foot states the selection; the title's
+                // line keeps saying what is on screen.
                 subtitle: _loading || _error != null ? null : _summary(context),
                 actions: [
                   if (_chain != 'Liquid')
@@ -930,7 +938,13 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
               _buildConsolidateBar()
             else if (_selected.isNotEmpty)
               _BottomActionBar(
-                summary: _selectionSummary(context),
+                notes: PickedNotes(
+                  coins: _selectedInPickOrder,
+                  totals: _assetTotals,
+                ),
+                figure: SelectionFigure(
+                  count: SelectionCount(_selectedInPickOrder),
+                ),
                 allFrozen: _selectionAllFrozen,
                 busy: _freezing,
                 showConsolidate: _chain != 'Liquid',
@@ -994,12 +1008,7 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
                       children: [
                         Expanded(
                           child: Text(
-                            _summary(
-                              context,
-                              withStates: false,
-                              // The rising bar states the selection.
-                              followSelection: false,
-                            ),
+                            _summary(context, withStates: false),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: AppTypography.body.copyWith(
@@ -1057,7 +1066,14 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
                       child: selecting
                           ? _PhoneSelectionBar(
                               key: const ValueKey('selection'),
-                              summary: _selectionSummary(context),
+                              notes: PickedNotes(
+                                coins: _selectedInPickOrder,
+                                totals: _assetTotals,
+                              ),
+                              figure: SelectionFigure(
+                                count: SelectionCount(_selectedInPickOrder),
+                                large: true,
+                              ),
                               allFrozen: _selectionAllFrozen,
                               busy: _freezing,
                               showConsolidate: _chain != 'Liquid',
@@ -1648,11 +1664,13 @@ class _LoadError extends StatelessWidget {
   }
 }
 
-/// Desktop selection bar: what is selected on the left; Label, Clear and
-/// Freeze beside the screen's one filled action, Consolidate.
+/// Desktop selection bar: the counter on the left — the picked coins as
+/// notes in miniature, how many and what they add up to — then Label, Clear
+/// and Freeze beside the screen's one filled action, Consolidate.
 class _BottomActionBar extends StatelessWidget {
   const _BottomActionBar({
-    required this.summary,
+    required this.notes,
+    required this.figure,
     required this.allFrozen,
     required this.busy,
     required this.showConsolidate,
@@ -1663,8 +1681,11 @@ class _BottomActionBar extends StatelessWidget {
     required this.onConsolidate,
   });
 
-  /// `2 selected · 0.01234567 BTC`.
-  final String summary;
+  /// The picked coins in miniature ([PickedNotes]).
+  final Widget notes;
+
+  /// `2 selected · 0.01234567 BTC` ([SelectionFigure]).
+  final Widget figure;
 
   /// Every selected coin is frozen: the freeze button unfreezes.
   final bool allFrozen;
@@ -1697,16 +1718,22 @@ class _BottomActionBar extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              summary,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppTypography.body.copyWith(
-                color: s.ink,
-                fontFeatures: const [FontFeature.tabularFigures()],
+            child: LayoutBuilder(
+              // The notes take what they need, up to under half the room;
+              // the figure is what must always be read whole.
+              builder: (context, c) => Row(
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: c.maxWidth * 0.45),
+                    child: notes,
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Flexible(child: figure),
+                ],
               ),
             ),
           ),
+          const SizedBox(width: AppSpacing.md),
           GhostButton(label: 'Label', onPressed: onTag),
           const SizedBox(width: AppSpacing.sm),
           GhostButton(label: 'Clear', onPressed: onClear),
@@ -1733,12 +1760,14 @@ class _BottomActionBar extends StatelessWidget {
 }
 
 /// Phone selection bar, floating over the list above the tab bar: the
-/// selection on one line with Label and Clear at its end, then Freeze and the
-/// one filled action, Consolidate, side by side.
+/// picked coins as notes in miniature on a line of their own, the count and
+/// the sum with Label and Clear at its end, then Freeze and the one filled
+/// action, Consolidate, side by side.
 class _PhoneSelectionBar extends StatelessWidget {
   const _PhoneSelectionBar({
     super.key,
-    required this.summary,
+    required this.notes,
+    required this.figure,
     required this.allFrozen,
     required this.busy,
     required this.showConsolidate,
@@ -1751,14 +1780,16 @@ class _PhoneSelectionBar extends StatelessWidget {
   /// How much list the bar covers: the bottom padding the list keeps so its
   /// last row can scroll clear of it.
   static const double reserve =
-      AppSpacing.xs +
+      AppSpacing.md +
+      MiniNote.height +
       AppLayout.minTouchTarget +
       AppSpacing.sm +
       AppSpacing.phoneControlHeight +
       AppSpacing.md +
       AppSpacing.lg;
 
-  final String summary;
+  final Widget notes;
+  final Widget figure;
   final bool allFrozen;
   final bool busy;
   final bool showConsolidate;
@@ -1778,7 +1809,7 @@ class _PhoneSelectionBar extends StatelessWidget {
       onPressed: busy ? null : onFreeze,
     );
     return Container(
-      padding: EdgeInsets.fromLTRB(pad, AppSpacing.xs, pad, AppSpacing.md),
+      padding: EdgeInsets.fromLTRB(pad, AppSpacing.md, pad, AppSpacing.md),
       decoration: BoxDecoration(
         color: s.panel,
         border: Border(top: BorderSide(color: s.edge)),
@@ -1788,19 +1819,10 @@ class _PhoneSelectionBar extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Align(alignment: Alignment.centerLeft, child: notes),
           Row(
             children: [
-              Expanded(
-                child: Text(
-                  summary,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.bodyOf(context).copyWith(
-                    color: s.ink,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
+              Expanded(child: figure),
               _TextAction(label: 'Label', onTap: onTag),
               _TextAction(label: 'Clear', onTap: onClear),
             ],

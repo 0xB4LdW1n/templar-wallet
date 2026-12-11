@@ -111,6 +111,16 @@ any release may change anything.
   green and settles into the green dot. A partial or failed sync does not
   close: it ends on its warning or error dot, as before.
 
+### Coins
+
+- **The selection as a counter.** The bar at the foot of the coin screen
+  lays the picked coins out as notes in miniature, in the order they were
+  picked, and counts what a spend of them would take: the figure counts
+  from the old sum to the new one as a coin is picked or put back. A frozen
+  coin (or one an open payjoin holds) is shown drained and left out of the
+  sum, and the line says so. The title's line keeps saying what is on
+  screen.
+
 ### Test servers
 
 - **Join a test server with one setting.** Settings › Network › Nodes and explorers ›

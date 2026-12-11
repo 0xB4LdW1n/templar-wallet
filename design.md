@@ -508,6 +508,14 @@ Desktop metrics; the phone's follow below.
   (`AddressCoinGroup`), each head on two lines — the swatch, the label (or
   the address) over the address, the count and the sum — and the whole
   head opens the label prompt.
+- **The counter** (the selection's bar, desktop and phone). What is picked
+  is laid out at the foot as its notes in miniature (`MiniNote`), in the
+  order it was picked — on a phone on a line of their own — then how many
+  and what a spend of them would take (`SelectionFigure`). A frozen coin,
+  or one a payjoin holds, can be picked but is never spent: its note is
+  drained and the line says it was not counted. Past what the bar holds,
+  the rest is a count (`+4`). The title's line keeps saying what is on
+  screen; the selection is the counter's.
 - **The flow** (Send review, and a fee bump's before and after):
   `TxFlowDiagram`. Inputs on the left, outputs and the fee on the right,
   joined by curves through one node. Each box is washed in its role's hue
@@ -680,6 +688,10 @@ seals counts them again.
 - Animate colour, opacity and transform. Never width, height or position
   — except a panel folding open or shut (an expander, the payjoin stage
   once its code is gone), which settles to its new height.
+- **The counter** moves two ways, each for a fact: a coin picked comes
+  into it as its note (a fade and a slight scale, `quick`), and its sum
+  counts from the old figure to the new one (`standard`), tabular, eight
+  decimals all the way.
 - Small rewards, each tied to something true: the chart draws itself and
   lands a dot on "now"; a copy turns into a green check; the seal stamps
   and the dialog's edge closes in green when a signature lands; amounts
