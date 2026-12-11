@@ -285,8 +285,9 @@ class _AppPasswordGateDialogState extends State<_AppPasswordGateDialog> {
               if (_error != null) setState(() => _error = null);
             },
           ),
-          // The Mac's sensor, where the user has it standing in for the
-          // password at confirmation gates (Settings › Security).
+          // The sensor (fingerprint on Android, Touch ID on a Mac), where
+          // the user has it standing in for the password at confirmation
+          // gates (Settings › Security).
           BiometricGateButton(
             reason: 'reveal secret key material',
             onConfirmed: () => Navigator.of(context).pop(true),

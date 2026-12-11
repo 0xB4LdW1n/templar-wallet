@@ -17,11 +17,12 @@ import 'app_dialog.dart';
 /// desk is one click away from spending. Signing is the one action worth
 /// asking twice for.
 ///
-/// On a Mac with Touch ID unlock on (and "Also confirm with Touch ID" left
-/// on), the sheet offers the sensor instead: it prompts as soon as the gate
-/// opens and again from "Use Touch ID", and the passphrase field stays as
-/// the way past a failed or dismissed prompt. See
-/// [BiometricUnlockService.confirm] for what a sensor pass proves.
+/// On Android or a Mac with biometric unlock on (and "Also confirm with
+/// fingerprint" / "… with Touch ID" left on), the sheet offers the sensor
+/// instead: it prompts as soon as the gate opens and again from "Use
+/// fingerprint" / "Use Touch ID", and the passphrase field stays as the way
+/// past a failed or dismissed prompt. See [BiometricUnlockService.confirm]
+/// for what a sensor pass proves.
 ///
 /// Returns true when the password was proven.
 Future<bool> showSpendPasswordGate(
@@ -146,7 +147,9 @@ class _SpendPasswordGateDialogState extends State<_SpendPasswordGateDialog> {
               },
             ),
             BiometricGateButton(
-              reason: 'confirm with Touch ID',
+              // "Templar Wallet is trying to sign" on the Mac, "Confirm to
+              // sign" on Android.
+              reason: widget.confirmLabel.toLowerCase(),
               onConfirmed: () => Navigator.of(context).pop(true),
               onMessage: (m) => setState(() => _error = m),
               fullWidth: phone,
@@ -158,7 +161,8 @@ class _SpendPasswordGateDialogState extends State<_SpendPasswordGateDialog> {
   }
 }
 
-/// "Use Touch ID" beneath a password field.
+/// "Use fingerprint" (Android) or "Use Touch ID" (Mac) beneath a password
+/// field.
 ///
 /// Draws nothing unless [BiometricUnlockService.confirmAvailable] says the
 /// sensor may stand in here. Where it may, it prompts on its own as soon as
@@ -176,7 +180,8 @@ class BiometricGateButton extends StatefulWidget {
     this.fullWidth = false,
   });
 
-  /// What the Mac's sheet says the app is trying to do.
+  /// What the app is trying to do, as a verb phrase: the Mac's sheet says
+  /// "Templar Wallet is trying to sign", Android's prompt "Confirm to sign".
   final String reason;
   final VoidCallback onConfirmed;
   final void Function(String? message)? onMessage;
@@ -240,7 +245,7 @@ class _BiometricGateButtonState extends State<BiometricGateButton> {
       child: Align(
         alignment: Alignment.centerLeft,
         child: SecondaryButton(
-          label: 'Use ${BiometricUnlockService.sensorName}',
+          label: 'Use ${BiometricUnlockService.instance.sensorInline}',
           icon: Icons.fingerprint_outlined,
           isFullWidth: widget.fullWidth,
           onPressed: _busy ? null : _prompt,

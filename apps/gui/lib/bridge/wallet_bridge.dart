@@ -601,9 +601,10 @@ abstract class WalletBridge {
   Future<void> verifyVaultPassphrase(String passphrase);
 
   /// Prove a key from [exportVaultKey] without starting a session — the
-  /// Touch ID counterpart of [verifyVaultPassphrase]: the platform keystore
-  /// only releases the key after a biometric check, so a key that opens this
-  /// vault is proof of presence. Throws with "does not match" when the key
+  /// biometric (Android fingerprint, Mac Touch ID) counterpart of
+  /// [verifyVaultPassphrase]: the platform keystore only releases the key
+  /// after a biometric check, so a key that opens this vault is proof of
+  /// presence. Throws with "does not match" when the key
   /// no longer opens this vault (it was re-created since the key was stored).
   Future<void> verifyVaultKey(String keyHex);
 

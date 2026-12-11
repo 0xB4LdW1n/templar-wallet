@@ -4,7 +4,6 @@
 // locked one is sent through the usual unlock screen first.
 
 import 'dart:async';
-import 'dart:io' show Platform;
 
 import 'package:biometric_storage/biometric_storage.dart' show AuthException;
 import 'package:flutter/material.dart';
@@ -13,17 +12,19 @@ import '../../bridge/bridge_provider.dart';
 import '../../bridge/wallet_bridge.dart';
 import '../../services/biometric_unlock_service.dart';
 import '../../shared/widgets/list_rows.dart';
+import '../../theme/app_scheme.dart';
 import '../../theme/app_spacing.dart';
 import '../vault/lock_action.dart';
 import 'settings_kit.dart';
 
 /// Android and macOS: a fingerprint (Touch ID on a Mac) standing in for the
-/// vault passphrase at launch (see [BiometricUnlockService]). Hidden on
-/// devices without a usable
-/// sensor; disabled, with a hint, when there is a sensor and nothing is
-/// enrolled. Turning it on shows the system prompt right away — the vault
-/// key can only be exported from an open vault, so a locked one is sent
-/// through the usual unlock screen first.
+/// vault passphrase at launch (see [BiometricUnlockService]), and — once it
+/// is on — a second switch, "Also confirm with …", for the confirmation
+/// gates (on by default; the switch turns it off). Hidden on devices without
+/// a usable sensor; disabled, with a hint, when there is a sensor and
+/// nothing is enrolled. Turning it on shows the system prompt right away —
+/// the vault key can only be exported from an open vault, so a locked one is
+/// sent through the usual unlock screen first.
 class BiometricUnlockTile extends StatefulWidget {
   const BiometricUnlockTile({super.key, this.compact = false});
 
@@ -39,7 +40,7 @@ class _BiometricUnlockTileState extends State<BiometricUnlockTile> {
   bool _enabled = false;
   bool _busy = false;
 
-  /// The Mac's second switch: the sensor at the confirmation gates too.
+  /// The second switch: the sensor at the confirmation gates too.
   bool _confirm = false;
 
   @override
@@ -62,13 +63,13 @@ class _BiometricUnlockTileState extends State<BiometricUnlockTile> {
   }
 
   Future<void> _toggleConfirm(bool on) async {
-    await BiometricUnlockService.instance.setConfirmEnabled(on);
+    final bio = BiometricUnlockService.instance;
+    await bio.setConfirmEnabled(on);
     if (!mounted) return;
     setState(() => _confirm = on);
     _snack(
       on
-          ? '${BiometricUnlockService.sensorName} now confirms signing and '
-                'reveals too.'
+          ? '${bio.sensor} now confirms signing and reveals too.'
           : 'Confirmations ask for the passphrase again.',
     );
   }
@@ -119,7 +120,7 @@ class _BiometricUnlockTileState extends State<BiometricUnlockTile> {
     if (mounted) setState(() => _busy = true);
     try {
       await BiometricUnlockService.instance.enable();
-      _snack('${BiometricUnlockService.sensorName} unlock is on.');
+      _snack('${BiometricUnlockService.instance.sensor} unlock is on.');
     } on BiometricUnlockCancelled {
       // Prompt dismissed: the switch simply stays off.
     } catch (e) {
@@ -128,7 +129,7 @@ class _BiometricUnlockTileState extends State<BiometricUnlockTile> {
       // of the UI and say what to do instead.
       debugPrint('biometric unlock enable: $e');
       final raw = e.toString().toLowerCase();
-      final mac = Platform.isMacOS;
+      final mac = BiometricUnlockService.instance.onMac;
       final String msg;
       if (raw.contains('enrolled') || raw.contains('none_enrolled')) {
         msg = mac
@@ -163,14 +164,26 @@ class _BiometricUnlockTileState extends State<BiometricUnlockTile> {
 
   @override
   Widget build(BuildContext context) {
+    final bio = BiometricUnlockService.instance;
     final availability = _availability;
     final usable = availability == BiometricAvailability.available;
+    final mac = bio.onMac;
+    // The second switch, under the first: the sensor at the confirmation
+    // gates. Only shown while the unlock is on — without the sealed key
+    // there is nothing for a confirmation to prove.
+    final confirmRow = bio.confirmPlatformOk && _enabled;
+    final confirmTitle = 'Also confirm with ${bio.sensorInline}';
+    final confirmSwitch = ListSwitch(
+      value: _confirm,
+      onChanged: _busy ? null : _toggleConfirm,
+      semanticLabel: confirmTitle,
+    );
 
     if (widget.compact) {
       // Inside the settings list the row is always drawn — the list decides
       // whether this device has a sensor at all, and a row that vanished
       // mid-card would leave a hairline with nothing under it.
-      final sensor = BiometricUnlockService.sensorName;
+      final sensor = bio.sensor;
       final String subtitle;
       if (availability == null) {
         subtitle = 'Checking this device…';
@@ -179,13 +192,13 @@ class _BiometricUnlockTileState extends State<BiometricUnlockTile> {
       } else if (availability == BiometricAvailability.unavailable) {
         subtitle = 'Not available on this device';
       } else {
-        subtitle = Platform.isMacOS
+        subtitle = mac
             ? 'No fingerprint enrolled in Touch ID'
             : 'No fingerprint enrolled on this device';
       }
-      return ListRow(
+      final unlockRow = ListRow(
         icon: Icons.fingerprint_outlined,
-        title: Platform.isMacOS ? 'Touch ID unlock' : 'Biometric unlock',
+        title: mac ? 'Touch ID unlock' : 'Biometric unlock',
         subtitle: subtitle,
         trailing: ListSwitch(
           value: _enabled,
@@ -193,22 +206,36 @@ class _BiometricUnlockTileState extends State<BiometricUnlockTile> {
           semanticLabel: 'Biometric unlock',
         ),
       );
+      if (!confirmRow) return unlockRow;
+      // Two rows of the one card: the card draws hairlines between its own
+      // children only, so the one between these two is drawn here, the
+      // same way.
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          unlockRow,
+          Divider(
+            height: 1,
+            thickness: 1,
+            color: AppScheme.of(context).edge,
+            indent: kListTextInset,
+          ),
+          ListRow(
+            icon: Icons.verified_user_outlined,
+            title: confirmTitle,
+            subtitle: 'Signing, sharing and reveals',
+            trailing: confirmSwitch,
+          ),
+        ],
+      );
     }
 
     if (availability == null ||
         availability == BiometricAvailability.unavailable) {
       return const SizedBox.shrink();
     }
-    // The Mac gets a second switch under the first: the sensor at the
-    // confirmation gates. Only shown while the unlock is on — without the
-    // sealed key there is nothing for a confirmation to prove.
-    final mac = Platform.isMacOS;
-    final confirmRow = mac && _enabled;
     final String unlockNote = usable
-        ? mac
-              ? 'Touch ID opens the vault at launch and after "Lock now".'
-              : '${BiometricUnlockService.sensorName} opens the vault. The '
-                    'passphrase is still asked to reveal the seed and to sign.'
+        ? '${bio.sensor} opens the vault at launch and after "Lock now".'
         : mac
         ? 'No fingerprint is enrolled in Touch ID. Add one in System '
               'Settings › Touch ID & Password first.'
@@ -216,8 +243,8 @@ class _BiometricUnlockTileState extends State<BiometricUnlockTile> {
               'settings first.';
     final note = confirmRow
         ? '$unlockNote With confirmations on, signing, sharing wallet data '
-              'and revealing the seed take Touch ID in place of the app '
-              'password. The password always works too.'
+              'and revealing the seed take ${bio.sensorInline} in place of the '
+              'app password. The password always works too.'
         : unlockNote;
     // Brings its own top gap so the Security page leaves none behind on a
     // device without a sensor.
@@ -244,13 +271,9 @@ class _BiometricUnlockTileState extends State<BiometricUnlockTile> {
           if (confirmRow)
             SettingsRow(
               icon: Icons.verified_user_outlined,
-              title: 'Also confirm with Touch ID',
+              title: confirmTitle,
               subtitle: 'Signing, sharing and reveals',
-              trailing: ListSwitch(
-                value: _confirm,
-                onChanged: _busy ? null : _toggleConfirm,
-                semanticLabel: 'Also confirm with Touch ID',
-              ),
+              trailing: confirmSwitch,
             ),
         ],
       ),

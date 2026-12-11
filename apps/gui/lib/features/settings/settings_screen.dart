@@ -1740,8 +1740,9 @@ class _SecuritySectionState extends State<_SecuritySection> {
       children: [
         _vaultGroup,
         // Fingerprint (Touch ID on a Mac) in place of the passphrase at
-        // launch. The group brings its own top gap so it can vanish on
-        // devices without a sensor without leaving a double gap.
+        // launch and at the confirmation gates. The group brings its own
+        // top gap so it can vanish on devices without a sensor without
+        // leaving a double gap.
         //
         // On a phone the settings root already shows the compact skin of this
         // very switch, and the auto-lock row beside it.

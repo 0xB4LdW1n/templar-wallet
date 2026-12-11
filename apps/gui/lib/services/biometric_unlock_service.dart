@@ -34,14 +34,20 @@ import '../bridge/wallet_bridge.dart';
 ///
 /// # The confirmation gates
 ///
-/// On the Mac, and only there by decision, the same sealed key can also stand
-/// in for the passphrase at the *confirmation* gates — signing, sharing
-/// wallet data, revealing a seed. [confirm] shows the Touch ID sheet, reads
-/// the key, and asks the engine to prove it against the vault without opening
-/// a session (`verify_vault_key`, the twin of `verify_vault_passphrase`).
-/// The user can switch this off separately ("Also confirm with Touch ID");
-/// the passphrase always works too. Android keeps asking for the passphrase
-/// at those gates. The app PIN, when set, still comes first.
+/// On Android and on the Mac the same sealed key can also stand in for the
+/// passphrase at the *confirmation* gates — signing, sharing wallet data,
+/// revealing a seed (decision 0006; Android since 2026-12-11). [confirm]
+/// shows the system prompt, reads the key, and asks the engine to prove it
+/// against the vault without opening a session (`verify_vault_key`, the twin
+/// of `verify_vault_passphrase`). Reading the key *is* the biometric check:
+/// the Keystore (or the enclave) releases it only after a class-3 pass bound
+/// to that very decrypt, so a key that opens this vault is proof that the
+/// enrolled user was present for this confirmation. On Android the prompt
+/// asks for an explicit confirm step ([AndroidPromptInfo.confirmationRequired])
+/// so a passive sensor — a class-3 face sensor — cannot confirm a signature
+/// with a glance. The user can switch this off separately ("Also confirm
+/// with fingerprint" / "… with Touch ID"); the passphrase always works too,
+/// and a dismissed or failed prompt leaves the passphrase field in charge.
 ///
 /// # Key handling
 ///
@@ -55,32 +61,39 @@ class BiometricUnlockService {
     : _store = Platform.isMacOS ? _MacKeyStore() : _PluginKeyStore(),
       _bridge = null,
       _platformOk = platformSupported,
-      _confirmPlatformOk = confirmPlatformSupported;
+      _confirmPlatformOk = confirmPlatformSupported,
+      onMac = Platform.isMacOS;
 
   /// Where a sensor can open the vault at all: Android (fingerprint) and
   /// macOS (Touch ID). Screens gate their biometric rows on this.
   static bool get platformSupported => Platform.isAndroid || Platform.isMacOS;
 
   /// Where a sensor can also stand in for the passphrase at a confirmation
-  /// gate: the Mac only. Windows and Linux have no sensor path; Android keeps
-  /// the passphrase at those gates by decision.
-  static bool get confirmPlatformSupported => Platform.isMacOS;
-
-  /// What the sensor is called on this platform, for copy.
-  static String get sensorName => Platform.isMacOS ? 'Touch ID' : 'Fingerprint';
+  /// gate: the same platforms. Windows and Linux have no sensor path.
+  static bool get confirmPlatformSupported =>
+      Platform.isAndroid || Platform.isMacOS;
 
   /// Test seam: a fake store and bridge, and a platform override so the flag
-  /// logic can run on a desktop test host.
+  /// logic — and the copy — can run on any test host. [onMac] picks the
+  /// copy (Touch ID or fingerprint); the default is Android's.
   @visibleForTesting
   BiometricUnlockService.forTest({
     required this._store,
     required WalletBridge this._bridge,
     bool platformSupported = true,
     bool confirmPlatformSupported = true,
+    this.onMac = false,
   }) : _platformOk = platformSupported,
        _confirmPlatformOk = confirmPlatformSupported;
 
-  static final BiometricUnlockService instance = BiometricUnlockService._();
+  /// The service the screens use. Tests may put a [forTest] one in its place
+  /// through [debugOverride].
+  static BiometricUnlockService get instance => debugOverride ?? _instance;
+  static final BiometricUnlockService _instance = BiometricUnlockService._();
+
+  /// Widget tests only: the service [instance] answers with, when set.
+  @visibleForTesting
+  static BiometricUnlockService? debugOverride;
 
   static const _kEnabled = 'pref_biometric_unlock';
   static const _kConfirm = 'pref_biometric_confirm';
@@ -90,20 +103,35 @@ class BiometricUnlockService {
   final bool _platformOk;
   final bool _confirmPlatformOk;
 
+  /// Whether the sensor is the Mac's Touch ID (otherwise Android's
+  /// fingerprint). Decides the copy, never the security behaviour.
+  final bool onMac;
+
+  /// Whether this platform lets the sensor stand in at a confirmation gate
+  /// at all — what Settings checks before drawing the "Also confirm" switch.
+  bool get confirmPlatformOk => _confirmPlatformOk;
+
+  /// The sensor's name at the start of a sentence: "Touch ID", "Fingerprint".
+  String get sensor => onMac ? 'Touch ID' : 'Fingerprint';
+
+  /// The sensor's name inside a sentence or a label: "Use Touch ID", "Use
+  /// fingerprint", "Also confirm with fingerprint".
+  String get sensorInline => onMac ? 'Touch ID' : 'fingerprint';
+
   /// Why the last [tryUnlock] returned false, in words meant for the user —
   /// null after a success or a plain dismissal. Never contains key material.
   String? lastMessage;
 
-  static String get _msgKeyGone =>
-      '$sensorName unlock was turned off because the fingerprints on this '
+  String get _msgKeyGone =>
+      '$sensor unlock was turned off because the fingerprints on this '
       'device changed. Unlock with your passphrase, then turn it on again in '
       'Settings.';
-  static String get _msgMismatch =>
-      '$sensorName unlock was turned off because the stored key no longer '
+  String get _msgMismatch =>
+      '$sensor unlock was turned off because the stored key no longer '
       'matches this vault. Unlock with your passphrase, then turn it on again '
       'in Settings.';
-  static String get _msgFailed =>
-      '$sensorName unlock did not work this time. Use your passphrase.';
+  String get _msgFailed =>
+      '$sensor unlock did not work this time. Use your passphrase.';
 
   // Lazy on purpose: touching the global constructs the FFI bridge, which
   // tests must never do.
@@ -223,7 +251,7 @@ class BiometricUnlockService {
       // Lockouts and sensor errors carry the system's own wording
       // ("Too many attempts. Try again later."), never key material.
       debugPrint('biometric unlock: ${e.code}');
-      lastMessage = '$sensorName unavailable: ${e.message}';
+      lastMessage = '$sensor unavailable: ${e.message}';
       return false;
     } catch (e) {
       debugPrint('biometric unlock: failed (${e.runtimeType})');
@@ -241,7 +269,7 @@ class BiometricUnlockService {
 
   /// The user's choice for the confirmation gates. On by default once the
   /// unlock itself is on — the switch exists to turn it off — and always
-  /// false off the Mac.
+  /// false off Android and the Mac.
   Future<bool> isConfirmEnabled() async {
     if (!_confirmPlatformOk) return false;
     final prefs = await SharedPreferences.getInstance();
@@ -253,8 +281,9 @@ class BiometricUnlockService {
     await prefs.setBool(_kConfirm, value);
   }
 
-  /// Whether a confirmation gate should offer the sensor right now: the Mac,
-  /// unlock enabled, the confirmation switch on, and a usable sensor.
+  /// Whether a confirmation gate should offer the sensor right now: Android
+  /// or the Mac, unlock enabled, the confirmation switch on, and a usable
+  /// sensor.
   Future<bool> confirmAvailable() async {
     if (!_confirmPlatformOk) return false;
     if (!await isEnabled()) return false;
@@ -264,7 +293,12 @@ class BiometricUnlockService {
 
   /// Show the sensor prompt and prove the sealed key against the vault
   /// without opening a session — the sensor's answer to "confirm with your
-  /// app password".
+  /// app password". [reason] is what the app is trying to do, as a verb
+  /// phrase ("sign", "reveal secret key material"): the Mac's sheet reads
+  /// "Templar Wallet is trying to sign", Android's prompt "Confirm to sign".
+  ///
+  /// The proof is the engine's (`verify_vault_key`), not Dart's: Dart only
+  /// carries the key from the store to the engine.
   ///
   /// Returns true when the key was proven. Never throws: a dismissed prompt,
   /// a missing sensor, a plugin error all return false and leave the
@@ -304,7 +338,7 @@ class BiometricUnlockService {
       return false;
     } on AuthException catch (e) {
       debugPrint('biometric confirm: ${e.code}');
-      lastMessage = '$sensorName unavailable: ${e.message}';
+      lastMessage = '$sensor unavailable: ${e.message}';
       return false;
     } catch (e) {
       debugPrint('biometric confirm: failed (${e.runtimeType})');
@@ -346,9 +380,10 @@ abstract class BiometricKeyStore {
   /// the Keystore key was invalidated and the plugin dropped the file).
   /// Throws [BiometricUnlockCancelled] when the user dismisses the prompt.
   ///
-  /// [reason] is what the prompt says the app is trying to do, where the
-  /// platform lets the app say it (the Mac's "Templar Wallet is trying to
-  /// …"); null means the unlock wording.
+  /// [reason] is what the prompt says the app is trying to do (the Mac's
+  /// "Templar Wallet is trying to …", Android's "Confirm to …"); null means
+  /// the unlock wording. A non-null [reason] is a confirmation gate: on
+  /// Android its prompt asks for an explicit confirm step.
   Future<String?> read({String? reason});
 
   /// Seal [keyHex]. Shows the prompt. Throws [BiometricUnlockCancelled] when
@@ -387,9 +422,9 @@ class _PluginKeyStore implements BiometricKeyStore {
     ),
   );
 
-  /// Copy of the prompt shown at launch / on "Use fingerprint". No extra
-  /// confirmation step: the sensor read alone opens the vault, and the
-  /// negative button reads as the alternative it really is.
+  /// Copy of the prompt shown at launch / on "Use fingerprint" at the unlock
+  /// screen. No extra confirmation step: the sensor read alone opens the
+  /// vault, and the negative button reads as the alternative it really is.
   static const unlockPrompt = PromptInfo(
     androidPromptInfo: AndroidPromptInfo(
       title: 'Unlock wallet storage',
@@ -419,9 +454,30 @@ class _PluginKeyStore implements BiometricKeyStore {
     }
   }
 
+  /// Copy of the prompt shown at a confirmation gate (signing, sharing
+  /// wallet data, a reveal). Same Keystore key, same per-use class-3 check
+  /// and `CryptoObject` as the unlock — only the words and one flag differ:
+  /// `confirmationRequired` stays true, so a passive class-3 sensor (face)
+  /// needs an explicit tap on the system's Confirm before anything is
+  /// signed or shown (CLAUDE.md rule 3). A fingerprint touch is already an
+  /// explicit act, and Android shows no extra button for it. The negative
+  /// button hands the gate back to the password field.
+  static PromptInfo confirmPrompt(String reason) => PromptInfo(
+    androidPromptInfo: AndroidPromptInfo(
+      title: 'Confirm to $reason',
+      subtitle: 'Templar Wallet',
+      description: 'In place of your app password.',
+      negativeButton: 'Use app password',
+      confirmationRequired: true,
+    ),
+  );
+
   @override
-  Future<String?> read({String? reason}) =>
-      _prompted(() async => (await _file()).read(promptInfo: unlockPrompt));
+  Future<String?> read({String? reason}) => _prompted(
+    () async => (await _file()).read(
+      promptInfo: reason == null ? unlockPrompt : confirmPrompt(reason),
+    ),
+  );
 
   @override
   Future<void> write(String keyHex) => _prompted(
