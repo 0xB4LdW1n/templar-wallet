@@ -10,6 +10,7 @@ import '../../app/app_state.dart';
 import '../../bridge/bridge_provider.dart';
 import '../../bridge/wallet_bridge.dart';
 import '../../services/cosigner_label_store.dart';
+import '../../shared/widgets/app_password_gate.dart';
 import '../../shared/widgets/banners.dart';
 import '../../shared/widgets/buttons.dart';
 import '../../shared/widgets/cards.dart';
@@ -449,6 +450,18 @@ class _CosignViewState extends State<CosignView> {
     }
     final walletId = context.read<AppState>().activeWalletId;
     if (walletId == null) return;
+    // Nothing is signed without the user's confirmation (CLAUDE.md, rule
+    // 3): the key stored here signs only past the app password, as on every
+    // other signing path. A device confirms on its own screen instead
+    // ([_signWithDevice]).
+    final ok = await showSpendPasswordGate(
+      context,
+      message:
+          'Templar is about to sign this transaction with the key stored on '
+          'this ${AppLayout.isMobilePlatform ? 'device' : 'computer'}. '
+          'Nothing is broadcast: the signed copy is shown next.',
+    );
+    if (!ok || !mounted) return;
     await _runSign(
       () => _chain == CosignChain.liquid
           ? _bridge.signPset(walletId, inspection.rawPsbt)

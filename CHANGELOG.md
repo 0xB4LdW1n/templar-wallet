@@ -385,6 +385,11 @@ any release may change anything.
   its name, how its keys are held and its key fingerprint — the registry's,
   as the entry screen prints it; none where it gives none. The lock icon
   gave it its place.
+- **Co-signing asks for the app password.** On the co-sign page, signing
+  with the key stored on this computer or phone went straight to the engine;
+  it now passes the same confirmation as every other signature (password, or
+  the fingerprint where that is on). A cancelled confirmation signs nothing.
+  Signing with a USB device is unchanged: the device confirms on its screen.
 
 ## [0.1.0] — 2026-09-24
 

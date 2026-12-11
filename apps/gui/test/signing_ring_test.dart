@@ -17,6 +17,7 @@ import 'package:templar_wallet/features/psbt/cosign_handoff.dart';
 import 'package:templar_wallet/features/psbt/cosign_view.dart';
 import 'package:templar_wallet/services/cosigner_label_store.dart';
 import 'package:templar_wallet/shared/models/cosigner_label.dart';
+import 'package:templar_wallet/shared/widgets/app_dialog.dart';
 import 'package:templar_wallet/shared/widgets/cosigner_ring.dart';
 import 'package:templar_wallet/shared/widgets/psbt_sign_flow.dart';
 import 'package:templar_wallet/shared/widgets/seal_mark.dart';
@@ -116,8 +117,22 @@ void main() {
     expect(find.byType(SealTally), findsNothing);
     expect(find.byType(SealMark), findsNWidgets(3));
 
-    // ── This wallet signs ─────────────────────────────────────────────────
+    // ── This wallet signs, past the app password ──────────────────────────
     await t.tap(find.text('Sign'));
+    await _settle(t);
+    await t.enterText(
+      find.descendant(
+        of: find.byType(PromptDialog),
+        matching: find.byType(TextField),
+      ),
+      'app password',
+    );
+    await t.tap(
+      find.descendant(
+        of: find.byType(PromptDialog),
+        matching: find.text('Sign'),
+      ),
+    );
     await _settle(t);
 
     expect(_lit(t), [true, false, false]);

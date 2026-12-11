@@ -964,7 +964,11 @@ void main() {
         await _scroll(tester, -520);
         await _shot(tester, 'cosign-inspect-2');
       }
-      await _tapText(tester, 'Sign', ms: 1800);
+      // Signing asks for the app password first (the mock takes any).
+      if (await _tapText(tester, 'Sign', ms: 1200) &&
+          await _type(tester, 'Password', 'correct horse')) {
+        await _tapText(tester, 'Sign', ms: 1800, last: true);
+      }
       await _shot(tester, 'cosign-signed');
       if (!_tall) {
         await _scroll(tester, -520);
@@ -1002,7 +1006,11 @@ void main() {
       await _shot(tester, 'ring-sign-0');
       Future<void> sign() async {
         await _reveal(tester, 'Decline');
-        await _tapText(tester, 'Sign', ms: 1800);
+        // Signing asks for the app password first (the mock takes any).
+        if (await _tapText(tester, 'Sign', ms: 1200) &&
+            await _type(tester, 'Password', 'correct horse')) {
+          await _tapText(tester, 'Sign', ms: 1800, last: true);
+        }
         // Back to the top, where the ring is.
         await _scroll(tester, 2000);
       }
