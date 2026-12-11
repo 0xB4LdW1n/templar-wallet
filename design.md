@@ -554,6 +554,17 @@ Desktop metrics; the phone's follow below.
   fingerprint — so the arc that lights is the row whose seal stamps. Where
   the engine named no keys there is no ring: a seal per required signature
   says it.
+- **The keys** (Wallet info, its first card). The ring at 168 with the
+  quorum in its middle, and beside it (under it on a phone) the key in view
+  in one block of fixed height. A multisig is an arc a key the engine
+  listed, the key on this device lit in the wallet's colour — *this is
+  yours* — and said in words ("Key 1 is on this device"). An arc under the
+  pointer, tapped, or reached with Tab and the arrows names its key: the
+  name the wallet gave it, its fingerprint in mono, its path; a
+  screen reader hears the same per arc. A single key is the closed circle
+  and its fingerprint; a wallet that holds no key is the dashed track and
+  the fingerprint it watches. A multisig whose keys the engine did not list
+  is the closed circle that says "Multisig".
 
 ## The seal
 
@@ -612,6 +623,10 @@ seals counts them again.
   holds a key press: a second Enter is ignored, not queued. The wallets
   themselves come in once when the list is read, one after the other
   (fade, 8 px rise), and never again on that page.
+- **A key stands out.** On Wallet info, the arc being looked at keeps its
+  colour (an unlit one takes the secondary ink) while the others step back
+  (`quick`), and the words beside the ring fade to that key's. The focused
+  arc wears the neutral focus ring. Nothing moves the page.
 - **A signature lights its arc.** On a ring that counts signatures, the arc
   of the key that signed fills with the wallet's colour from its start
   (`emphasized`), in the same frame its seal stamps. Nothing else moves, and

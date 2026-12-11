@@ -14,6 +14,9 @@ import '../../shared/widgets/code_box.dart';
 import '../../shared/widgets/cosigner_ring.dart';
 import '../../shared/widgets/hybrid_kit.dart';
 import '../../shared/widgets/page_header.dart';
+import '../../shared/widgets/wallet_ring.dart';
+import '../../services/cosigner_label_store.dart';
+import '../../theme/app_motion.dart';
 import '../../theme/app_scheme.dart';
 import '../../theme/app_spacing.dart';
 import '../../services/file_export.dart';
@@ -55,6 +58,11 @@ class _WalletInfoScreenState extends State<WalletInfoScreen> {
   /// Why the two keys are not on screen, when they are not: a hardware or
   /// watch-only wallet keeps its seed out of reach, so the engine refuses.
   String? _cosignerKeysError;
+
+  /// A multisig's keys with the names and colours the wallet gave them, for
+  /// the ring. Empty for a single key, and until the label store answers
+  /// (the ring then names its keys "Key N").
+  List<CosignerEntry> _cosigners = const [];
 
   @override
   void initState() {
@@ -178,8 +186,31 @@ class _WalletInfoScreenState extends State<WalletInfoScreen> {
       _info = info;
       _loading = false;
       _error = null;
+      _cosigners = resolveCosigners(
+        cosignerKeys: info.cosignerKeys,
+        labels: const {},
+        localFingerprints: info.localFingerprints,
+      );
     });
+    if (info.cosignerKeys.isNotEmpty) await _loadCosignerNames(walletId);
     if (_isSinglesigWallet) await _loadCosignerKeys(walletId);
+  }
+
+  /// The names the wallet gave its keys. A convenience: the ring works by
+  /// "Key N" and fingerprint without them.
+  Future<void> _loadCosignerNames(String walletId) async {
+    try {
+      final labels = await CosignerLabelStore.instance.load(walletId);
+      final info = _info;
+      if (!mounted || info == null) return;
+      setState(
+        () => _cosigners = resolveCosigners(
+          cosignerKeys: info.cosignerKeys,
+          labels: labels,
+          localFingerprints: info.localFingerprints,
+        ),
+      );
+    } catch (_) {}
   }
 
   /// Fetches the BIP48 and BIP87 cosigner keys. Both come off the seed, so
@@ -361,6 +392,22 @@ class _WalletInfoScreenState extends State<WalletInfoScreen> {
         !type.startsWith('policy');
   }
 
+  /// How this wallet holds its keys, for the ring: from what the engine gave
+  /// (the multisig's keys) and the wallet's type.
+  _Holding _holding(AppState st) {
+    final type = (st.activeWalletType ?? '').toLowerCase();
+    if (_info!.cosignerKeys.isNotEmpty) return _Holding.multisig;
+    if (type.contains('air-gap') || type.contains('airgap')) {
+      return _Holding.airgap;
+    }
+    if (st.isActiveWalletWatchOnly) return _Holding.watchOnly;
+    if (type.contains('multisig') || type.startsWith('policy')) {
+      return _Holding.unknownKeys;
+    }
+    if (st.isActiveWalletHardware) return _Holding.device;
+    return _Holding.software;
+  }
+
   /// "Use this wallet as a cosigner": the two keys, spelled out, with the
   /// wizard field each one goes in.
   ///
@@ -519,6 +566,13 @@ class _WalletInfoScreenState extends State<WalletInfoScreen> {
                   // The phone shell's header already says "Wallet info" with
                   // the arrow back to Settings.
                   if (!phone) const PageHeader(title: 'Wallet info'),
+                  // How the wallet is held, drawn: the wallet ring.
+                  _KeysCard(
+                    info: _info!,
+                    cosigners: _cosigners,
+                    hold: _holding(context.read<AppState>()),
+                  ),
+                  gap,
                   // Identity: key/value rows. Copy and QR only where a value
                   // is something another app asks for character by
                   // character — never on a name.
@@ -784,6 +838,293 @@ class _WalletInfoScreenState extends State<WalletInfoScreen> {
               ),
       ),
     );
+  }
+}
+
+// ── The keys, as the wallet ring ─────────────────────────────────────────────
+
+/// How a wallet holds its keys, as far as the ring needs to know.
+enum _Holding {
+  /// Several keys the engine listed: an arc each.
+  multisig,
+
+  /// A multisig or a policy whose keys the engine did not list: one closed
+  /// circle, never arcs made up for it.
+  unknownKeys,
+  software,
+  device,
+  airgap,
+  watchOnly,
+}
+
+/// The wallet ring, large, and beside it (under it on a phone) the key in
+/// view. One arc a key of a multisig, the arc of the key on this device lit
+/// in the wallet's colour; pointing at an arc, tapping it or tabbing to it
+/// names that key — its name, its fingerprint, its path. A single key is
+/// the closed circle and its fingerprint; a wallet that holds no key is the
+/// dashed track.
+class _KeysCard extends StatefulWidget {
+  const _KeysCard({
+    required this.info,
+    required this.cosigners,
+    required this.hold,
+  });
+
+  final WalletInfo info;
+  final List<CosignerEntry> cosigners;
+  final _Holding hold;
+
+  @override
+  State<_KeysCard> createState() => _KeysCardState();
+}
+
+class _KeysCardState extends State<_KeysCard> {
+  /// The arc being looked at, or null.
+  int? _arc;
+
+  static const double _ringSize = 168;
+
+  /// The detail beside the ring keeps one height whatever it says, so
+  /// looking at a key never moves the page.
+  static const double _detailHeight = 96;
+
+  @override
+  void didUpdateWidget(_KeysCard old) {
+    super.didUpdateWidget(old);
+    if (_arc != null && _arc! >= widget.cosigners.length) _arc = null;
+  }
+
+  String _arcLabel(CosignerEntry e, int n) {
+    final named = e.name != 'Key ${e.index + 1}';
+    final fp = e.fingerprint.isEmpty
+        ? 'no fingerprint'
+        : 'fingerprint ${e.fingerprint}';
+    return [
+      if (named) e.name,
+      'Key ${e.index + 1} of $n',
+      fp,
+      if (e.isLocal) 'on this device',
+    ].join(', ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScheme.of(context);
+    final phone = AppLayout.isPhone(context);
+    final info = widget.info;
+    final keys = widget.cosigners;
+    final multisig = widget.hold == _Holding.multisig && keys.isNotEmpty;
+    final n = keys.length;
+    final m = info.requiredSigs;
+
+    final ({String figure, String caption}) words = switch (widget.hold) {
+      _Holding.multisig when m != null => (
+        figure: '$m of $n',
+        caption: 'Keys to spend',
+      ),
+      _Holding.multisig => (figure: '$n keys', caption: 'Multisig'),
+      _Holding.unknownKeys => (figure: 'Multisig', caption: 'Several keys'),
+      _Holding.software => (figure: '1 key', caption: 'On this device'),
+      _Holding.device => (figure: '1 key', caption: 'On a USB device'),
+      _Holding.airgap => (figure: '1 key', caption: 'Signs by QR'),
+      _Holding.watchOnly => (figure: 'No key', caption: 'Watches only'),
+    };
+
+    final ring = Semantics(
+      container: true,
+      label: '${words.figure}, ${words.caption}',
+      child: WalletRing(
+        keys: switch (widget.hold) {
+          _Holding.multisig => n,
+          _Holding.watchOnly => 0,
+          _ => 1,
+        },
+        quorum: 1,
+        // The key on this device is the lit arc: this one is yours.
+        lit: multisig ? [for (final e in keys) e.isLocal] : null,
+        color: s.accent,
+        size: _ringSize,
+        arcLabels: multisig ? [for (final e in keys) _arcLabel(e, n)] : null,
+        onArc: multisig ? (i) => setState(() => _arc = i) : null,
+        child: ExcludeSemantics(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                words.figure,
+                style: AppTypography.balanceMedium.copyWith(color: s.ink),
+              ),
+              Text(
+                words.caption,
+                style: AppTypography.caption.copyWith(color: s.inkSecondary),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final detail = SizedBox(
+      height: _detailHeight,
+      child: AnimatedSwitcher(
+        duration: AppMotion.of(context, AppMotion.quick),
+        switchInCurve: AppMotion.settle,
+        switchOutCurve: AppMotion.exit,
+        layoutBuilder: (current, previous) => Stack(
+          alignment: phone ? Alignment.topCenter : Alignment.centerLeft,
+          children: [...previous, ?current],
+        ),
+        child: KeyedSubtree(
+          key: ValueKey(_arc),
+          child: _detail(context, multisig ? _arc : null),
+        ),
+      ),
+    );
+
+    return SectionCard(
+      title: 'Keys',
+      child: phone
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(child: ring),
+                const SizedBox(height: AppSpacing.xl),
+                detail,
+              ],
+            )
+          : Row(
+              children: [
+                ring,
+                const SizedBox(width: AppSpacing.xxl),
+                Expanded(child: detail),
+              ],
+            ),
+    );
+  }
+
+  /// What stands beside the ring: the key in view, or what the ring says.
+  Widget _detail(BuildContext context, int? arc) {
+    final s = AppScheme.of(context);
+    final phone = AppLayout.isPhone(context);
+    final info = widget.info;
+    final align = phone ? CrossAxisAlignment.center : CrossAxisAlignment.start;
+    final textAlign = phone ? TextAlign.center : TextAlign.start;
+    Widget eyebrow(String t) =>
+        Text(t, style: AppTypography.eyebrow.copyWith(color: s.inkFaint));
+    Widget title(String t) => Text(
+      t,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: textAlign,
+      style: AppTypography.sectionTitle.copyWith(color: s.ink),
+    );
+    Widget mono(String t) =>
+        SelectableText(t, style: AppTypography.mono.copyWith(color: s.ink));
+    Widget path(String t) =>
+        Text(t, style: AppTypography.monoSmall.copyWith(color: s.inkFaint));
+    Widget caption(String t) => Text(
+      t,
+      textAlign: textAlign,
+      style: AppTypography.caption.copyWith(color: s.inkSecondary),
+    );
+    Widget column(List<Widget> children) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: align,
+      children: children,
+    );
+
+    switch (widget.hold) {
+      case _Holding.multisig:
+        final keys = widget.cosigners;
+        final n = keys.length;
+        if (arc != null && arc < n) {
+          final e = keys[arc];
+          // A key the wallet named is "Key N" in the eyebrow; one it did not
+          // is "Key N" in the title, and the eyebrow counts the keys.
+          final named = e.name != 'Key ${e.index + 1}';
+          return column([
+            eyebrow(named ? 'Key ${e.index + 1} of $n' : 'One of $n keys'),
+            const SizedBox(height: AppSpacing.xs),
+            Row(
+              mainAxisSize: phone ? MainAxisSize.min : MainAxisSize.max,
+              children: [
+                if (e.label.color case final dot?) ...[
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: dot,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                ],
+                Flexible(child: title(e.name)),
+                if (e.isLocal) ...[
+                  const SizedBox(width: AppSpacing.sm),
+                  const QuietTag(label: 'This wallet'),
+                ],
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            mono(e.fingerprint.isEmpty ? 'No fingerprint' : e.fingerprint),
+            if (e.path.isNotEmpty) path('m/${e.path}'),
+          ]);
+        }
+        final local = [
+          for (final e in keys)
+            if (e.isLocal) e.name,
+        ];
+        return column([
+          eyebrow('$n keys'),
+          const SizedBox(height: AppSpacing.xs),
+          title(
+            local.isEmpty
+                ? 'No key on this device'
+                : '${local.join(' and ')} ${local.length == 1 ? 'is' : 'are'} '
+                      'on this device',
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          caption(
+            phone
+                ? 'Tap an arc to see whose key it is'
+                : 'Point at an arc, or Tab to it, to see whose key it is',
+          ),
+        ]);
+      case _Holding.watchOnly:
+        // The ring's middle says there is no key; this says whose it watches.
+        return column([
+          eyebrow('Watches the key'),
+          const SizedBox(height: AppSpacing.xs),
+          mono(
+            info.masterFingerprint.isEmpty
+                ? 'No fingerprint'
+                : info.masterFingerprint,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          caption('Spending needs the wallet that holds it'),
+        ]);
+      case _Holding.unknownKeys:
+        return column([
+          eyebrow('Keys'),
+          const SizedBox(height: AppSpacing.xs),
+          caption('Its keys are in the descriptor below'),
+        ]);
+      case _Holding.software:
+      case _Holding.device:
+      case _Holding.airgap:
+        // The ring's middle says where the key is; this says which it is.
+        return column([
+          eyebrow('Key fingerprint'),
+          const SizedBox(height: AppSpacing.xs),
+          mono(
+            info.masterFingerprint.isEmpty
+                ? 'No fingerprint'
+                : info.masterFingerprint,
+          ),
+          if (info.derivationPath.isNotEmpty) path(info.derivationPath),
+        ]);
+    }
   }
 }
 

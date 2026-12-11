@@ -85,6 +85,18 @@ any release may change anything.
   code's side, still error correction level Q; checked to decode with the
   system's QR readers). Reduced motion shows the states without the motion.
 
+### Wallet info
+
+- **The keys as the wallet ring.** Wallet info opens on a **Keys** card with
+  the entry screen's ring, large: one arc a key of a multisig, the arc of
+  the key on this device lit in the wallet's colour, the quorum in its
+  middle ("2 of 3 · Keys to spend"). Pointing at an arc — tapping it on a
+  phone, or Tab and the arrows — names that key beside the ring: its name
+  from the wallet's key labels, its fingerprint, its path; each arc has its
+  own screen-reader label. A single key is the closed circle with its
+  fingerprint; a watch-only wallet is the dashed track with the fingerprint
+  it watches.
+
 ### Test servers
 
 - **Join a test server with one setting.** Settings › Network › Nodes and explorers ›

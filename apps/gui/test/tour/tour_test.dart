@@ -729,6 +729,32 @@ void main() {
       );
       await sign();
       await _shot(tester, 'ring-sign-2');
+
+      // Wallet info: the Treasury's ring, then Key 2's arc (the bottom one)
+      // under the pointer — tapped on a phone.
+      await _go(tester, AppRoutes.walletInfo, ms: 1800);
+      await _shot(tester, 'ring-info');
+      final rings = find
+          .byWidgetPredicate((w) => w.runtimeType.toString() == 'WalletRing')
+          .hitTestable();
+      if (rings.evaluate().isNotEmpty) {
+        final box = tester.getRect(rings.first);
+        final arc = Offset(box.center.dx, box.bottom - 4);
+        if (_phone) {
+          await tester.tapAt(arc);
+        } else {
+          final mouse = await tester.createGesture(
+            kind: ui.PointerDeviceKind.mouse,
+          );
+          await mouse.addPointer(location: Offset.zero);
+          await mouse.moveTo(arc);
+          await _shot(tester, 'ring-info-arc');
+          await mouse.removePointer();
+        }
+        if (_phone) await _shot(tester, 'ring-info-arc');
+      } else {
+        debugPrint('MISS WalletRing');
+      }
     }
 
     if (_want('rbf')) {
