@@ -100,6 +100,7 @@ class TxFlowDiagram extends StatelessWidget {
     this.compact = false,
     this.scaleSats,
     this.minBodyHeight,
+    this.sideBySide = false,
   });
 
   final List<TxFlowEntry> inputs;
@@ -120,6 +121,11 @@ class TxFlowDiagram extends StatelessWidget {
   /// amount and what changed, with the address left to the tooltip. Desktop
   /// only — a phone stacks the pair and keeps every address in full.
   final bool compact;
+
+  /// Keep the two columns on a phone too: a small picture in a frame of its
+  /// own (the payjoin window's stage), where the boxes are read for their
+  /// roles and sizes, not for their addresses. Pair with [compact].
+  final bool sideBySide;
 
   /// Draw to scale: the amount a box of full height holds. A box is then as
   /// tall as its [TxFlowEntry.sats] is large against this, on a square-root
@@ -212,7 +218,7 @@ class TxFlowDiagram extends StatelessWidget {
           )
         : child;
 
-    if (AppLayout.isPhone(context)) {
+    if (AppLayout.isPhone(context) && !sideBySide) {
       return frame(
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
