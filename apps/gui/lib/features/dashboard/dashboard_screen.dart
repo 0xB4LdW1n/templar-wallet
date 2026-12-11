@@ -1251,7 +1251,8 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
   String _seriesKey = '';
   Timer? _edgeTimer;
 
-  /// The sample under the desktop pointer, read out in the controls row.
+  /// The chart's own sample under the pointer, the finger or the arrow keys:
+  /// while it is set the figure is the balance at that date.
   ChartPoint? _hover;
 
   @override
@@ -1567,7 +1568,10 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
             : PriceService.formatUnit(v.round(), sat: useSats, coin: coin);
 
         // The figure and the line under it. While a sync's new balance
-        // counts in, every frame is a whole figure (tabular, never cut).
+        // counts in, every frame is a whole figure (tabular, never cut);
+        // while the chart is scrubbed, the figure is the chart's own sample
+        // and the line under it is that sample's date.
+        final past = _hover;
         final figure = AnimatedBuilder(
           animation: _count,
           builder: (context, _) {
@@ -1579,8 +1583,12 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
             );
             final fiatStr = price.totalFiatDisplay(sats);
             return _Figure(
-              value: hidden ? kMaskedAmount : (showCoin ? coinStr : fiatStr),
-              splitUnit: showCoin && !hidden,
+              value: hidden
+                  ? kMaskedAmount
+                  : past != null
+                  ? chartValue(past.value)
+                  : (showCoin ? coinStr : fiatStr),
+              splitUnit: !hidden && (past != null ? !fiat : showCoin),
               swapTo: swappable
                   ? (showCoin ? price.currency : (useSats ? 'sats' : 'BTC'))
                   : null,
@@ -1623,15 +1631,29 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
             );
           },
         );
-        final quiet = now;
+        final quiet = ScrubCaption(
+          now: now,
+          past: past == null
+              ? null
+              : Text(
+                  scrubStamp(past.time),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.bodyOf(
+                    context,
+                  ).copyWith(color: s.inkSecondary),
+                ),
+        );
 
         final chart = ValueChart(
           height: phone ? 160 : 280,
           points: points,
           axes: true,
           markLatest: true,
-          showReadout: phone,
-          onCursor: phone ? null : (p) => setState(() => _hover = p),
+          // The figure is the read-out: the date under it, the value in it.
+          showReadout: false,
+          onCursor: (p) => setState(() => _hover = p),
+          semanticLabel: '$balanceLabel over time',
           formatValue: chartValue,
           formatAxis: (v, step) => hidden
               ? ''
@@ -1680,10 +1702,6 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
           priceNote: priceNote,
           bothChains: bothChains,
           watchOnly: watchOnly,
-          hidden: hidden,
-          fiat: fiat,
-          symbol: symbol,
-          useSats: useSats,
         );
       },
     );
@@ -1733,14 +1751,7 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
     required Widget? priceNote,
     required bool bothChains,
     required bool watchOnly,
-    required bool hidden,
-    required bool fiat,
-    required String symbol,
-    required bool useSats,
   }) {
-    final s = AppScheme.of(context);
-    final hover = _hover;
-
     final rangeSwitch = SegmentedSwitch<_ChartRange>(
       dense: true,
       selected: _range,
@@ -1758,34 +1769,6 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
             liquid: _ChainFilter.liquid,
           )
         : null;
-
-    // The pointer's sample, where the controls row has room for it: the
-    // date quiet, the value in ink. Neutral — it is a reading, not an action.
-    final readout = hover == null
-        ? const SizedBox.shrink()
-        : Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: '${_stamp(hover.time)}  ',
-                  style: AppTypography.monoSmall.copyWith(color: s.inkFaint),
-                ),
-                TextSpan(
-                  text: hidden
-                      ? kMaskedAmount
-                      : fiat
-                      ? PriceService.formatFiat(hover.value, symbol)
-                      : PriceService.formatUnit(
-                          hover.value.round(),
-                          sat: useSats,
-                        ),
-                  style: AppTypography.numeric.copyWith(color: s.ink),
-                ),
-              ],
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          );
 
     return HeroPanel(
       padding: const EdgeInsets.all(AppSpacing.xl),
@@ -1841,13 +1824,10 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
           ),
           const SizedBox(height: AppSpacing.xl),
           Row(
+            mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              Expanded(child: readout),
-              if (chainSwitch != null) ...[
-                const SizedBox(width: AppSpacing.lg),
-                chainSwitch,
-                const SizedBox(width: AppSpacing.md),
-              ],
+              ?chainSwitch,
+              if (chainSwitch != null) const SizedBox(width: AppSpacing.md),
               rangeSwitch,
             ],
           ),
@@ -1940,18 +1920,6 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
       ),
     );
   }
-}
-
-const List<String> _months = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-];
-
-/// The pointer's date in the desktop read-out.
-String _stamp(DateTime t) {
-  String two(int n) => n.toString().padLeft(2, '0');
-  return '${t.day} ${_months[t.month - 1]} ${t.year}, '
-      '${two(t.hour)}:${two(t.minute)}';
 }
 
 /// A y-axis tick, compact enough to sit at the chart's edge. Only here may a

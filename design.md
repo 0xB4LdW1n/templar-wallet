@@ -463,6 +463,13 @@ Desktop metrics; the phone's follow below.
   cannot be worked out exactly; the line goes when nothing changed, on a
   first visit and under the privacy eye. It follows the chain switch, like
   the figure.
+  The chart can be read back: under the pointer — on a phone, a press and
+  a sideways drag; with the chart focused, the arrow keys — a hairline and
+  a dot stand on one of the chart's own samples, never between two, and
+  the figure becomes the balance then, its date in the caption's place
+  ("On 22 Nov 2026, 19:00"). Leaving the chart, lifting the finger or
+  Escape gives the figure back to now. Liquid's own chart reads back the
+  same way, into its own figure.
 - **The split** (Dashboard, under the chart). One card for the two chains,
   never a card each. A ring (`ShareDonut`) splits what the wallet holds
   between Bitcoin and Liquid, each slice in its chain's hue, the whole in
@@ -737,6 +744,9 @@ seals counts them again.
   lands a dot on "now"; a copy turns into a green check; the seal stamps
   and the dialog's edge closes in green when a signature lands; amounts
   echo their other unit under the field while you type.
+- A scrubbed chart follows the pointer with no tween — a reading must not
+  lag — and only the hairline's coming and going fades (`quick`); the
+  figure's block keeps its height, so nothing under the pointer moves.
 - The Dashboard's figure counts from the balance it showed to the one a
   sync brought (`grand`, the one curve): a whole, tabular figure at every
   frame, in fiat or in coin, never abbreviated. Never on a plain rebuild,

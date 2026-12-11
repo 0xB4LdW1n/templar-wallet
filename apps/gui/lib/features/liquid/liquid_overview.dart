@@ -99,6 +99,10 @@ class _LiquidOverviewState extends State<LiquidOverview> {
   List<ChartPoint>? _series;
   String _seriesKey = '';
 
+  /// The chart's own sample under the pointer, the finger or the arrow keys:
+  /// while it is set the figure is the L-BTC balance at that date.
+  ChartPoint? _hover;
+
   @override
   void initState() {
     super.initState();
@@ -151,7 +155,10 @@ class _LiquidOverviewState extends State<LiquidOverview> {
 
   void _select(_Range r) {
     if (r == _range) return;
-    setState(() => _range = r);
+    setState(() {
+      _range = r;
+      _hover = null;
+    });
     _loadPrices();
   }
 
@@ -257,13 +264,23 @@ class _LiquidOverviewState extends State<LiquidOverview> {
         final hasAnyPrice = _prices.isNotEmpty || price.btcPrice > 0;
         final fiat = !(_pricesLoaded && _prices.isEmpty) && hasAnyPrice;
         final points = _points(fiat);
+        final symbol = price.symbol;
+        String chartValue(double v) => masked
+            ? kMaskedAmount
+            : fiat
+            ? PriceService.formatFiat(v, symbol)
+            : PriceService.formatUnit(v.round(), sat: useSats, coin: 'LBTC');
 
+        final past = _hover;
         final balance = _Balance(
           sats: widget.lbtcSats,
           useSats: useSats,
           masked: masked,
           delta: masked ? null : _delta(points),
           period: _range.period,
+          past: past == null
+              ? null
+              : (value: chartValue(past.value), fiat: fiat, time: past.time),
         );
         final rangeSwitch = SegmentedSwitch<_Range>(
           dense: true,
@@ -274,7 +291,6 @@ class _LiquidOverviewState extends State<LiquidOverview> {
             for (final r in _Range.values) SegOption(value: r, label: r.label),
           ],
         );
-        final symbol = price.symbol;
         final chart = ValueChart(
           height: phone ? 140 : 260,
           points: points,
@@ -283,11 +299,11 @@ class _LiquidOverviewState extends State<LiquidOverview> {
           lineColor: AppScheme.of(context).liquid,
           axes: true,
           markLatest: true,
-          formatValue: (v) => masked
-              ? kMaskedAmount
-              : fiat
-              ? PriceService.formatFiat(v, symbol)
-              : PriceService.formatUnit(v.round(), sat: useSats, coin: 'LBTC'),
+          // The figure is the read-out: the date under it, the value in it.
+          showReadout: false,
+          onCursor: (p) => setState(() => _hover = p),
+          semanticLabel: 'Liquid balance over time',
+          formatValue: chartValue,
           formatAxis: (v, step) => masked
               ? ''
               : fiat
@@ -388,6 +404,7 @@ class _Balance extends StatelessWidget {
     required this.masked,
     required this.delta,
     required this.period,
+    this.past,
   });
 
   final int sats;
@@ -396,13 +413,22 @@ class _Balance extends StatelessWidget {
   final double? delta;
   final String period;
 
+  /// The chart's sample being scrubbed: the figure is that past balance —
+  /// formatted as the chart formats it, fiat or coin — and the line under it
+  /// its date. Null while the figure is the balance now.
+  final ({String value, bool fiat, DateTime time})? past;
+
   @override
   Widget build(BuildContext context) {
     final s = AppScheme.of(context);
-    final coin = PriceService.formatUnit(sats, sat: useSats, coin: 'LBTC');
-    final i = coin.lastIndexOf(' ');
-    final figure = coin.substring(0, i);
-    final unit = coin.substring(i + 1);
+    final then = past;
+    final coin =
+        then?.value ??
+        PriceService.formatUnit(sats, sat: useSats, coin: 'LBTC');
+    // A fiat figure carries its symbol in front and has no unit to split.
+    final i = then != null && then.fiat ? -1 : coin.lastIndexOf(' ');
+    final figure = i > 0 ? coin.substring(0, i) : coin;
+    final unit = i > 0 ? coin.substring(i + 1) : null;
     final fiat = PriceService.instance.fiatDisplay(sats);
     final d = delta;
     final quiet = <InlineSpan>[
@@ -450,7 +476,7 @@ class _Balance extends StatelessWidget {
                   context,
                 ).copyWith(color: s.ink),
               ),
-              if (!masked) ...[
+              if (!masked && unit != null) ...[
                 const SizedBox(width: AppSpacing.sm),
                 Text(
                   unit,
@@ -462,10 +488,18 @@ class _Balance extends StatelessWidget {
             ],
           ),
         ),
-        if (quiet.isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.xs),
-          Text.rich(TextSpan(children: quiet), maxLines: 1),
-        ],
+        const SizedBox(height: AppSpacing.xs),
+        ScrubCaption(
+          now: Text.rich(TextSpan(children: quiet), maxLines: 1),
+          past: then == null
+              ? null
+              : Text(
+                  scrubStamp(then.time),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.caption.copyWith(color: s.inkSecondary),
+                ),
+        ),
       ],
     );
   }

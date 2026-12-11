@@ -1,11 +1,13 @@
 // TEMPORARY — deleted after the run. Degenerate-input smoke test for ValueChart.
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:templar_wallet/app/app_state.dart';
 import 'package:templar_wallet/shared/widgets/value_chart.dart';
+import 'package:templar_wallet/theme/app_layout.dart';
 
 Widget host(
   Widget child, {
@@ -228,5 +230,120 @@ void main() {
     );
     await t.pump();
     await t.pumpAndSettle();
+  });
+
+  group('scrubbing', () {
+    dynamic painterOf(WidgetTester t) => t
+        .widgetList<CustomPaint>(
+          find.descendant(
+            of: find.byType(ValueChart),
+            matching: find.byType(CustomPaint),
+          ),
+        )
+        .last
+        .painter;
+
+    testWidgets('the cursor reports the chart\'s own sample, never a value '
+        'between two', (t) async {
+      final points = series([10, 20, 30, 40]);
+      final seen = <ChartPoint?>[];
+      await t.pumpWidget(
+        host(
+          ValueChart(
+            points: points,
+            formatValue: (v) => '$v',
+            onCursor: seen.add,
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      final box = t.getRect(find.byType(ValueChart));
+      // A third of the way: between the second and third samples' x.
+      await mouse.moveTo(Offset(box.left + box.width * 0.45, box.center.dy));
+      await t.pump();
+      expect(points, contains(seen.last));
+      // It sits at once; it fades in.
+      expect(painterOf(t).cursorOpacity, lessThan(1.0));
+      await t.pumpAndSettle();
+      expect(painterOf(t).cursorOpacity, 1.0);
+
+      await mouse.moveTo(const Offset(-50, -50));
+      await t.pump();
+      expect(seen.last, isNull);
+      await t.pumpAndSettle();
+      expect(painterOf(t).cursor, isNull);
+    });
+
+    testWidgets('keyboard: left and right step through samples, from now; '
+        'Escape and losing focus clear', (t) async {
+      final points = series([10, 20, 30, 40]);
+      final seen = <ChartPoint?>[];
+      await t.pumpWidget(
+        host(
+          ValueChart(
+            points: points,
+            formatValue: (v) => '$v',
+            onCursor: seen.add,
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final inside = find.descendant(
+        of: find.byType(ValueChart),
+        matching: find.byType(CustomPaint),
+      );
+      final node = Focus.of(t.element(inside.first));
+      node.requestFocus();
+      await t.pump();
+
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      expect(seen.last, same(points[2]));
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      expect(seen.last, same(points[0]));
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      expect(seen.last, same(points[1]));
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      expect(seen.last, isNull);
+
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      expect(seen.last, same(points[2]));
+      node.unfocus();
+      await t.pump();
+      expect(seen.last, isNull);
+    });
+
+    testWidgets('touch: a press shows a sample, lifting the finger clears '
+        'it', (t) async {
+      AppLayout.debugMobileOverride = true;
+      addTearDown(() => AppLayout.debugMobileOverride = null);
+      final points = series([10, 20, 30, 40]);
+      final seen = <ChartPoint?>[];
+      await t.pumpWidget(
+        host(
+          ValueChart(
+            points: points,
+            formatValue: (v) => '$v',
+            onCursor: seen.add,
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final box = t.getRect(find.byType(ValueChart));
+      final finger = await t.startGesture(
+        Offset(box.left + box.width * 0.9, box.center.dy),
+      );
+      await finger.moveBy(const Offset(-30, 0));
+      await finger.moveBy(const Offset(-200, 0));
+      await t.pump();
+      expect(points, contains(seen.last));
+      await finger.up();
+      await t.pump();
+      expect(seen.last, isNull);
+    });
   });
 }

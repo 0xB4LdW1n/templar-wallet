@@ -1,10 +1,13 @@
 // The Dashboard's hero as a moment (design.md, "The balance and its chart"):
-// the figure counts to the balance a sync brought, and one quiet line says
-// what changed since the last visit.
+// the figure counts to the balance a sync brought, one quiet line says what
+// changed since the last visit, and the chart can be scrubbed — the figure is
+// then the balance at the sample's date.
 
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -20,6 +23,8 @@ import 'package:templar_wallet/features/wallet_info/models/wallet_info.dart';
 import 'package:templar_wallet/services/balance_visit_store.dart';
 import 'package:templar_wallet/services/fee_bump_store.dart';
 import 'package:templar_wallet/services/price_service.dart';
+import 'package:templar_wallet/shared/widgets/value_chart.dart';
+import 'package:templar_wallet/theme/app_layout.dart';
 
 const _wallet = 'w1';
 final _btcKey = BalanceVisitStore.key('bitcoin', 'bitcoin-testnet');
@@ -57,13 +62,14 @@ Transaction _tx(
   confirmations: 3,
 );
 
-/// What the engine answers in these tests: a summary and its whole
-/// activity.
+/// What the engine answers in these tests: a summary, its whole activity,
+/// and — when given — a balance history for the chart.
 class _Bridge extends MockWalletBridge {
-  _Bridge(this.data, {this.activity = const []});
+  _Bridge(this.data, {this.activity = const [], this.history});
 
   DashboardData data;
   List<Transaction> activity;
+  BalanceHistory? history;
 
   @override
   Future<DashboardData> getWalletSummary(String walletId) async => data;
@@ -76,8 +82,8 @@ class _Bridge extends MockWalletBridge {
   }) async => activity;
 
   @override
-  Future<BalanceHistory> getBalanceHistory(String walletId) =>
-      Future.error(StateError('no history in this test'));
+  Future<BalanceHistory> getBalanceHistory(String walletId) async =>
+      history ?? (throw StateError('no history in this test'));
 
   @override
   Future<WalletInfo> getWalletInfo(String walletId) =>
@@ -307,6 +313,174 @@ void main() {
       state.toggleBalancesHidden();
       await t.pumpAndSettle();
       expect(_rich('Since you last opened'), findsNothing);
+    });
+  });
+
+  group('scrubbing the chart', () {
+    final now = DateTime.now();
+    final tenDays = now.subtract(const Duration(days: 10));
+    final twoDays = now.subtract(const Duration(days: 2));
+    BalanceHistory history() => BalanceHistory(
+      points: [
+        BalanceHistoryPoint(
+          time: now.subtract(const Duration(days: 40)),
+          btcSats: 1000000,
+          lbtcSats: 0,
+        ),
+        BalanceHistoryPoint(time: tenDays, btcSats: 2000000, lbtcSats: 1000000),
+        BalanceHistoryPoint(time: twoDays, btcSats: 3000000, lbtcSats: 1000000),
+      ],
+      btcSats: 3000000,
+      lbtcSats: 1000000,
+      hasBitcoin: true,
+      hasLiquid: true,
+    );
+
+    dynamic painter(WidgetTester t) => t
+        .widgetList<CustomPaint>(
+          find.descendant(
+            of: find.byType(ValueChart),
+            matching: find.byType(CustomPaint),
+          ),
+        )
+        .last
+        .painter;
+
+    testWidgets('the pointer shows a sample\'s value and date in the '
+        'figure\'s place, and leaving gives "now" back', (t) async {
+      await _open(t, _Bridge(_data(), history: history()));
+      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+
+      // The left edge of the 30-day window: the balance carried into it.
+      final chart = t.getRect(find.byType(ValueChart));
+      await mouse.moveTo(Offset(chart.left + 2, chart.center.dy));
+      await t.pump();
+      expect(_heroNumbers(), [0.01]);
+      expect(find.textContaining(RegExp(r'^On \d')), findsOneWidget);
+      // The hairline is on the line at once; only its coming fades.
+      expect(painter(t).cursor, 0);
+
+      await mouse.moveTo(const Offset(2, 2));
+      await t.pumpAndSettle();
+      expect(_heroNumbers(), [0.04]);
+      expect(find.textContaining(RegExp(r'^On \d')), findsNothing);
+      expect(painter(t).cursor, isNull);
+    });
+
+    testWidgets('the arrow keys step through the samples, from now back', (
+      t,
+    ) async {
+      await _open(t, _Bridge(_data(), history: history()));
+      final inside = find.descendant(
+        of: find.byType(ValueChart),
+        matching: find.byType(CustomPaint),
+      );
+      Focus.of(t.element(inside.first)).requestFocus();
+      await t.pump();
+
+      // Now → two days ago (the same balance) → ten days ago.
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.pump();
+      expect(find.text(scrubStamp(twoDays)), findsOneWidget);
+      expect(_heroNumbers(), [0.04]);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.pump();
+      expect(find.text(scrubStamp(tenDays)), findsOneWidget);
+      expect(_heroNumbers(), [0.03]);
+
+      // Forward again, then onto "now": the figure is the balance now.
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await t.pump();
+      expect(find.text(scrubStamp(twoDays)), findsOneWidget);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await t.pumpAndSettle();
+      expect(find.textContaining(RegExp(r'^On \d')), findsNothing);
+      expect(_heroNumbers(), [0.04]);
+
+      // Escape gives "now" back from anywhere.
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await t.pump();
+      expect(_heroNumbers(), [0.03]);
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pumpAndSettle();
+      expect(_heroNumbers(), [0.04]);
+    });
+
+    testWidgets('a phone scrubs with press and drag, and lifting the finger '
+        'gives "now" back; a vertical drag still scrolls the page', (t) async {
+      AppLayout.debugMobileOverride = true;
+      addTearDown(() => AppLayout.debugMobileOverride = null);
+      t.view.physicalSize = const Size(390, 900);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.reset);
+      final state = AppState();
+      final bridge = _Bridge(_data(), history: history());
+      await t.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: state,
+          child: MaterialApp.router(
+            theme: ThemeData(brightness: Brightness.dark),
+            routerConfig: GoRouter(
+              routes: [
+                GoRoute(
+                  path: '/',
+                  builder: (_, _) => DashboardScreen(bridge: bridge),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final chart = t.getRect(find.byType(ValueChart));
+
+      final finger = await t.startGesture(
+        Offset(chart.left + chart.width * 0.6, chart.center.dy),
+      );
+      await finger.moveBy(const Offset(-40, 0));
+      await finger.moveBy(const Offset(-200, 0));
+      await t.pump();
+      expect(_heroNumbers().single, lessThan(0.04));
+      expect(find.textContaining(RegExp(r'^On \d')), findsOneWidget);
+      await finger.up();
+      await t.pumpAndSettle();
+      expect(_heroNumbers(), [0.04]);
+
+      // Up and down on the chart is the page's scroll, not a scrub.
+      final list = find.byType(Scrollable).first;
+      final before = t.state<ScrollableState>(list).position.pixels;
+      await t.dragFrom(chart.center, const Offset(0, -200));
+      await t.pumpAndSettle();
+      expect(
+        t.state<ScrollableState>(list).position.pixels,
+        greaterThan(before),
+      );
+      expect(_heroNumbers(), [0.04]);
+    });
+
+    testWidgets('under reduced motion the hairline comes and goes at once', (
+      t,
+    ) async {
+      t.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await _open(t, _Bridge(_data(), history: history()));
+      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+
+      final chart = t.getRect(find.byType(ValueChart));
+      await mouse.moveTo(Offset(chart.left + 2, chart.center.dy));
+      await t.pump();
+      expect(painter(t).cursorOpacity, 1.0);
+      await mouse.moveTo(const Offset(2, 2));
+      await t.pump();
+      await t.pump();
+      expect(painter(t).cursor, isNull);
+      expect(_heroNumbers(), [0.04]);
     });
   });
 }

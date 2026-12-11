@@ -262,6 +262,13 @@ any release may change anything.
   chain rows keep their own "since your last visit" only when it says more
   than the hero: both chains moved, or the whole cannot be stated. The
   txids are kept on this device only and are deleted with the wallet.
+- **Read the chart back.** Point at the chart — press and drag sideways on a
+  phone, or use the arrow keys once it has focus — and a hairline and a dot
+  stand on the chart's own sample at that date while the figure becomes the
+  balance then, its date under it. Leaving the chart, lifting the finger or
+  Escape gives the figure back to now. The read-out that sat in the controls
+  row (desktop) or inside the chart (phone) is gone: the figure is the
+  read-out. Liquid's chart reads back the same way.
 
 ### Activity
 

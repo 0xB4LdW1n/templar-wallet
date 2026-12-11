@@ -16,6 +16,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../theme/app_motion.dart';
 import '../../theme/app_scheme.dart';
@@ -33,16 +34,22 @@ class ChartPoint {
 /// formatter can show exactly as many decimals as the ticks differ by.
 typedef AxisFormatter = String Function(double value, double step);
 
-/// Line-and-area chart with a cursor.
+/// Line-and-area chart with a cursor that scrubs it.
+///
+/// The cursor is a vertical hairline and a dot on the line, always on one of
+/// the chart's own samples — never between two, where it would read out a
+/// value nobody gave. It follows the input with no tween (a scrub must not
+/// lag); only its coming and going fades. The host learns the sample through
+/// [onCursor] and shows it where the user looks (the Dashboard's figure).
 ///
 /// Pointer model: with a mouse the cursor follows the hover and clears on
-/// exit. On a touch platform ([AppLayout.isMobilePlatform]) there is no hover,
-/// so a tap pins the cursor where the finger landed, a horizontal drag moves
-/// it, and it stays after the finger lifts until the same sample is tapped
-/// again — a read-out that vanished the instant the finger left the screen
-/// was unreadable, because the finger was covering it. The read-out is then
-/// drawn on the far side of the chart from the hairline so the hand never
-/// hides it.
+/// exit. On a touch platform ([AppLayout.isMobilePlatform]) there is no
+/// hover: pressing on the chart places it and a horizontal drag moves it —
+/// a vertical one is left to the page, which scrolls — and lifting the
+/// finger clears it. Keyboard: with the chart focused, the left and right
+/// arrows step from sample to sample (from "now" backwards), Escape clears.
+/// The in-chart read-out ([showReadout]) is drawn on the far side of the
+/// chart from the hairline on touch, so the hand never hides it.
 class ValueChart extends StatefulWidget {
   const ValueChart({
     super.key,
@@ -58,6 +65,7 @@ class ValueChart extends StatefulWidget {
     this.formatAxis,
     this.showReadout = true,
     this.onCursor,
+    this.semanticLabel = 'Value chart',
   });
 
   /// Ascending by time. May be empty.
@@ -105,12 +113,14 @@ class ValueChart extends StatefulWidget {
   /// The sample under the cursor, or null when the cursor leaves.
   final ValueChanged<ChartPoint?>? onCursor;
 
+  /// What the chart is of, for a screen reader (`Total balance over time`).
+  final String semanticLabel;
+
   @override
   State<ValueChart> createState() => _ValueChartState();
 }
 
-class _ValueChartState extends State<ValueChart>
-    with SingleTickerProviderStateMixin {
+class _ValueChartState extends State<ValueChart> with TickerProviderStateMixin {
   /// Upper bound on rendered samples — a 1-year daily series is well under it,
   /// a per-transaction series of a busy wallet is not.
   static const int _maxRendered = 180;
@@ -135,12 +145,21 @@ class _ValueChartState extends State<ValueChart>
     curve: AppMotion.settle,
   );
 
+  /// The cursor coming and going. It fades; where it stands does not.
+  late final AnimationController _fade = AnimationController(
+    vsync: this,
+    duration: AppMotion.quick,
+  );
+
   List<ChartPoint> _sampled = const [];
   int? _cursor;
 
-  /// Touch only: the cursor was placed by a tap or drag and survives the
-  /// finger lifting. Never set with a mouse, so desktop behaviour is untouched.
-  bool _pinned = false;
+  /// The sample the hairline is drawn on: the cursor's, or — while it fades
+  /// out — the one it left.
+  int? _painted;
+
+  /// Keyboard focus is shown (a 2 px focus ring).
+  bool _focusRing = false;
   bool _started = false;
 
   /// Layout-derived geometry, cached from the last layout pass so pointer
@@ -151,6 +170,12 @@ class _ValueChartState extends State<ValueChart>
   void initState() {
     super.initState();
     _sampled = _downsample(widget.points, _maxRendered);
+    // Faded out: nothing is drawn on the line any more.
+    _fade.addStatusListener((status) {
+      if (status == AnimationStatus.dismissed && _cursor == null && mounted) {
+        setState(() => _painted = null);
+      }
+    });
   }
 
   @override
@@ -168,13 +193,13 @@ class _ValueChartState extends State<ValueChart>
     if (!identical(oldWidget.points, widget.points)) {
       _sampled = _downsample(widget.points, _maxRendered);
       _geom = null;
+      // A new series has other samples: the cursor's index would name
+      // another date. It goes, and the host is told.
       final had = _cursor;
-      // A pinned touch read-out rides through the per-minute data refresh;
-      // the sample index is only approximate across the new list, but the
-      // next tap corrects it and a vanishing read-out is worse.
-      if (!_pinned || (_cursor ?? 0) >= _sampled.length) _cursor = null;
-      if (_cursor == null) _pinned = false;
-      if (had != null && _cursor == null) _reportLater(null);
+      _cursor = null;
+      _painted = null;
+      _fade.value = 0;
+      if (had != null) _reportLater(null);
       // With an animationKey the caller decides what counts as a new chart, so
       // a periodic data refresh updates the line without drawing it again.
       final k = widget.animationKey;
@@ -185,6 +210,7 @@ class _ValueChartState extends State<ValueChart>
   @override
   void dispose() {
     _draw.dispose();
+    _fade.dispose();
     super.dispose();
   }
 
@@ -210,12 +236,16 @@ class _ValueChartState extends State<ValueChart>
     });
   }
 
-  void _setCursor(int? i, {bool pinned = false}) {
-    if (i == _cursor && pinned == _pinned) return;
+  void _setCursor(int? i) {
+    if (i == _cursor) return;
+    final was = _cursor;
     setState(() {
       _cursor = i;
-      _pinned = pinned;
+      if (i != null) _painted = i;
     });
+    _fade.duration = AppMotion.of(context, AppMotion.quick);
+    if (was == null) _fade.forward();
+    if (i == null) _fade.reverse();
     _report(i);
   }
 
@@ -227,23 +257,14 @@ class _ValueChartState extends State<ValueChart>
 
   void _clearCursor() => _setCursor(null);
 
-  /// Touch: place (or move) the pinned cursor; tapping the sample that is
-  /// already pinned releases it.
-  void _tapCursor(Offset local) {
-    final g = _geom;
-    if (g == null || g.xs.isEmpty) return;
-    final i = g.nearestByX(local.dx);
-    if (_pinned && i == _cursor) {
-      _clearCursor();
-      return;
-    }
-    _setCursor(i, pinned: true);
-  }
-
-  void _dragCursor(Offset local) {
-    final g = _geom;
-    if (g == null || g.xs.isEmpty) return;
-    _setCursor(g.nearestByX(local.dx), pinned: true);
+  /// The arrows: one sample back or forward, starting from "now" (the last
+  /// sample). Stepping forward onto "now" gives the figure back to it.
+  void _step(int by) {
+    final n = _sampled.length;
+    if (n == 0) return;
+    final from = _cursor ?? n - 1;
+    final to = (from + by).clamp(0, n - 1);
+    _setCursor(to == n - 1 && by > 0 ? null : to);
   }
 
   // ── Down-sampling ───────────────────────────────────────────────────────────
@@ -389,142 +410,198 @@ class _ValueChartState extends State<ValueChart>
     final touch = AppLayout.isMobilePlatform;
     final span = _span;
 
+    final shown = _painted != null && _painted! < _sampled.length
+        ? _painted
+        : null;
     return Semantics(
       label:
-          'Value chart, ${_sampled.length} points, latest '
+          '${widget.semanticLabel}, ${_sampled.length} points, latest '
           '${widget.formatValue(_sampled.last.value)}',
-      child: SizedBox(
-        height: widget.height,
-        child: LayoutBuilder(
-          builder: (context, c) {
-            final w = c.maxWidth.isFinite ? c.maxWidth : 0.0;
-            final h = c.maxHeight.isFinite ? c.maxHeight : widget.height;
-            if (w <= 0 || h <= 0) {
-              _geom = null;
-              return const SizedBox.shrink();
-            }
+      value: active
+          ? '${_formatStamp(_sampled[cursor].time, span.inHours <= 48)}, '
+                '${widget.formatValue(_sampled[cursor].value)}'
+          : null,
+      child: FocusableActionDetector(
+        shortcuts: _keys,
+        actions: <Type, Action<Intent>>{
+          _StepIntent: CallbackAction<_StepIntent>(
+            onInvoke: (i) {
+              _step(i.by);
+              return null;
+            },
+          ),
+          _ClearIntent: CallbackAction<_ClearIntent>(
+            onInvoke: (_) {
+              _clearCursor();
+              return null;
+            },
+          ),
+        },
+        onShowFocusHighlight: (v) => setState(() => _focusRing = v),
+        onFocusChange: (has) {
+          if (!has) _clearCursor();
+        },
+        child: Container(
+          foregroundDecoration: _focusRing
+              ? BoxDecoration(
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                  border: Border.all(color: s.focus, width: 2),
+                )
+              : null,
+          child: _plot(context, s, line, area, mono, shown, touch, span),
+        ),
+      ),
+    );
+  }
 
-            // Value range: round ticks with axes, the data's own extremes
-            // without.
-            var minV = double.infinity;
-            var maxV = double.negativeInfinity;
-            for (final p in _sampled) {
-              final v = p.value.isFinite ? p.value : 0.0;
-              if (v < minV) minV = v;
-              if (v > maxV) maxV = v;
-            }
+  static const Map<ShortcutActivator, Intent> _keys = {
+    SingleActivator(LogicalKeyboardKey.arrowLeft): _StepIntent(-1),
+    SingleActivator(LogicalKeyboardKey.arrowRight): _StepIntent(1),
+    SingleActivator(LogicalKeyboardKey.escape): _ClearIntent(),
+  };
 
-            List<_Label> yLabels = const [];
-            List<double> ticks = const [];
-            double lo = minV;
-            double hi = maxV;
-            double right = w - _sidePad;
-            double left = _sidePad;
-            double bottom = h - _bottomPad;
-            if (widget.axes) {
-              final (t, step) = _niceTicks(minV, maxV);
-              ticks = t;
-              lo = t.first;
-              hi = t.last;
-              final fmt =
-                  widget.formatAxis ??
-                  (double v, double _) => widget.formatValue(v);
-              yLabels = [for (final v in t) _Label.of(fmt(v, step), mono)];
-              final labelW = yLabels.fold<double>(
-                0,
-                (m, l) => math.max(m, l.painter.width),
-              );
-              left = 0;
-              right = math.max(0, w - (labelW > 0 ? labelW + _yGap : 0));
-              bottom = math.max(_topPad, h - _xBand);
-            }
+  Widget _plot(
+    BuildContext context,
+    AppScheme s,
+    Color line,
+    Color area,
+    TextStyle mono,
+    int? shown,
+    bool touch,
+    Duration span,
+  ) {
+    return SizedBox(
+      height: widget.height,
+      child: LayoutBuilder(
+        builder: (context, c) {
+          final w = c.maxWidth.isFinite ? c.maxWidth : 0.0;
+          final h = c.maxHeight.isFinite ? c.maxHeight : widget.height;
+          if (w <= 0 || h <= 0) {
+            _geom = null;
+            return const SizedBox.shrink();
+          }
 
-            final geom = _ChartGeometry.build(
-              _sampled,
-              Rect.fromLTRB(left, _topPad, right, math.max(_topPad, bottom)),
-              lo: lo,
-              hi: hi,
+          // Value range: round ticks with axes, the data's own extremes
+          // without.
+          var minV = double.infinity;
+          var maxV = double.negativeInfinity;
+          for (final p in _sampled) {
+            final v = p.value.isFinite ? p.value : 0.0;
+            if (v < minV) minV = v;
+            if (v > maxV) maxV = v;
+          }
+
+          List<_Label> yLabels = const [];
+          List<double> ticks = const [];
+          double lo = minV;
+          double hi = maxV;
+          double right = w - _sidePad;
+          double left = _sidePad;
+          double bottom = h - _bottomPad;
+          if (widget.axes) {
+            final (t, step) = _niceTicks(minV, maxV);
+            ticks = t;
+            lo = t.first;
+            hi = t.last;
+            final fmt =
+                widget.formatAxis ??
+                (double v, double _) => widget.formatValue(v);
+            yLabels = [for (final v in t) _Label.of(fmt(v, step), mono)];
+            final labelW = yLabels.fold<double>(
+              0,
+              (m, l) => math.max(m, l.painter.width),
             );
-            _geom = geom;
+            left = 0;
+            right = math.max(0, w - (labelW > 0 ? labelW + _yGap : 0));
+            bottom = math.max(_topPad, h - _xBand);
+          }
 
-            final xLabels = widget.axes
-                ? _xTicks(geom, span, mono)
-                : const <(double, _Label)>[];
+          final geom = _ChartGeometry.build(
+            _sampled,
+            Rect.fromLTRB(left, _topPad, right, math.max(_topPad, bottom)),
+            lo: lo,
+            hi: hi,
+          );
+          _geom = geom;
 
-            final paint = RepaintBoundary(
-              child: AnimatedBuilder(
-                animation: _progress,
-                builder: (_, _) => CustomPaint(
-                  size: Size(w, h),
-                  painter: _ValueChartPainter(
-                    geom: geom,
-                    progress: _progress.value,
-                    line: line,
-                    area: area,
-                    grid: s.edge,
-                    gridLines: widget.axes ? 0 : widget.gridLines,
-                    ticks: ticks,
-                    yLabels: yLabels,
-                    xLabels: xLabels,
-                    markLatest: widget.markLatest,
-                    hairline: s.edgeStrong,
-                    ring: s.panel,
-                    chipFill: s.panelInset,
-                    chipEdge: s.edge,
-                    cursor: active ? cursor : null,
-                    cursorValue: active
-                        ? widget.formatValue(_sampled[cursor].value)
-                        : null,
-                    cursorStamp: active
-                        ? _formatStamp(
-                            _sampled[cursor].time,
-                            span.inHours <= 48,
-                          )
-                        : null,
-                    showReadout: widget.showReadout,
-                    valueStyle: AppTypography.numericSmall.copyWith(
-                      color: s.ink,
-                    ),
-                    stampStyle: mono,
-                    isDark: s.isDark,
-                    farSideChip: touch,
-                  ),
+          final xLabels = widget.axes
+              ? _xTicks(geom, span, mono)
+              : const <(double, _Label)>[];
+
+          final paint = RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: Listenable.merge([_progress, _fade]),
+              builder: (_, _) => CustomPaint(
+                size: Size(w, h),
+                painter: _ValueChartPainter(
+                  geom: geom,
+                  progress: _progress.value,
+                  line: line,
+                  area: area,
+                  grid: s.edge,
+                  gridLines: widget.axes ? 0 : widget.gridLines,
+                  ticks: ticks,
+                  yLabels: yLabels,
+                  xLabels: xLabels,
+                  markLatest: widget.markLatest,
+                  hairline: s.edgeStrong,
+                  ring: s.panel,
+                  chipFill: s.panelInset,
+                  chipEdge: s.edge,
+                  cursor: shown,
+                  cursorOpacity: _fade.value,
+                  cursorValue: shown != null
+                      ? widget.formatValue(_sampled[shown].value)
+                      : null,
+                  cursorStamp: shown != null
+                      ? _formatStamp(_sampled[shown].time, span.inHours <= 48)
+                      : null,
+                  showReadout: widget.showReadout,
+                  valueStyle: AppTypography.numericSmall.copyWith(color: s.ink),
+                  stampStyle: mono,
+                  isDark: s.isDark,
+                  farSideChip: touch,
                 ),
               ),
-            );
+            ),
+          );
 
-            if (touch) {
-              return GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTapDown: (d) => _tapCursor(d.localPosition),
-                // Horizontal-only so the dashboard's vertical scroll still
-                // wins; no long-press recognizer, which would hold the list
-                // still while a finger rests on the chart. The cursor stays
-                // where the drag ended.
-                onHorizontalDragStart: (d) => _dragCursor(d.localPosition),
-                onHorizontalDragUpdate: (d) => _dragCursor(d.localPosition),
-                child: paint,
-              );
-            }
-            return MouseRegion(
-              onHover: (e) => _moveCursor(e.localPosition),
-              onExit: (_) => _clearCursor(),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                // Horizontal-only so the dashboard's vertical scroll still wins.
-                onHorizontalDragStart: (d) => _moveCursor(d.localPosition),
-                onHorizontalDragUpdate: (d) => _moveCursor(d.localPosition),
-                onHorizontalDragEnd: (_) => _clearCursor(),
-                onHorizontalDragCancel: _clearCursor,
-                onLongPressStart: (d) => _moveCursor(d.localPosition),
-                onLongPressMoveUpdate: (d) => _moveCursor(d.localPosition),
-                onLongPressEnd: (_) => _clearCursor(),
-                onLongPressCancel: _clearCursor,
-                child: paint,
-              ),
+          if (touch) {
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              // A press shows the sample under the finger; a horizontal
+              // drag moves along the line. Horizontal-only, so the page's
+              // vertical scroll still wins, and no long-press recognizer,
+              // which would hold the list still while a finger rests on
+              // the chart. Lifting the finger gives the figure back to now.
+              onTapDown: (d) => _moveCursor(d.localPosition),
+              onTapUp: (_) => _clearCursor(),
+              onTapCancel: _clearCursor,
+              onHorizontalDragStart: (d) => _moveCursor(d.localPosition),
+              onHorizontalDragUpdate: (d) => _moveCursor(d.localPosition),
+              onHorizontalDragEnd: (_) => _clearCursor(),
+              onHorizontalDragCancel: _clearCursor,
+              child: paint,
             );
-          },
-        ),
+          }
+          return MouseRegion(
+            onHover: (e) => _moveCursor(e.localPosition),
+            onExit: (_) => _clearCursor(),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              // Horizontal-only so the dashboard's vertical scroll still wins.
+              onHorizontalDragStart: (d) => _moveCursor(d.localPosition),
+              onHorizontalDragUpdate: (d) => _moveCursor(d.localPosition),
+              onHorizontalDragEnd: (_) => _clearCursor(),
+              onHorizontalDragCancel: _clearCursor,
+              onLongPressStart: (d) => _moveCursor(d.localPosition),
+              onLongPressMoveUpdate: (d) => _moveCursor(d.localPosition),
+              onLongPressEnd: (_) => _clearCursor(),
+              onLongPressCancel: _clearCursor,
+              child: paint,
+            ),
+          );
+        },
       ),
     );
   }
@@ -567,6 +644,90 @@ class _ValueChartState extends State<ValueChart>
     }
     return const [];
   }
+}
+
+/// The line under a chart's figure while the chart can be scrubbed: what
+/// the figure is now ([now]: its other denomination, its change), or — while
+/// a sample is under the cursor — that sample's date ([past]), so the figure
+/// above reads as a past balance. Both are laid out at once, so the figure's
+/// block keeps its height and the chart under the pointer never moves; only
+/// their opacity changes, and the date's text follows the cursor at once.
+class ScrubCaption extends StatefulWidget {
+  const ScrubCaption({super.key, required this.now, required this.past});
+
+  final Widget now;
+
+  /// Null while the figure is the balance now.
+  final Widget? past;
+
+  @override
+  State<ScrubCaption> createState() => _ScrubCaptionState();
+}
+
+class _ScrubCaptionState extends State<ScrubCaption> {
+  /// The last date shown, kept while it fades out.
+  Widget? _lastPast;
+
+  @override
+  Widget build(BuildContext context) {
+    final past = widget.past;
+    if (past != null) _lastPast = past;
+    final scrubbing = past != null;
+    final fade = AppMotion.of(context, AppMotion.quick);
+    final shown = _lastPast;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: AppSpacing.xl),
+      child: Stack(
+        children: [
+          AnimatedOpacity(
+            opacity: scrubbing ? 0 : 1,
+            duration: fade,
+            curve: AppMotion.settle,
+            child: ExcludeSemantics(excluding: scrubbing, child: widget.now),
+          ),
+          if (shown != null)
+            Positioned(
+              left: 0,
+              top: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: scrubbing ? 1 : 0,
+                  duration: fade,
+                  curve: AppMotion.settle,
+                  // Faded out: the date leaves the tree.
+                  onEnd: () => WidgetsBinding.instance.addPostFrameCallback((
+                    _,
+                  ) {
+                    if (mounted && widget.past == null && _lastPast != null) {
+                      setState(() => _lastPast = null);
+                    }
+                  }),
+                  child: ExcludeSemantics(excluding: !scrubbing, child: shown),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A sample's date as a host writes it under its figure while the chart is
+/// scrubbed: `On 3 Dec 2026, 14:00`.
+String scrubStamp(DateTime t) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  return 'On ${t.day} ${_ValueChartState._months[t.month - 1]} ${t.year}, '
+      '${two(t.hour)}:${two(t.minute)}';
+}
+
+class _StepIntent extends Intent {
+  const _StepIntent(this.by);
+  final int by;
+}
+
+class _ClearIntent extends Intent {
+  const _ClearIntent();
 }
 
 /// A laid-out label for the painter.
@@ -703,6 +864,7 @@ class _ValueChartPainter extends CustomPainter {
     required this.chipFill,
     required this.chipEdge,
     required this.cursor,
+    this.cursorOpacity = 1,
     required this.cursorValue,
     required this.cursorStamp,
     required this.showReadout,
@@ -731,6 +893,9 @@ class _ValueChartPainter extends CustomPainter {
   final Color chipFill;
   final Color chipEdge;
   final int? cursor;
+
+  /// 0..1: the cursor fading in or out. Where it stands never tweens.
+  final double cursorOpacity;
   final String? cursorValue;
   final String? cursorStamp;
   final bool showReadout;
@@ -906,7 +1071,9 @@ class _ValueChartPainter extends CustomPainter {
   void _drawCursor(Canvas canvas, Size size) {
     final i = cursor;
     final value = cursorValue;
-    if (i == null || value == null || i >= geom.xs.length) return;
+    final o = cursorOpacity.clamp(0.0, 1.0);
+    if (i == null || value == null || i >= geom.xs.length || o <= 0) return;
+    Color faded(Color c) => o >= 1 ? c : c.withValues(alpha: c.a * o);
 
     final x = geom.xs[i].roundToDouble() + 0.5;
     final y = geom.ys[i];
@@ -915,10 +1082,12 @@ class _ValueChartPainter extends CustomPainter {
       Offset(x, geom.plot.top),
       Offset(x, geom.plot.bottom),
       Paint()
-        ..color = hairline
+        ..color = faded(hairline)
         ..strokeWidth = 1,
     );
-    _drawDot(canvas, Offset(geom.xs[i], y), 1);
+    final at = Offset(geom.xs[i], y);
+    canvas.drawCircle(at, 5, Paint()..color = faded(ring));
+    canvas.drawCircle(at, 3, Paint()..color = faded(line));
     if (!showReadout) return;
 
     // One line, date then value: the date quiet, the value in ink.
@@ -975,6 +1144,7 @@ class _ValueChartPainter extends CustomPainter {
       old.markLatest != markLatest ||
       old.grid != grid ||
       old.cursor != cursor ||
+      old.cursorOpacity != cursorOpacity ||
       old.cursorValue != cursorValue ||
       old.showReadout != showReadout ||
       old.farSideChip != farSideChip ||

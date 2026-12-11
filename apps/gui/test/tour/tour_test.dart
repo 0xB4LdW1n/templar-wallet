@@ -46,6 +46,7 @@ import 'package:templar_wallet/services/issued_asset_store.dart';
 import 'package:templar_wallet/services/price_service.dart';
 import 'package:templar_wallet/shared/widgets/app_password_gate.dart';
 import 'package:templar_wallet/shared/widgets/live_edge.dart';
+import 'package:templar_wallet/shared/widgets/value_chart.dart';
 import 'package:templar_wallet/shared/widgets/wallet_plate.dart';
 import 'package:templar_wallet/theme/app_layout.dart';
 import 'package:templar_wallet/theme/app_typography.dart';
@@ -437,8 +438,9 @@ void main() {
       }
     }
 
-    // ── The Dashboard's moments: since the last visit, the count ─────────────
-    // Scene `moments`: the hero's line, then a mid-count frame.
+    // ── The Dashboard's moments: since the last visit, the count, the scrub ──
+    // Scenes `moments` (the hero's line, a mid-count frame, a scrubbed chart)
+    // and `moments-liquid` (Liquid's ring with a row lit, the dashed marks).
     if (_want('moments')) {
       // The last visit as this device would have kept it: Bitcoin held
       // 0.005 BTC less and two of its payments were not listed yet.
@@ -466,6 +468,31 @@ void main() {
       await _go(tester, AppRoutes.liquid, ms: 600);
       await _go(tester, AppRoutes.dashboard, ms: 2500);
       await _shot(tester, 'moments-since', settle: 1500);
+
+      // The chart scrubbed: the hairline, the dot, the figure then.
+      final chart = find.byType(ValueChart);
+      if (chart.evaluate().isNotEmpty) {
+        final r = tester.getRect(chart);
+        final at = Offset(r.left + r.width * 0.35, r.center.dy);
+        if (_phone) {
+          final finger = await tester.startGesture(at + const Offset(80, 0));
+          await finger.moveBy(const Offset(-40, 0));
+          await finger.moveBy(const Offset(-40, 0));
+          await _shot(tester, 'moments-scrub', settle: 300);
+          await finger.up();
+        } else {
+          final mouse = await tester.createGesture(
+            kind: ui.PointerDeviceKind.mouse,
+          );
+          await mouse.addPointer(location: Offset.zero);
+          await mouse.moveTo(at);
+          await _shot(tester, 'moments-scrub', settle: 300);
+          await mouse.removePointer();
+        }
+        await _wait(tester, 400);
+      } else {
+        debugPrint('MISS chart');
+      }
 
       // A sync brings 0.0025 BTC while the page is open: the figure counts.
       Set<String> texts() => {
