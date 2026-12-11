@@ -283,8 +283,10 @@ void main() {
     expect(pending.dy, lessThan(settled.dy));
   });
 
-  testWidgets('a balance that changed since the last visit says by how much, '
-      'and this visit becomes the next "last"', (t) async {
+  testWidgets('a balance that changed since the last visit says by how much '
+      'once, over the figure, and this visit becomes the next "last"', (
+    t,
+  ) async {
     _desktopWindow(t);
     SharedPreferences.setMockInitialValues({
       'balance_visit_v1_$_wallet': jsonEncode({
@@ -294,12 +296,32 @@ void main() {
     });
     await _open(t, _Bridge(_data(btc: _btc(3000000), lbtc: _lbtc(1000000))));
 
-    // Bitcoin grew by 100,000 sats; Liquid did not move and says nothing.
-    expect(_rich('+0.00100000 BTC since your last visit'), findsOneWidget);
-    expect(_rich('since your last visit'), findsOneWidget);
+    // Bitcoin grew by 100,000 sats; Liquid did not move. The whole changed
+    // by Bitcoin's part alone, so the hero says it and the row does not
+    // repeat it.
+    expect(_rich('Since you last opened: +0.00100000 BTC'), findsOneWidget);
+    expect(_rich('since your last visit'), findsNothing);
 
     final kept = await BalanceVisitStore.instance.load(_wallet);
     expect(kept[BalanceVisitStore.key('bitcoin', 'bitcoin-testnet')], 3000000);
+  });
+
+  testWidgets('with both chains moved, each row says its part of the whole', (
+    t,
+  ) async {
+    _desktopWindow(t);
+    SharedPreferences.setMockInitialValues({
+      'balance_visit_v1_$_wallet': jsonEncode({
+        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet'): 2900000,
+        BalanceVisitStore.key('liquid', 'liquid-testnet'): 1200000,
+      }),
+    });
+    await _open(t, _Bridge(_data(btc: _btc(3000000), lbtc: _lbtc(1000000))));
+
+    // The whole: +100,000 − 200,000 sats.
+    expect(_rich('Since you last opened: −0.00100000 BTC'), findsOneWidget);
+    expect(_rich('+0.00100000 BTC since your last visit'), findsOneWidget);
+    expect(_rich('−0.00200000 LBTC since your last visit'), findsOneWidget);
   });
 
   testWidgets('a wallet seen for the first time compares with nothing', (
@@ -339,8 +361,11 @@ void main() {
 
     await t.pumpAndSettle();
     expect(find.text('0.03500000 BTC'), findsOneWidget);
-    // The line is against the last visit, which held the first figure.
+    // The line is against the last visit, which held the first figure. That
+    // visit did not see Liquid, so the whole cannot be stated: the row says
+    // its part, and the figure says nothing.
     expect(_rich('+0.00500000 BTC since your last visit'), findsOneWidget);
+    expect(_rich('Since you last opened'), findsNothing);
   });
 
   testWidgets('a chain that holds nothing offers Receive, on that chain', (

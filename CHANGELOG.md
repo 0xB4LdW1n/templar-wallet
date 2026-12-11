@@ -251,6 +251,17 @@ any release may change anything.
   nothing offers **Receive**, which opens on that chain. The last-visit
   figures are balances kept on this device only and are deleted with the
   wallet.
+- **The balance counts, and says what changed since you last opened.**
+  After a sync that changes it, the figure counts from the old balance to
+  the new one — a whole figure at every step, in fiat or in coin, never
+  under the privacy eye or with reduced motion. Under it one quiet line:
+  "Since you last opened: +0.00500000 BTC, 2 payments" — the difference from
+  what the engine said at the last visit, and the payments it lists that it
+  did not list then (a transfer to yourself and a fee bump's second
+  transaction are not counted; no count where it cannot be worked out). The
+  chain rows keep their own "since your last visit" only when it says more
+  than the hero: both chains moved, or the whole cannot be stated. The
+  txids are kept on this device only and are deleted with the wallet.
 
 ### Activity
 

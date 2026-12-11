@@ -39,8 +39,30 @@ void main() {
     expect(await store.load('w2'), {btc: 5});
   });
 
+  test('txids are kept per chain, merged, never dropped', () async {
+    expect(await store.loadTxids('w1'), isEmpty);
+    await store.rememberTxids('w1', {
+      btc: {'a', 'b'},
+      lbtc: <String>{},
+    });
+    // Liquid did not sync on this visit: it names nothing and keeps its set.
+    await store.rememberTxids('w1', {
+      btc: {'c'},
+    });
+    expect(await store.loadTxids('w1'), {
+      btc: {'a', 'b', 'c'},
+      lbtc: <String>{},
+    });
+    await store.delete('w1');
+    expect(await store.loadTxids('w1'), isEmpty);
+  });
+
   test('a corrupt entry reads as no last visit', () async {
-    SharedPreferences.setMockInitialValues({'balance_visit_v1_w1': '{oops'});
+    SharedPreferences.setMockInitialValues({
+      'balance_visit_v1_w1': '{oops',
+      'balance_visit_txids_v1_w1': '[oops',
+    });
     expect(await store.load('w1'), isEmpty);
+    expect(await store.loadTxids('w1'), isEmpty);
   });
 }

@@ -456,6 +456,13 @@ Desktop metrics; the phone's follow below.
   its other denomination quiet beside it, the change with its period. The
   chart is the largest thing on the Dashboard: one line in the accent, the
   soft area under it, a muted grid, `monoSmall` axis labels, a dot on "now".
+  Under the figure, once, what changed since the last visit: "Since you last
+  opened: +0.00500000 BTC, 2 payments" — the difference in the figure's own
+  coin unit (a fiat difference would mostly be the price), and the payments
+  the engine lists that it did not list then. Either part goes when it
+  cannot be worked out exactly; the line goes when nothing changed, on a
+  first visit and under the privacy eye. It follows the chain switch, like
+  the figure.
 - **The split** (Dashboard, under the chart). One card for the two chains,
   never a card each. A ring (`ShareDonut`) splits what the wallet holds
   between Bitcoin and Liquid, each slice in its chain's hue, the whole in
@@ -730,13 +737,19 @@ seals counts them again.
   lands a dot on "now"; a copy turns into a green check; the seal stamps
   and the dialog's edge closes in green when a signature lands; amounts
   echo their other unit under the field while you type.
+- The Dashboard's figure counts from the balance it showed to the one a
+  sync brought (`grand`, the one curve): a whole, tabular figure at every
+  frame, in fiat or in coin, never abbreviated. Never on a plain rebuild,
+  never under the privacy eye.
 - The Dashboard's split keeps four such facts: a chain with a payment
   still unconfirmed breathes (its slice, one `LiveEdge.breath` per swell)
-  and its row says how many are pending; a balance that changed since the
-  last visit says by how much (`+0.00100000 LBTC since your last visit`,
-  for as long as the page stays up); funds that land while the page is
-  open count up to the new balance and draw their slice again, once; and a
-  chain that holds nothing offers Receive instead of a row of zeros.
+  and its row says how many are pending; a chain's part of what changed
+  since the last visit (`+0.00100000 LBTC since your last visit`, for as
+  long as the page stays up) — only when the hero's line does not already
+  say it: both chains moved, or the whole cannot be stated; funds that
+  land while the page is open count up to the new balance and draw their
+  slice again, once; and a chain that holds nothing offers Receive instead
+  of a row of zeros.
 - All of it is skipped under `AppMotion.reduced` / `prefers-reduced-motion`.
 
 ## The phone

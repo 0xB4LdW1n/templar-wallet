@@ -127,8 +127,42 @@ class MockWalletBridge implements WalletBridge {
     await Future.delayed(const Duration(milliseconds: 200));
   }
 
+  /// Tour seam: sats every summary adds to the BTC balance from now on, so a
+  /// headless tour can show the Dashboard's figure counting to a balance a
+  /// sync brought. Zero everywhere else, and then nothing changes.
+  static int debugExtraBtcSats = 0;
+
   @override
   Future<DashboardData> getWalletSummary(String walletId) async {
+    final summary = await _summary(walletId);
+    final extra = debugExtraBtcSats;
+    if (extra == 0) return summary;
+    return DashboardData(
+      walletId: summary.walletId,
+      walletName: summary.walletName,
+      totalBalanceDisplay: summary.totalBalanceDisplay,
+      syncState: summary.syncState,
+      recentActivity: summary.recentActivity,
+      assets: [
+        for (final a in summary.assets)
+          a.ticker != 'BTC'
+              ? a
+              : AssetBalance(
+                  assetId: a.assetId,
+                  ticker: a.ticker,
+                  name: a.name,
+                  amount: a.amount + extra,
+                  displayAmount:
+                      '${((a.amount + extra) / 1e8).toStringAsFixed(8)} BTC',
+                  status: a.status,
+                  utxoCount: a.utxoCount,
+                  isNative: a.isNative,
+                ),
+      ],
+    );
+  }
+
+  Future<DashboardData> _summary(String walletId) async {
     await Future.delayed(const Duration(milliseconds: 500));
     return DashboardData(
       walletId: walletId,

@@ -437,6 +437,55 @@ void main() {
       }
     }
 
+    // ── The Dashboard's moments: since the last visit, the count ─────────────
+    // Scene `moments`: the hero's line, then a mid-count frame.
+    if (_want('moments')) {
+      // The last visit as this device would have kept it: Bitcoin held
+      // 0.005 BTC less and two of its payments were not listed yet.
+      String key(String chain, String net) => '$chain@$net';
+      await tester.runAsync(() async {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          'balance_visit_v1_wallet-1',
+          json.encode({
+            key('bitcoin', 'bitcoin-testnet'): 734567,
+            key('liquid', 'liquid-testnet'): 500000,
+          }),
+        );
+        await prefs.setString(
+          'balance_visit_txids_v1_wallet-1',
+          json.encode({
+            key('bitcoin', 'bitcoin-testnet'): ['1234567890abcdef' * 4],
+            key('liquid', 'liquid-testnet'): [
+              'fedcba0987654321' * 4,
+              '775407c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d70a4a7d',
+            ],
+          }),
+        );
+      });
+      await _go(tester, AppRoutes.liquid, ms: 600);
+      await _go(tester, AppRoutes.dashboard, ms: 2500);
+      await _shot(tester, 'moments-since', settle: 1500);
+
+      // A sync brings 0.0025 BTC while the page is open: the figure counts.
+      Set<String> texts() => {
+        for (final e in find.byType(Text).evaluate()) ?(e.widget as Text).data,
+      };
+      final before = texts();
+      MockWalletBridge.debugExtraBtcSats = 250000;
+      appState.bumpSync();
+      var moved = false;
+      for (var i = 0; i < 80 && !moved; i++) {
+        await tester.pump(const Duration(milliseconds: 25));
+        moved = texts().difference(before).any((t) => t.startsWith('€'));
+      }
+      await tester.pump(const Duration(milliseconds: 40));
+      await _shot(tester, 'moments-count', settle: 0);
+      await _wait(tester, 1200);
+      await _shot(tester, 'moments-counted');
+      MockWalletBridge.debugExtraBtcSats = 0;
+    }
+
     if (_want('receive')) {
       await _go(tester, AppRoutes.receive, ms: 1600);
       await _shot(tester, 'receive');

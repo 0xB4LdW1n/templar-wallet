@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -39,6 +38,7 @@ import '../../theme/app_scheme.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import '../history/fee_bump_fold.dart';
+import '../history/models/transaction.dart';
 import '../liquid/asset_detail_dialog.dart';
 import '../wallet_info/models/wallet_info.dart';
 import 'models/balance_history.dart';
@@ -81,6 +81,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// A rebuild is in flight from the open-failure card.
   bool _repairing = false;
+
+  /// The last visit ([BalanceVisitStore]), read once for the wallet the page
+  /// shows and kept for as long as the page stays up: what each chain held
+  /// then, and the txids the engine listed on each chain then. Null until
+  /// read; nothing is recorded before it is.
+  Map<String, int>? _seenBalances;
+  Map<String, Set<String>> _seenTxids = const {};
+  String? _visitWallet;
+
+  /// Everything the engine lists, both chains (`list_activity`); null when
+  /// the call failed, and then no payment is counted.
+  List<Transaction>? _activity;
+
+  /// This wallet's fee bumps: the second transaction of one is not a payment
+  /// of its own.
+  List<FeeBumpRecord> _feeBumps = const [];
   int _lastSyncVersion = 0;
   AppState? _appState;
 
@@ -180,16 +196,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// Drops the second transaction of a fee bump — a CPFP child, a replaced
   /// original — from the recent activity, as Activity folds it into the
   /// payment it belongs to: here it would read as a payment of its own.
-  Future<DashboardData> _withoutBumpTwins(
-    String walletId,
+  DashboardData _withoutBumpTwins(
     DashboardData data,
-  ) async {
-    final List<FeeBumpRecord> records;
-    try {
-      records = await FeeBumpStore.instance.listFor(walletId);
-    } catch (_) {
-      return data;
-    }
+    List<FeeBumpRecord> records,
+  ) {
     final gone = feeBumpHiddenTxids({
       for (final t in data.recentActivity) t.txid: t.confirmations > 0,
     }, records);
@@ -231,7 +241,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // BDK picks it up on the next sync. Home would otherwise show the coins
     // gone from UTXOs and nothing at all here.
     data = await _withPendingConsolidations(walletId, data);
-    data = await _withoutBumpTwins(walletId, data);
+    var bumps = const <FeeBumpRecord>[];
+    try {
+      bumps = await FeeBumpStore.instance.listFor(data.walletId);
+    } catch (_) {}
+    data = _withoutBumpTwins(data, bumps);
+    // The whole list, not the summary's few recent rows: the payments since
+    // the last visit are counted from it, or not at all.
+    List<Transaction>? activity;
+    try {
+      activity = await _bridge.listActivity(data.walletId);
+    } catch (_) {}
+    // The last visit is read before this one is written over it.
+    Map<String, int>? seenBalances;
+    var seenTxids = const <String, Set<String>>{};
+    final firstForWallet = _visitWallet != data.walletId;
+    if (firstForWallet) {
+      _visitWallet = data.walletId;
+      try {
+        seenBalances = await BalanceVisitStore.instance.load(data.walletId);
+        seenTxids = await BalanceVisitStore.instance.loadTxids(data.walletId);
+      } catch (_) {
+        seenBalances = const {};
+      }
+    }
     final hidden = await IssuedAssetStore.instance.getHiddenAssets();
     final issued = await IssuedAssetStore.instance.getIssuedAssets(walletId);
     // Fingerprint + xpub for the header's identity line — non-fatal if
@@ -249,8 +282,48 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _issuedAssets = issued;
         _loading = false;
         _error = null;
+        _activity = activity;
+        _feeBumps = bumps;
+        if (firstForWallet) {
+          _seenBalances = seenBalances;
+          _seenTxids = seenTxids;
+        }
       });
+      _rememberVisit(data, activity);
     }
+  }
+
+  /// Makes what is on screen now the next "last visit": the figures of the
+  /// chains that are synced, and the txids listed on them. The lines it
+  /// feeds keep comparing with the visit read when the page opened.
+  void _rememberVisit(DashboardData data, List<Transaction>? activity) {
+    if (_seenBalances == null || _visitWallet != data.walletId) return;
+    final holdings = _visitHoldings(data);
+    final store = BalanceVisitStore.instance;
+    store.remember(data.walletId, holdings);
+    if (activity == null) return;
+    store.rememberTxids(data.walletId, {
+      for (final key in holdings.keys)
+        key: {
+          for (final t in activity)
+            if (_visitKey(data, t.chain) == key) t.txid,
+        },
+    });
+  }
+
+  /// Per chain key ([BalanceVisitStore.key]): how many payments the engine
+  /// lists now that it did not list at the last visit. A chain the last
+  /// visit did not cover is absent: its count cannot be worked out.
+  Map<String, int> get _paymentsSince {
+    final data = _data;
+    final activity = _activity;
+    if (data == null || activity == null || _seenTxids.isEmpty) return const {};
+    return _newPaymentsSince(
+      activity: activity,
+      seen: _seenTxids,
+      bumps: _feeBumps,
+      keyOf: (chain) => _visitKey(data, chain),
+    );
   }
 
   void _reload() {
@@ -318,6 +391,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               )
             : _DashboardContent(
                 data: _data!,
+                lastVisit: _visitWallet == _data!.walletId
+                    ? _seenBalances
+                    : null,
+                paymentsSince: _paymentsSince,
                 walletInfo: _walletInfo,
                 history: _history,
                 historyFailed: _historyFailed,
@@ -330,6 +407,93 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     );
   }
+}
+
+// ── The last visit ───────────────────────────────────────────────────────────
+
+/// The key of [chain] on the network [data] says it runs on.
+String _visitKey(DashboardData data, TxChain chain) => switch (chain) {
+  TxChain.bitcoin => BalanceVisitStore.key(_kBitcoin, data.bitcoinNetwork),
+  TxChain.liquid => BalanceVisitStore.key(_kLiquid, data.liquidNetwork),
+};
+
+/// What each synced chain holds, by [BalanceVisitStore.key]. A chain that is
+/// not synced has no figure worth comparing or keeping.
+Map<String, int> _visitHoldings(DashboardData d) => {
+  for (final (chain, ticker, network) in [
+    (_kBitcoin, 'BTC', d.bitcoinNetwork),
+    (_kLiquid, 'LBTC', d.liquidNetwork),
+  ])
+    if (_assetWithTicker(d.assets, ticker) case final a?
+        when a.status == 'synced')
+      BalanceVisitStore.key(chain, network): a.amount,
+};
+
+/// Per chain ([_kBitcoin], [_kLiquid]) that is synced and was at the last
+/// visit: the sats it gained (or lost) since, when that is not nothing.
+Map<String, int> _sinceVisit(DashboardData d, Map<String, int>? lastVisit) {
+  if (lastVisit == null) return const {};
+  return {
+    for (final (chain, ticker, network) in [
+      (_kBitcoin, 'BTC', d.bitcoinNetwork),
+      (_kLiquid, 'LBTC', d.liquidNetwork),
+    ])
+      if (_assetWithTicker(d.assets, ticker) case final a?
+          when a.status == 'synced')
+        if (lastVisit[BalanceVisitStore.key(chain, network)] case final seen?
+            when seen != a.amount)
+          chain: a.amount - seen,
+  };
+}
+
+/// Every chain the wallet has is synced and was seen at the last visit, so
+/// the change of the whole since then can be stated.
+bool _wholeKnown(DashboardData d, Map<String, int>? lastVisit) {
+  if (lastVisit == null) return false;
+  for (final (chain, ticker, network) in [
+    (_kBitcoin, 'BTC', d.bitcoinNetwork),
+    (_kLiquid, 'LBTC', d.liquidNetwork),
+  ]) {
+    final a = _assetWithTicker(d.assets, ticker);
+    if (a == null) continue;
+    if (a.status != 'synced') return false;
+    if (!lastVisit.containsKey(BalanceVisitStore.key(chain, network))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Per chain key in [seen]: the payments in [activity] whose txid the last
+/// visit did not list. Display arithmetic on the engine's own list — a set
+/// difference, never an estimate. A transfer to the wallet itself is not a
+/// payment, and the second transaction of a fee bump (a CPFP child, an RBF
+/// replacement) is the payment it bumps, already counted or already known.
+Map<String, int> _newPaymentsSince({
+  required List<Transaction> activity,
+  required Map<String, Set<String>> seen,
+  required List<FeeBumpRecord> bumps,
+  required String Function(TxChain) keyOf,
+}) {
+  final listed = {for (final t in activity) t.txid};
+  final known = {for (final ids in seen.values) ...ids};
+  final twins = {
+    for (final b in bumps)
+      if (known.contains(b.originalTxid) || listed.contains(b.originalTxid))
+        b.replacementTxid,
+  };
+  final out = {for (final k in seen.keys) k: 0};
+  final counted = <String>{};
+  for (final t in activity) {
+    final key = keyOf(t.chain);
+    final before = seen[key];
+    if (before == null || t.direction == TxDirection.self) continue;
+    if (before.contains(t.txid) || twins.contains(t.txid)) continue;
+    // A Liquid transaction may be listed once per asset it moved.
+    if (!counted.add(t.txid)) continue;
+    out[key] = out[key]! + 1;
+  }
+  return out;
 }
 
 // ── Page frame ────────────────────────────────────────────────────────────────
@@ -603,6 +767,8 @@ class _DashboardSkeleton extends StatelessWidget {
 class _DashboardContent extends StatelessWidget {
   const _DashboardContent({
     required this.data,
+    required this.lastVisit,
+    required this.paymentsSince,
     required this.walletInfo,
     required this.history,
     required this.historyFailed,
@@ -612,6 +778,12 @@ class _DashboardContent extends StatelessWidget {
     required this.onToggleShowHidden,
   });
   final DashboardData data;
+
+  /// Sats per chain key at the last visit; null until read.
+  final Map<String, int>? lastVisit;
+
+  /// New payments per chain key since the last visit ([_newPaymentsSince]).
+  final Map<String, int> paymentsSince;
   final WalletInfo? walletInfo;
   final BalanceHistory? history;
   final bool historyFailed;
@@ -637,6 +809,8 @@ class _DashboardContent extends StatelessWidget {
             delay: 1,
             child: _Hero(
               data: data,
+              lastVisit: lastVisit,
+              paymentsSince: paymentsSince,
               history: history,
               historyFailed: historyFailed,
             ),
@@ -661,6 +835,7 @@ class _DashboardContent extends StatelessWidget {
             delay: 2,
             child: _Chains(
               data: data,
+              lastVisit: lastVisit,
               issuedAssets: issuedAssets,
               hiddenAssets: hiddenAssets,
               showHidden: showHidden,
@@ -1026,10 +1201,19 @@ enum _ChainFilter { all, btc, liquid }
 class _Hero extends StatefulWidget {
   const _Hero({
     required this.data,
+    required this.lastVisit,
+    required this.paymentsSince,
     required this.history,
     required this.historyFailed,
   });
   final DashboardData data;
+
+  /// Sats per chain key at the last visit; null until read.
+  final Map<String, int>? lastVisit;
+
+  /// New payments per chain key since the last visit; a chain the last
+  /// visit did not cover is absent.
+  final Map<String, int> paymentsSince;
   final BalanceHistory? history;
 
   /// The history call failed — say so instead of loading forever.
@@ -1039,9 +1223,21 @@ class _Hero extends StatefulWidget {
   State<_Hero> createState() => _HeroState();
 }
 
-class _HeroState extends State<_Hero> {
+class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
   /// The figure (and the chart) shows the coin balance instead of fiat.
   bool _coinFirst = false;
+
+  /// The figure counting from the balance it showed to the one a sync
+  /// brought (design.md, "Motion": a changed figure tweens). At rest it is
+  /// complete and the figure is the engine's.
+  late final AnimationController _count = AnimationController(
+    vsync: this,
+    duration: AppMotion.grand,
+    value: 1,
+  );
+
+  /// Where the count starts, per chain: (BTC sats, LBTC sats).
+  (int, int) _countFrom = (0, 0);
 
   _ChartRange _range = _ChartRange.d30;
   _ChainFilter _chain = _ChainFilter.all;
@@ -1070,8 +1266,26 @@ class _HeroState extends State<_Hero> {
   @override
   void dispose() {
     _edgeTimer?.cancel();
+    _count.dispose();
     PriceService.instance.removeListener(_onPriceServiceChanged);
     super.dispose();
+  }
+
+  /// What the engine says each chain holds: (BTC sats, LBTC sats).
+  static (int, int) _held(DashboardData d) {
+    int sum(String ticker) => d.assets
+        .where((a) => a.ticker == ticker)
+        .fold<int>(0, (n, a) => n + a.amount);
+    return (sum('BTC'), sum('LBTC'));
+  }
+
+  /// What the figure shows of each chain at this frame: the engine's
+  /// figure, or a whole number of sats on the way to it.
+  (int, int) _shown((int, int) to) {
+    if (!_count.isAnimating) return to;
+    final t = AppMotion.settle.transform(_count.value);
+    int at(int from, int end) => (from + (end - from) * t).round();
+    return (at(_countFrom.$1, to.$1), at(_countFrom.$2, to.$2));
   }
 
   /// "Now" quantised so the memo key is stable between ticks. Short ranges
@@ -1106,6 +1320,20 @@ class _HeroState extends State<_Hero> {
     super.didUpdateWidget(old);
     // The "All" range asks for as many days of price as the history spans.
     if (old.history != widget.history) _loadPrices();
+    // A sync changed what the wallet holds: the figure counts there from
+    // what it showed. Never on a plain rebuild, never across wallets, never
+    // under the privacy eye (a masked figure has nothing to count) and
+    // never under reduced motion.
+    final before = _held(old.data);
+    final now = _held(widget.data);
+    if (before == now || old.data.walletId != widget.data.walletId) return;
+    final masked = context.read<AppState>().balancesHidden;
+    if (masked || AppMotion.reduced(context)) {
+      _count.value = 1;
+      return;
+    }
+    _countFrom = _shown(before);
+    _count.forward(from: 0);
   }
 
   void _onPriceServiceChanged() => _loadPrices();
@@ -1295,25 +1523,24 @@ class _HeroState extends State<_Hero> {
       (st) => st.isActiveWalletWatchOnly,
     );
     final history = widget.history;
-    int held(String ticker) => widget.data.assets
-        .where((a) => a.ticker == ticker)
-        .fold<int>(0, (sum, a) => sum + a.amount);
     final bothChains =
         history != null && history.hasBitcoin && history.hasLiquid;
     // The chain switch is one choice for the whole hero: it filters the
     // figure, its other denomination and the chart together. It only exists
     // on a wallet with both chains, so anything else reads as "all".
     final chain = bothChains ? _chain : _ChainFilter.all;
-    final nativeSats = switch (chain) {
-      _ChainFilter.all => held('BTC') + held('LBTC'),
-      _ChainFilter.btc => held('BTC'),
-      _ChainFilter.liquid => held('LBTC'),
+    int satsOf((int, int) held) => switch (chain) {
+      _ChainFilter.all => held.$1 + held.$2,
+      _ChainFilter.btc => held.$1,
+      _ChainFilter.liquid => held.$2,
     };
+    final coin = chain == _ChainFilter.liquid ? 'LBTC' : 'BTC';
     final balanceLabel = switch (chain) {
       _ChainFilter.all => 'Total balance',
       _ChainFilter.btc => 'Bitcoin balance',
       _ChainFilter.liquid => 'Liquid balance',
     };
+    final since = _heroSince(chain);
 
     return AnimatedBuilder(
       animation: PriceService.instance,
@@ -1323,12 +1550,6 @@ class _HeroState extends State<_Hero> {
         // has nothing to swap to and the figure stays plain text.
         final swappable = price.hasPrice;
         final showCoin = _coinFirst || !swappable;
-        final coinStr = PriceService.formatUnit(
-          nativeSats,
-          sat: useSats,
-          coin: chain == _ChainFilter.liquid ? 'LBTC' : 'BTC',
-        );
-        final fiatStr = price.totalFiatDisplay(nativeSats);
 
         // Offline (or rate-limited): coin balance is still the truth, so the
         // chart shows that rather than nothing. Until the series lands,
@@ -1339,20 +1560,70 @@ class _HeroState extends State<_Hero> {
         final fiat = !showCoin && !priceUnavailable && hasAnyPrice;
         final points = _seriesPoints(history, fiat);
         final symbol = price.symbol;
+        String chartValue(double v) => hidden
+            ? kMaskedAmount
+            : fiat
+            ? PriceService.formatFiat(v, symbol)
+            : PriceService.formatUnit(v.round(), sat: useSats, coin: coin);
 
-        final figure = _Figure(
-          value: hidden ? kMaskedAmount : (showCoin ? coinStr : fiatStr),
-          splitUnit: showCoin && !hidden,
-          swapTo: swappable
-              ? (showCoin ? price.currency : (useSats ? 'sats' : 'BTC'))
-              : null,
-          onSwap: swappable ? _swapUnit : null,
+        // The figure and the line under it. While a sync's new balance
+        // counts in, every frame is a whole figure (tabular, never cut).
+        final figure = AnimatedBuilder(
+          animation: _count,
+          builder: (context, _) {
+            final sats = satsOf(_shown(_held(widget.data)));
+            final coinStr = PriceService.formatUnit(
+              sats,
+              sat: useSats,
+              coin: coin,
+            );
+            final fiatStr = price.totalFiatDisplay(sats);
+            return _Figure(
+              value: hidden ? kMaskedAmount : (showCoin ? coinStr : fiatStr),
+              splitUnit: showCoin && !hidden,
+              swapTo: swappable
+                  ? (showCoin ? price.currency : (useSats ? 'sats' : 'BTC'))
+                  : null,
+              onSwap: swappable ? _swapUnit : null,
+            );
+          },
         );
-        final quiet = _QuietLine(
-          other: swappable && !hidden ? (showCoin ? fiatStr : coinStr) : null,
-          delta: _delta(points),
-          period: _range.period,
+        final now = AnimatedBuilder(
+          animation: _count,
+          builder: (context, _) {
+            final sats = satsOf(_shown(_held(widget.data)));
+            final coinStr = PriceService.formatUnit(
+              sats,
+              sat: useSats,
+              coin: coin,
+            );
+            final fiatStr = price.totalFiatDisplay(sats);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _QuietLine(
+                  other: swappable && !hidden
+                      ? (showCoin ? fiatStr : coinStr)
+                      : null,
+                  delta: _delta(points),
+                  period: _range.period,
+                ),
+                if (!hidden && since != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.xs),
+                    child: _SinceLine(
+                      sats: since.sats,
+                      payments: since.payments,
+                      coin: coin,
+                      useSats: useSats,
+                    ),
+                  ),
+              ],
+            );
+          },
         );
+        final quiet = now;
 
         final chart = ValueChart(
           height: phone ? 160 : 280,
@@ -1361,11 +1632,7 @@ class _HeroState extends State<_Hero> {
           markLatest: true,
           showReadout: phone,
           onCursor: phone ? null : (p) => setState(() => _hover = p),
-          formatValue: (v) => hidden
-              ? kMaskedAmount
-              : fiat
-              ? PriceService.formatFiat(v, symbol)
-              : PriceService.formatUnit(v.round(), sat: useSats),
+          formatValue: chartValue,
           formatAxis: (v, step) => hidden
               ? ''
               : fiat
@@ -1420,6 +1687,41 @@ class _HeroState extends State<_Hero> {
         );
       },
     );
+  }
+
+  /// What changed since the last visit for the chains the figure counts:
+  /// the difference in sats, and the payments the engine lists that it did
+  /// not then. A part is null when it cannot be worked out exactly — a chain
+  /// not synced now, or not seen at the last visit — and the whole is null
+  /// when neither part has anything to say (nothing changed, a first visit).
+  ({int? sats, int? payments})? _heroSince(_ChainFilter chain) {
+    final d = widget.data;
+    final seen = widget.lastVisit;
+    if (seen == null) return null;
+    final scope = [
+      if (chain != _ChainFilter.liquid) (_kBitcoin, 'BTC', d.bitcoinNetwork),
+      if (chain != _ChainFilter.btc) (_kLiquid, 'LBTC', d.liquidNetwork),
+    ];
+    int? sats = 0;
+    int? payments = 0;
+    var any = false;
+    for (final (id, ticker, network) in scope) {
+      final a = _assetWithTicker(d.assets, ticker);
+      if (a == null) continue;
+      any = true;
+      final key = BalanceVisitStore.key(id, network);
+      final then = seen[key];
+      sats = sats == null || then == null || a.status != 'synced'
+          ? null
+          : sats + a.amount - then;
+      final n = widget.paymentsSince[key];
+      payments = payments == null || n == null ? null : payments + n;
+    }
+    if (!any) return null;
+    final moved = sats != null && sats != 0;
+    final paid = payments != null && payments > 0;
+    if (!moved && !paid) return null;
+    return (sats: moved ? sats : null, payments: paid ? payments : null);
   }
 
   Widget _desktopHero(
@@ -1907,6 +2209,57 @@ class _QuietLine extends StatelessWidget {
           Text('  ·  ', style: style.copyWith(color: s.inkFaint)),
         ?change,
       ],
+    );
+  }
+}
+
+/// What changed since the last visit, for the figure above it (design.md,
+/// "The balance and its chart"): "Since you last opened: +0.00500000 BTC,
+/// 2 payments". The difference is in the figure's own coin unit — the coin
+/// is the fact, a fiat difference would mostly be the price moving — and the
+/// count is of payments the engine lists that it did not list then. Either
+/// part may be missing; the caller draws no line when both are.
+class _SinceLine extends StatelessWidget {
+  const _SinceLine({
+    required this.sats,
+    required this.payments,
+    required this.coin,
+    required this.useSats,
+  });
+
+  final int? sats;
+  final int? payments;
+  final String coin;
+  final bool useSats;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScheme.of(context);
+    final words = AppTypography.caption.copyWith(color: s.inkSecondary);
+    final d = sats;
+    final n = payments;
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: 'Since you last opened: ',
+            style: AppTypography.caption.copyWith(color: s.inkFaint),
+          ),
+          if (d != null)
+            TextSpan(
+              text:
+                  '${d > 0 ? '+' : '−'}'
+                  '${PriceService.formatUnit(d.abs(), sat: useSats, coin: coin)}',
+              style: AppTypography.numericSmall.copyWith(
+                color: d > 0 ? s.success : s.inkSecondary,
+              ),
+            ),
+          if (d != null && n != null) TextSpan(text: ', ', style: words),
+          if (n != null)
+            TextSpan(text: '$n payment${n == 1 ? '' : 's'}', style: words),
+        ],
+      ),
+      maxLines: 2,
     );
   }
 }
@@ -2453,6 +2806,7 @@ typedef _Look = ({bool useSats, bool masked, bool loans, bool hasLiquid});
 class _Chains extends StatefulWidget {
   const _Chains({
     required this.data,
+    required this.lastVisit,
     required this.issuedAssets,
     required this.hiddenAssets,
     required this.showHidden,
@@ -2460,6 +2814,10 @@ class _Chains extends StatefulWidget {
   });
 
   final DashboardData data;
+
+  /// Sats per chain at the last visit ([BalanceVisitStore.key]); null until
+  /// read.
+  final Map<String, int>? lastVisit;
   final Map<String, IssuedAssetEntry> issuedAssets;
   final List<String> hiddenAssets;
   final bool showHidden;
@@ -2475,10 +2833,6 @@ class _ChainsState extends State<_Chains> {
     _selection,
     PriceService.instance,
   ]);
-
-  /// Sats per chain at the last visit ([BalanceVisitStore.key]); null until
-  /// read, and nothing is recorded before it is.
-  Map<String, int>? _lastVisit;
 
   /// The chains whose balance grew while the page was open, and a serial
   /// that tells the ring a new arrival from the one it already drew.
@@ -2501,21 +2855,11 @@ class _ChainsState extends State<_Chains> {
   static const double _nest = kListTile + kListGap;
 
   @override
-  void initState() {
-    super.initState();
-    _readLastVisit();
-  }
-
-  @override
   void didUpdateWidget(covariant _Chains old) {
     super.didUpdateWidget(old);
-    if (old.data.walletId != widget.data.walletId) {
-      _lastVisit = null;
-      _readLastVisit();
-      return;
-    }
-    final before = _holdings(old.data);
-    final now = _holdings(widget.data);
+    if (old.data.walletId != widget.data.walletId) return;
+    final before = _visitHoldings(old.data);
+    final now = _visitHoldings(widget.data);
     final arrived = {
       for (final e in now.entries)
         if ((before[e.key] ?? e.value) < e.value) e.key.split('@').first,
@@ -2524,50 +2868,12 @@ class _ChainsState extends State<_Chains> {
       _arrived = arrived;
       _arrivalSerial++;
     }
-    if (!mapEquals(before, now)) _remember();
   }
 
   @override
   void dispose() {
     _selection.dispose();
     super.dispose();
-  }
-
-  /// What each synced chain holds, by the store's key. A chain that is not
-  /// synced has no figure worth comparing or keeping.
-  static Map<String, int> _holdings(DashboardData d) => {
-    for (final (chain, ticker, network) in [
-      (_kBitcoin, 'BTC', d.bitcoinNetwork),
-      (_kLiquid, 'LBTC', d.liquidNetwork),
-    ])
-      if (_assetWithTicker(d.assets, ticker) case final a?
-          when a.status == 'synced')
-        BalanceVisitStore.key(chain, network): a.amount,
-  };
-
-  /// Reads the last visit, then makes this one the next "last": the line it
-  /// feeds stays for as long as this page is up.
-  Future<void> _readLastVisit() async {
-    final id = widget.data.walletId;
-    final seen = await BalanceVisitStore.instance.load(id);
-    if (!mounted || widget.data.walletId != id) return;
-    setState(() => _lastVisit = seen);
-    _remember();
-  }
-
-  void _remember() {
-    if (_lastVisit == null) return;
-    BalanceVisitStore.instance.remember(
-      widget.data.walletId,
-      _holdings(widget.data),
-    );
-  }
-
-  int? _since(String chain, String network, AssetBalance a) {
-    final seen = _lastVisit?[BalanceVisitStore.key(chain, network)];
-    if (seen == null || a.status != 'synced') return null;
-    final d = a.amount - seen;
-    return d == 0 ? null : d;
   }
 
   List<_Chain> get _chains {
@@ -2577,6 +2883,15 @@ class _ChainsState extends State<_Chains> {
         .length;
     final btc = _assetWithTicker(d.assets, 'BTC');
     final lbtc = _assetWithTicker(d.assets, 'LBTC');
+    // The hero says by how much the whole changed since the last visit. A
+    // chain's row says its part only where that adds something: when the
+    // whole is made of two parts, or when the whole cannot be stated (a
+    // chain the last visit did not see). With one chain moved and the whole
+    // known, its line would repeat the hero's figure.
+    final since = _sinceVisit(d, widget.lastVisit);
+    final parts = since.length > 1 || !_wholeKnown(d, widget.lastVisit)
+        ? since
+        : const <String, int>{};
     return [
       if (btc != null)
         _Chain(
@@ -2584,7 +2899,7 @@ class _ChainsState extends State<_Chains> {
           title: 'Bitcoin',
           native: btc,
           pending: pending(_kBitcoin),
-          since: _since(_kBitcoin, d.bitcoinNetwork, btc),
+          since: parts[_kBitcoin],
         ),
       if (lbtc != null)
         _Chain(
@@ -2592,7 +2907,7 @@ class _ChainsState extends State<_Chains> {
           title: 'Liquid',
           native: lbtc,
           pending: pending(_kLiquid),
-          since: _since(_kLiquid, d.liquidNetwork, lbtc),
+          since: parts[_kLiquid],
         ),
     ];
   }
