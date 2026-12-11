@@ -12,6 +12,15 @@
 // of the ring names the part, its amount and its share. With nothing selected
 // the middle states the whole. The legend repeats every share as a figure,
 // so the chart reads without colour.
+//
+// A caller that draws its own rows for the parts hands in a [ShareSelection]:
+// the ring and those rows then answer the same pointer and the same pin (the
+// Dashboard's split of its chains, whose ledger is the legend's other half).
+//
+// Two things the ring can say on its own, each a fact: a part that waits on
+// the network breathes ([ShareDonut.liveIds], one [LiveEdge.breath] per
+// swell), and a part that has just grown draws itself again, once
+// ([ShareDonut.arrivedIds] with [ShareDonut.arrivalSerial]).
 
 import 'dart:math' as math;
 
@@ -21,6 +30,50 @@ import '../../theme/app_motion.dart';
 import '../../theme/app_scheme.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
+import 'live_edge.dart';
+
+/// Which part of a split is under the pointer, and which one a tap pinned.
+/// A [ShareDonut] keeps its own; hand one in to share the selection with
+/// rows drawn outside the ring.
+class ShareSelection extends ChangeNotifier {
+  String? _hovered;
+  String? _pinned;
+
+  /// Under the pointer (ring, legend or a caller's row).
+  String? get hovered => _hovered;
+
+  /// Chosen by a tap; a second tap on the same part clears it.
+  String? get pinned => _pinned;
+
+  /// What the ring shows: the pointer wins over the pin while it is there.
+  String? get selected => _hovered ?? _pinned;
+
+  void hover(String? id) {
+    if (id == _hovered) return;
+    _hovered = id;
+    notifyListeners();
+  }
+
+  /// The pointer left [id]: clears the hover only if it is still on it.
+  void unhover(String id) {
+    if (_hovered == id) hover(null);
+  }
+
+  void toggle(String id) => pin(_pinned == id ? null : id);
+
+  void pin(String? id) {
+    if (id == _pinned) return;
+    _pinned = id;
+    notifyListeners();
+  }
+
+  /// Forgets a part that is no longer drawn. Silent: it runs while the ring
+  /// is being rebuilt with the new parts anyway.
+  void _retain(Set<String> ids) {
+    if (_pinned != null && !ids.contains(_pinned)) _pinned = null;
+    if (_hovered != null && !ids.contains(_hovered)) _hovered = null;
+  }
+}
 
 /// One part of the whole.
 @immutable
@@ -61,7 +114,13 @@ class ShareDonut extends StatefulWidget {
     this.size = 160,
     this.thickness = 18,
     this.legendBeside = true,
+    this.showLegend = true,
     this.masked = false,
+    this.selection,
+    this.liveIds = const {},
+    this.arrivedIds = const {},
+    this.arrivalSerial = 0,
+    this.semanticLabel = 'Split of assets',
   });
 
   final List<ShareSlice> slices;
@@ -79,6 +138,25 @@ class ShareDonut extends StatefulWidget {
   final double thickness;
   final bool legendBeside;
 
+  /// False draws the ring alone: the caller's own rows are the legend.
+  final bool showLegend;
+
+  /// The selection to share with rows drawn outside the ring; null keeps one
+  /// of the ring's own.
+  final ShareSelection? selection;
+
+  /// Parts that wait on the network (a payment not yet confirmed): their
+  /// slice breathes. Still under reduced motion.
+  final Set<String> liveIds;
+
+  /// Parts that have just grown. Each time [arrivalSerial] changes, their
+  /// slices draw themselves again, once.
+  final Set<String> arrivedIds;
+  final int arrivalSerial;
+
+  /// What the split is of, for a screen reader (`Split of assets`).
+  final String semanticLabel;
+
   /// Privacy mask on: amounts and figures arrive masked; the ring is drawn
   /// without shares (its proportions would give the amounts away).
   final bool masked;
@@ -87,18 +165,32 @@ class ShareDonut extends StatefulWidget {
   State<ShareDonut> createState() => _ShareDonutState();
 }
 
-class _ShareDonutState extends State<ShareDonut>
-    with SingleTickerProviderStateMixin {
-  /// Under the pointer (ring or legend). Wins over [_pinned] while present.
-  String? _hovered;
+class _ShareDonutState extends State<ShareDonut> with TickerProviderStateMixin {
+  /// The ring's own selection, used when the caller shares none.
+  final ShareSelection _own = ShareSelection();
 
-  /// Chosen by a tap; a second tap on the same part clears it.
-  String? _pinned;
+  ShareSelection get _sel => widget.selection ?? _own;
 
   late final AnimationController _draw = AnimationController(
     vsync: this,
     duration: AppMotion.grand,
   );
+
+  /// One breath of the live slices, looping only while there is one.
+  late final AnimationController _breath = AnimationController(
+    vsync: this,
+    duration: LiveEdge.breath,
+  );
+
+  /// The second draw of the slices that grew. At rest it is complete.
+  late final AnimationController _arrive = AnimationController(
+    vsync: this,
+    duration: AppMotion.grand,
+    value: 1,
+  );
+
+  /// The slices [_arrive] is drawing.
+  Set<String> _arriving = const {};
 
   @override
   void initState() {
@@ -110,24 +202,49 @@ class _ShareDonutState extends State<ShareDonut>
       } else {
         _draw.forward();
       }
+      _syncBreath();
     });
   }
 
   @override
   void didUpdateWidget(covariant ShareDonut old) {
     super.didUpdateWidget(old);
-    final ids = {for (final s in widget.slices) s.id};
-    if (_pinned != null && !ids.contains(_pinned)) _pinned = null;
-    if (_hovered != null && !ids.contains(_hovered)) _hovered = null;
+    _sel._retain({for (final s in widget.slices) s.id});
+    _syncBreath();
+    if (widget.arrivalSerial != old.arrivalSerial &&
+        widget.arrivedIds.isNotEmpty &&
+        !AppMotion.reduced(context)) {
+      _arriving = widget.arrivedIds;
+      _arrive.forward(from: 0);
+    }
+  }
+
+  /// Breathes while a part is live; otherwise nothing loops.
+  void _syncBreath() {
+    final live =
+        widget.liveIds.isNotEmpty &&
+        !widget.masked &&
+        !LiveEdge.stillIn(context);
+    if (live == _breath.isAnimating) return;
+    if (live) {
+      _breath.repeat();
+    } else {
+      _breath
+        ..stop()
+        ..value = 0;
+    }
   }
 
   @override
   void dispose() {
     _draw.dispose();
+    _breath.dispose();
+    _arrive.dispose();
+    _own.dispose();
     super.dispose();
   }
 
-  String? get _selected => _hovered ?? _pinned;
+  String? get _selected => _sel.selected;
 
   double get _total => widget.slices.fold<double>(0, (sum, s) => sum + s.value);
 
@@ -144,8 +261,7 @@ class _ShareDonutState extends State<ShareDonut>
     return '${p.toStringAsFixed(p >= 10 ? 0 : 1)}%';
   }
 
-  void _toggle(String id) =>
-      setState(() => _pinned = _pinned == id ? null : id);
+  void _toggle(String id) => _sel.toggle(id);
 
   /// The slice under [local] (ring-box coordinates), or null.
   String? _hit(Offset local) {
@@ -171,29 +287,30 @@ class _ShareDonutState extends State<ShareDonut>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _sel,
+    builder: (context, _) => _build(context),
+  );
+
+  Widget _build(BuildContext context) {
     final s = AppScheme.of(context);
     final selected = widget.slices.where((x) => x.id == _selected).firstOrNull;
     final slices = widget.slices;
+    final selectedIndex = slices.indexWhere((x) => x.id == _selected);
 
     final ring = SizedBox.square(
       dimension: widget.size,
       child: MouseRegion(
-        onHover: (e) {
-          final id = _hit(e.localPosition);
-          if (id != _hovered) setState(() => _hovered = id);
-        },
-        onExit: (_) {
-          if (_hovered != null) setState(() => _hovered = null);
-        },
+        onHover: (e) => _sel.hover(_hit(e.localPosition)),
+        onExit: (_) => _sel.hover(null),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapUp: (e) {
             final id = _hit(e.localPosition);
             if (id != null) {
               _toggle(id);
-            } else if (_pinned != null) {
-              setState(() => _pinned = null);
+            } else {
+              _sel.pin(null);
             }
           },
           child: Stack(
@@ -201,7 +318,7 @@ class _ShareDonutState extends State<ShareDonut>
             children: [
               Positioned.fill(
                 child: AnimatedBuilder(
-                  animation: _draw,
+                  animation: Listenable.merge([_draw, _breath, _arrive]),
                   builder: (context, _) => CustomPaint(
                     painter: _RingPainter(
                       values: [
@@ -211,14 +328,25 @@ class _ShareDonutState extends State<ShareDonut>
                         for (final x in slices)
                           widget.masked ? s.edgeStrong : x.color,
                       ],
-                      selectedIndex: widget.masked
+                      selectedIndex: widget.masked || selectedIndex < 0
                           ? null
-                          : slices.indexWhere((x) => x.id == _selected) < 0
-                          ? null
-                          : slices.indexWhere((x) => x.id == _selected),
+                          : selectedIndex,
                       thickness: widget.thickness,
                       track: s.edge,
                       progress: AppMotion.settle.transform(_draw.value),
+                      // In and out on a cosine, from full: no hard turn.
+                      breath: _breath.isAnimating
+                          ? 0.5 - 0.5 * math.cos(2 * math.pi * _breath.value)
+                          : 0,
+                      live: [
+                        for (final x in slices)
+                          !widget.masked && widget.liveIds.contains(x.id),
+                      ],
+                      arrival: AppMotion.settle.transform(_arrive.value),
+                      arriving: [
+                        for (final x in slices)
+                          _arrive.isAnimating && _arriving.contains(x.id),
+                      ],
                     ),
                   ),
                 ),
@@ -253,11 +381,7 @@ class _ShareDonutState extends State<ShareDonut>
             percent: _percent,
             selected: x.id == _selected,
             dimmed: _selected != null && x.id != _selected,
-            onHover: (inside) => setState(
-              () => _hovered = inside
-                  ? x.id
-                  : (_hovered == x.id ? null : _hovered),
-            ),
+            onHover: (inside) => inside ? _sel.hover(x.id) : _sel.unhover(x.id),
             onTap: () => _toggle(x.id),
           ),
         if (note != null)
@@ -279,7 +403,9 @@ class _ShareDonutState extends State<ShareDonut>
     final semantics = Semantics(
       container: true,
       label: _semanticSummary(),
-      child: widget.legendBeside
+      child: !widget.showLegend
+          ? ring
+          : widget.legendBeside
           ? Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
@@ -302,12 +428,12 @@ class _ShareDonutState extends State<ShareDonut>
   }
 
   String _semanticSummary() {
-    if (widget.masked) return 'Split of assets, hidden';
+    if (widget.masked) return '${widget.semanticLabel}, hidden';
     final parts = [
       for (final x in widget.slices) '${x.label} ${_percent(_share(x) ?? 0)}',
       ?widget.footnote,
     ];
-    return 'Split of assets: ${parts.join(', ')}';
+    return '${widget.semanticLabel}: ${parts.join(', ')}';
   }
 }
 
@@ -465,6 +591,10 @@ class _RingPainter extends CustomPainter {
     required this.thickness,
     required this.track,
     required this.progress,
+    required this.breath,
+    required this.live,
+    required this.arrival,
+    required this.arriving,
   });
 
   final List<double> values;
@@ -473,6 +603,17 @@ class _RingPainter extends CustomPainter {
   final double thickness;
   final Color track;
   final double progress;
+
+  /// 0..1, how far out the live slices are in their breath.
+  final double breath;
+  final List<bool> live;
+
+  /// 0..1, how much of an arriving slice is drawn.
+  final double arrival;
+  final List<bool> arriving;
+
+  /// A live slice at the far end of its breath.
+  static const double _breathFloor = 0.45;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -502,10 +643,14 @@ class _RingPainter extends CustomPainter {
     final full = 2 * math.pi * progress;
     for (var i = 0; i < values.length; i++) {
       final sweep = values[i] / total * full;
-      final drawn = math.max(0.0, sweep - gap);
+      final whole = math.max(0.0, sweep - gap);
+      final drawn = arriving[i] ? whole * arrival : whole;
       if (drawn > 0) {
         final isSel = selectedIndex == i;
         final dim = selectedIndex != null && !isSel;
+        final alpha =
+            (dim ? 0.3 : 1.0) *
+            (live[i] ? 1 - (1 - _breathFloor) * breath : 1.0);
         canvas.drawArc(
           rect,
           start + gap / 2,
@@ -515,7 +660,9 @@ class _RingPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = isSel ? thickness + AppSpacing.xs : thickness
             ..strokeCap = StrokeCap.butt
-            ..color = dim ? colors[i].withValues(alpha: 0.3) : colors[i],
+            ..color = alpha >= 1
+                ? colors[i]
+                : colors[i].withValues(alpha: colors[i].a * alpha),
         );
       }
       start += sweep;
@@ -525,6 +672,10 @@ class _RingPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _RingPainter old) =>
       old.progress != progress ||
+      old.breath != breath ||
+      old.arrival != arrival ||
+      !_listEq(old.live, live) ||
+      !_listEq(old.arriving, arriving) ||
       old.selectedIndex != selectedIndex ||
       old.track != track ||
       old.thickness != thickness ||

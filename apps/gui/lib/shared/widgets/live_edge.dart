@@ -69,6 +69,12 @@ class LiveEdge extends StatefulWidget {
   @visibleForTesting
   static bool debugStill = false;
 
+  /// Whether a live thing stands still here: under reduced motion, and in
+  /// the tests' still frame. Anything else that breathes with the edge (the
+  /// split ring's live slice) asks the same question.
+  static bool stillIn(BuildContext context) =>
+      debugStill || AppMotion.reduced(context);
+
   /// One breath, out and back.
   static const Duration breath = Duration(milliseconds: 2600);
 
@@ -93,7 +99,7 @@ class _LiveEdgeState extends State<LiveEdge> with TickerProviderStateMixin {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _still = LiveEdge.debugStill || AppMotion.reduced(context);
+    _still = LiveEdge.stillIn(context);
     _sync(entering: true);
   }
 

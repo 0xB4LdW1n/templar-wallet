@@ -15,7 +15,9 @@ live in `apps/gui/lib/shared/widgets/`.
   wax.
 - **Moments.** A few places carry the richness, and nothing else does:
   the balance and its chart (Dashboard, and Liquid's own smaller one with
-  the split of its assets), the coins as physical notes kept in the cards
+  the split of its assets), the split of the balance between the two chains
+  and the ledger they share (Dashboard), the coins as physical notes kept in
+  the cards
   of their addresses (UTXOs), the flow of a transaction from inputs to
   outputs (Send review, a fee bump's before and after), and the wallets as
   a ring and a register on the entry screen.
@@ -127,9 +129,9 @@ read it as `AppScheme.accent`, with `onAccent` for ink on top of it).
   breathing edge of its row (see "Motion").
 - Chains own a hue for identification only — Bitcoin orange, Liquid teal —
   and it appears on the asset's glyph (`AssetLogo`, also the chain's logo
-  in a `ChainSwitch`), as a 6 px dot beside a network name, and as the line
-  of Liquid's own balance chart. Never a
-  title colour, a border, or a card fill.
+  in a `ChainSwitch`), as a 6 px dot beside a network name, as the line
+  of Liquid's own balance chart, and as the chain's slice of the Dashboard's
+  split. Never a title colour, a border, or a card fill.
 
 ## Colour as data
 
@@ -430,6 +432,21 @@ Desktop metrics; the phone's follow below.
   its other denomination quiet beside it, the change with its period. The
   chart is the largest thing on the Dashboard: one line in the accent, the
   soft area under it, a muted grid, `monoSmall` axis labels, a dot on "now".
+- **The split** (Dashboard, under the chart). One card for the two chains,
+  never a card each. A ring (`ShareDonut`) splits what the wallet holds
+  between Bitcoin and Liquid, each slice in its chain's hue, the whole in
+  its middle; a token has no price, so it has no slice and is counted in
+  one quiet line. Beside the ring runs one ledger: the two chains as rows
+  (logo, coins, balance over its fiat value), Liquid's tokens and its Loans
+  row stepped in under Liquid, then the latest activity of both. Ring and
+  ledger share one selection (`ShareSelection`): the pointer on a slice, a
+  legend row or a chain's row previews that chain — the middle of the ring
+  names it with its share, everything of the other chain drains — and a
+  tap pins it, which narrows the activity to it ("Latest on Liquid"). The
+  selection stays in the card; the chart's chain switch is the chart's
+  own. A wallet with one chain has nothing to split: its ledger is the
+  card. A phone shows the ring alone over its assets list and its activity
+  list, which are its legend. What is alive in it is under "Motion".
 - **The notes** (UTXOs, desktop). Each coin is a banknote printed in its
   tier's hue: the paper is the card washed with it, the edge and the
   engraving — a fine inner frame and the Templar cross in guilloche: a
@@ -571,6 +588,13 @@ about a multisig and nothing has been signed, the mark is the key ring
   lands a dot on "now"; a copy turns into a green check; the seal stamps
   and the dialog's edge closes in green when a signature lands; amounts
   echo their other unit under the field while you type.
+- The Dashboard's split keeps four such facts: a chain with a payment
+  still unconfirmed breathes (its slice, one `LiveEdge.breath` per swell)
+  and its row says how many are pending; a balance that changed since the
+  last visit says by how much (`+0.00100000 LBTC since your last visit`,
+  for as long as the page stays up); funds that land while the page is
+  open count up to the new balance and draw their slice again, once; and a
+  chain that holds nothing offers Receive instead of a row of zeros.
 - All of it is skipped under `AppMotion.reduced` / `prefers-reduced-motion`.
 
 ## The phone

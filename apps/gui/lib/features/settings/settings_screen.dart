@@ -16,6 +16,7 @@ import '../../services/auto_lock.dart';
 import '../../services/biometric_unlock_service.dart';
 import '../../services/price_service.dart';
 import '../../services/protocol_store.dart';
+import '../../services/balance_visit_store.dart';
 import '../../services/cosigner_label_store.dart';
 import '../../services/wallet_customization_store.dart';
 import '../../shared/widgets/banners.dart';
@@ -1475,6 +1476,8 @@ class _SecuritySectionState extends State<_SecuritySection> {
       // The names go with the wallet — a new wallet must never inherit
       // a deleted one's labels through a recycled id.
       await CosignerLabelStore.instance.delete(walletId);
+      // And what the Dashboard remembers of its balances.
+      await BalanceVisitStore.instance.delete(walletId);
       // Same reason: the connected-site records name a wallet id, and a
       // recycled one must not inherit a deleted wallet's connections.
       await ProtocolStore.instance.forgetWallet(walletId);

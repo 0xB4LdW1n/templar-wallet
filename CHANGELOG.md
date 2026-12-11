@@ -160,6 +160,22 @@ any release may change anything.
   confirmed. A device that reports another address than the wallet's stops
   the flow: nothing is signed.
 
+### Dashboard
+
+- **One card for the two chains.** The Bitcoin card and the Liquid card
+  under the chart are now one: a ring splits the balance between Bitcoin
+  and Liquid, each in its own colour, beside one ledger — the two chains,
+  Liquid's tokens and Loans under Liquid, then the latest activity of both.
+  Pointing at a slice or a chain previews it; a click pins it and narrows
+  the activity to that chain. A phone shows the ring over its two lists.
+- **The card says what is happening.** A chain with a payment still
+  unconfirmed breathes and says how many are pending; a balance that
+  changed since the last visit says by how much; funds that arrive while
+  the Dashboard is open count up to the new balance; a chain that holds
+  nothing offers **Receive**, which opens on that chain. The last-visit
+  figures are balances kept on this device only and are deleted with the
+  wallet.
+
 ### Activity
 
 - **A Liquid transaction is one row.** Sending a token listed two rows with

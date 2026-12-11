@@ -89,7 +89,7 @@ is a fatal error screen (`apps/gui/lib/bridge/bridge_provider.dart`).
 | Config: data folder location, last wallet, Liquid network | `templar_wallet.json` beside the data folder (inside it when the folder is injected or set by `TEMPLAR_DATA_DIR`) | Engine |
 | Single-instance lock | `app.lock` in the data folder: a second process on the same folder is refused, GUI and TUI alike | Engine |
 | Log | `logs/templar.log` in the data folder | App (`services/crash_log.dart`) |
-| UI preferences, UTXO and co-signer labels, issued-asset list, fee-bump and consolidation bookkeeping, price cache, Templar Protocol records | SharedPreferences | App (`apps/gui/lib/services/`) |
+| UI preferences, UTXO and co-signer labels, issued-asset list, fee-bump and consolidation bookkeeping, each chain's balance at the last Dashboard visit, price cache, Templar Protocol records | SharedPreferences | App (`apps/gui/lib/services/`) |
 | Biometric unlock key | Android Keystore (`biometric_storage`) or a macOS Secure Enclave key | App ([decision 0006](decisions/0006-biometric-unlock.md)) |
 
 Nothing secret goes to SharedPreferences except a Templar Protocol site's

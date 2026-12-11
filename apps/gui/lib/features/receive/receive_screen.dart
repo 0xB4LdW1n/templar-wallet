@@ -37,12 +37,17 @@ import 'address_rows.dart';
 import 'models/address_info.dart';
 
 class ReceiveScreen extends StatefulWidget {
-  const ReceiveScreen({super.key, this.bridge});
+  const ReceiveScreen({super.key, this.bridge, this.initialAsset});
 
   /// Test seam: the engine to ask for addresses. The app leaves it null and
   /// gets the process-wide [walletBridge]; a widget test hands in a stand-in
   /// so the screen can be driven without a wallet on disk.
   final WalletBridge? bridge;
+
+  /// The chain to open on, `BTC` or `LBTC`, when the caller knows which one
+  /// the user came for (the Dashboard's "Receive" on an empty chain). Null,
+  /// or a chain this wallet does not have, opens on the default.
+  final String? initialAsset;
 
   @override
   State<ReceiveScreen> createState() => _ReceiveScreenState();
@@ -138,6 +143,8 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     // address they came for.
     final st = context.read<AppState>();
     if (!st.activeWalletBitcoin && st.activeWalletLiquid) {
+      _selectedAsset = 'LBTC';
+    } else if (widget.initialAsset == 'LBTC' && st.activeWalletLiquid) {
       _selectedAsset = 'LBTC';
     }
     // An amount can be asked for in fiat, so the price has to be there by the

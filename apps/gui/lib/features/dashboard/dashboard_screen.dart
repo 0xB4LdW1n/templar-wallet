@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -10,7 +11,9 @@ import '../test_coins/test_coins_card.dart';
 import '../../app/routes.dart';
 import '../../app/app_state.dart';
 import '../../bridge/bridge_provider.dart';
+import '../../bridge/wallet_bridge.dart';
 import '../../services/asset_registry_service.dart';
+import '../../services/balance_visit_store.dart';
 import '../../services/cosigner_label_store.dart';
 import '../../services/fee_bump_store.dart';
 import '../../services/issued_asset_store.dart';
@@ -29,6 +32,7 @@ import '../../shared/widgets/hybrid_kit.dart';
 import '../../shared/widgets/list_rows.dart';
 import '../../shared/widgets/privacy.dart';
 import '../../shared/widgets/segmented_switch.dart';
+import '../../shared/widgets/share_donut.dart';
 import '../../shared/widgets/value_chart.dart';
 import '../../theme/app_motion.dart';
 import '../../theme/app_scheme.dart';
@@ -47,19 +51,24 @@ import 'models/dashboard_data.dart';
 // The balance and its chart are the one rich thing on the page; everything
 // around them is quiet. Top to bottom: the wallet's name and identity, the
 // hero (figure, its other denomination and its change, Send and Receive, the
-// chart and its two controls), the keys of a shared wallet, then one card per
-// chain with its lists inside it. Send is the screen's one filled accent
-// control.
+// chart and its two controls), the keys of a shared wallet, then one card for
+// the chains: the ring that splits the balance between them and the ledger
+// they share. Send is the screen's one filled accent control.
 
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key});
+  const DashboardScreen({super.key, this.bridge});
+
+  /// Test seam: the engine to ask. The app leaves it null and gets the
+  /// process-wide [walletBridge]; a widget test hands in a stand-in so the
+  /// page can be driven with the balances the test is about.
+  final WalletBridge? bridge;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  final _bridge = walletBridge;
+  late final WalletBridge _bridge = widget.bridge ?? walletBridge;
   DashboardData? _data;
   WalletInfo? _walletInfo;
   BalanceHistory? _history;
@@ -276,7 +285,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (id == null) return;
     setState(() => _repairing = true);
     try {
-      await walletBridge.repairMultisigWallet(id);
+      await _bridge.repairMultisigWallet(id);
       if (!mounted) return;
       setState(() => _repairing = false);
       _reload();
@@ -645,33 +654,19 @@ class _DashboardContent extends StatelessWidget {
             const SizedBox(height: AppSpacing.xl),
             Reveal(delay: 2, child: _CosignerCard(info: walletInfo!)),
           ],
-          if (phone) ...[
-            // One assets list and one activity list, both chains folded in:
-            // a row already says which asset it is by its glyph and name.
-            const SizedBox(height: AppSpacing.xl),
-            Reveal(
-              delay: 2,
-              child: _PhoneAssets(
-                data: data,
-                issuedAssets: issuedAssets,
-                hiddenAssets: hiddenAssets,
-              ),
+          // The split of the chains and their one ledger; on a phone, the
+          // ring over one assets list and one activity list.
+          const SizedBox(height: AppSpacing.xl),
+          Reveal(
+            delay: 2,
+            child: _Chains(
+              data: data,
+              issuedAssets: issuedAssets,
+              hiddenAssets: hiddenAssets,
+              showHidden: showHidden,
+              onToggleShowHidden: onToggleShowHidden,
             ),
-            const SizedBox(height: AppSpacing.xl),
-            Reveal(delay: 3, child: _PhoneActivity(data: data)),
-          ] else ...[
-            const SizedBox(height: AppSpacing.xl),
-            Reveal(
-              delay: 2,
-              child: _ChainSections(
-                data: data,
-                issuedAssets: issuedAssets,
-                hiddenAssets: hiddenAssets,
-                showHidden: showHidden,
-                onToggleShowHidden: onToggleShowHidden,
-              ),
-            ),
-          ],
+          ),
         ],
       ),
     );
@@ -2011,8 +2006,8 @@ class _TextChips<T> extends StatelessWidget {
 }
 
 // ── Rows ──────────────────────────────────────────────────────────────────────
-// The chain cards and the phone's lists share one row: a leading glyph in the
-// icon column, a title (with an optional ticker tag), one line under it, and
+// The chains' ledger and the phone's lists share one row: a leading glyph in
+// the icon column, a title (with an optional ticker tag), one line under it, and
 // an amount column on the right. Same metrics as `ListRow` — which takes only
 // an icon — so an asset's own logo can head the row.
 
@@ -2024,8 +2019,11 @@ class _DataRow extends StatefulWidget {
     this.subtitle,
     this.trailing,
     this.onTap,
+    this.onHover,
+    this.selected = false,
     this.chevron = false,
     this.gutter = kListPad,
+    this.indent = 0,
   });
 
   /// Sits centred in the 32 px icon column.
@@ -2037,11 +2035,22 @@ class _DataRow extends StatefulWidget {
   final Widget? subtitle;
   final Widget? trailing;
   final VoidCallback? onTap;
+
+  /// The pointer came over the row, or left it. Only a row with [onTap]
+  /// answers the pointer.
+  final ValueChanged<bool>? onHover;
+
+  /// The chosen row: the selected surface step (design.md, "Surfaces").
+  final bool selected;
   final bool chevron;
 
   /// The row's side inset: the list's own, or the card's when the row sits
   /// inside a card whose header uses the card padding.
   final double gutter;
+
+  /// A further step in on the leading side, for a row that belongs to the
+  /// one above it (a Liquid token under Liquid). The amounts keep one edge.
+  final double indent;
 
   @override
   State<_DataRow> createState() => _DataRowState();
@@ -2112,7 +2121,9 @@ class _DataRowState extends State<_DataRow> {
     final body = AnimatedContainer(
       duration: AppMotion.of(context, AppMotion.instant),
       curve: AppMotion.settle,
-      color: onTap == null
+      color: widget.selected
+          ? s.selected
+          : onTap == null
           ? Colors.transparent
           : _down
           ? s.pressed
@@ -2127,9 +2138,11 @@ class _DataRowState extends State<_DataRow> {
             ? AppSpacing.rowHeight + AppSpacing.sm
             : AppSpacing.rowHeight,
       ),
-      padding: EdgeInsets.symmetric(
-        horizontal: widget.gutter,
-        vertical: AppSpacing.sm,
+      padding: EdgeInsets.fromLTRB(
+        widget.gutter + widget.indent,
+        AppSpacing.sm,
+        widget.gutter,
+        AppSpacing.sm,
       ),
       child: content,
     );
@@ -2137,13 +2150,17 @@ class _DataRowState extends State<_DataRow> {
     if (onTap == null) return MergeSemantics(child: body);
     return Semantics(
       button: true,
+      selected: widget.selected ? true : null,
       child: MergeSemantics(
         child: FocusableActionDetector(
           mouseCursor: SystemMouseCursors.click,
-          onShowHoverHighlight: (v) => setState(() {
-            _hover = v;
-            if (!v) _down = false;
-          }),
+          onShowHoverHighlight: (v) {
+            setState(() {
+              _hover = v;
+              if (!v) _down = false;
+            });
+            widget.onHover?.call(v);
+          },
           onShowFocusHighlight: (v) => setState(() => _focus = v),
           actions: <Type, Action<Intent>>{
             ActivateIntent: CallbackAction<ActivateIntent>(
@@ -2198,45 +2215,6 @@ List<Widget> _ruled(BuildContext context, List<Widget> rows, double gutter) {
 /// "1 coin" / "3 coins".
 String _coins(int n) => '$n coin${n == 1 ? '' : 's'}';
 
-/// BTC or LBTC: the chain's own coin, counted in coins.
-Widget _nativeAssetRow(
-  BuildContext context, {
-  required AssetBalance asset,
-  required String title,
-  required bool useSats,
-  required bool masked,
-  double gutter = kListPad,
-  VoidCallback? onTap,
-}) {
-  final s = AppScheme.of(context);
-  final price = PriceService.instance;
-  final coin = asset.ticker == 'LBTC' ? 'LBTC' : 'BTC';
-  final fiat = price.fiatDisplay(asset.amount);
-  // 'synced' is the quiet case; anything else is worth a word, and
-  // 'unavailable' is worth a red one.
-  final unsynced = asset.status != 'synced';
-  return _DataRow(
-    leading: AssetLogo(ticker: coin, size: 24),
-    title: title,
-    tag: coin,
-    gutter: gutter,
-    onTap: onTap,
-    subtitle: _caption(
-      context,
-      unsynced
-          ? '${_coins(asset.utxoCount)} · ${asset.status}'
-          : _coins(asset.utxoCount),
-      color: asset.status == 'unavailable' ? s.danger : null,
-    ),
-    trailing: ListAmount(
-      value: masked
-          ? kMaskedAmount
-          : PriceService.formatUnit(asset.amount, sat: useSats, coin: coin),
-      unit: masked || fiat == null ? null : fiat,
-    ),
-  );
-}
-
 /// Opens a token the way a transaction is opened: the detail dialog (a sheet
 /// on a phone), the same one the Liquid page shows. The issuance record, if
 /// this wallet issued the asset, is read first so the dialog can say so.
@@ -2268,6 +2246,7 @@ Widget _tokenRow(
   required bool masked,
   required bool isHidden,
   double gutter = kListPad,
+  double indent = 0,
   VoidCallback? onTap,
 }) {
   final registry = AssetRegistryService.instance;
@@ -2285,6 +2264,7 @@ Widget _tokenRow(
     title: name == 'Unknown Asset' ? ticker : name,
     tag: name == 'Unknown Asset' ? null : ticker,
     gutter: gutter,
+    indent: indent,
     onTap: onTap,
     subtitle: _caption(
       context,
@@ -2400,7 +2380,31 @@ class _ActivityRow extends StatelessWidget {
   }
 }
 
-// ── Phone lists: assets, then activity ───────────────────────────────────────
+// ── Chains: the split and its ledger ─────────────────────────────────────────
+//
+// Below the hero the wallet stops being one number and becomes two chains: a
+// row reading "+100 USDT" says nothing about which chain settled it, and BTC
+// and LBTC are not interchangeable. One card says it. A ring splits what the
+// wallet holds between Bitcoin and Liquid, each slice in its chain's hue, and
+// beside it runs one ledger: the two chains as rows, Liquid's tokens and its
+// loans under Liquid, then the latest activity of both.
+//
+// The ring and the ledger share one selection ([ShareSelection]). The pointer
+// on a slice or on a chain's row previews that chain — the other one drains —
+// and a tap pins it: the activity narrows to it. The selection stays in this
+// card; the hero's chain switch is the chart's own.
+//
+// Four things here are alive, each a fact (design.md, "Motion"): a chain with
+// a payment still unconfirmed breathes and says how many; a balance that
+// changed since the last visit says by how much; funds that land while the
+// page is open count up and draw their slice again; and a chain that holds
+// nothing offers Receive instead of a row of zeros.
+//
+// A phone keeps its two lists — assets, then activity — under the ring alone:
+// the rows right below it are its legend.
+
+const String _kBitcoin = 'bitcoin';
+const String _kLiquid = 'liquid';
 
 AssetBalance? _assetWithTicker(List<AssetBalance> assets, String ticker) {
   for (final a in assets) {
@@ -2409,99 +2413,736 @@ AssetBalance? _assetWithTicker(List<AssetBalance> assets, String ticker) {
   return null;
 }
 
-class _PhoneAssets extends StatelessWidget {
-  const _PhoneAssets({
+/// One chain as the split and the ledger see it.
+class _Chain {
+  const _Chain({
+    required this.id,
+    required this.title,
+    required this.native,
+    required this.pending,
+    required this.since,
+  });
+
+  /// [_kBitcoin] or [_kLiquid]: the slice's id and the activity's `chain`.
+  final String id;
+  final String title;
+
+  /// The chain's own coin — BTC or LBTC.
+  final AssetBalance native;
+
+  /// Transactions on this chain still waiting for a block.
+  final int pending;
+
+  /// Sats gained (or lost) since the last visit; null when nothing changed
+  /// or there is no last visit to compare with.
+  final int? since;
+
+  String get coin => id == _kLiquid ? 'LBTC' : 'BTC';
+  bool get synced => native.status == 'synced';
+
+  /// Has a slice of the ring, so it can be the selected one.
+  bool get hasSlice => native.amount > 0;
+
+  /// Holds nothing and expects nothing: the row offers Receive.
+  bool get empty => synced && native.amount <= 0 && pending == 0;
+}
+
+/// What a build of the card reads from the app once, outside its builders.
+typedef _Look = ({bool useSats, bool masked, bool loans, bool hasLiquid});
+
+class _Chains extends StatefulWidget {
+  const _Chains({
     required this.data,
     required this.issuedAssets,
     required this.hiddenAssets,
+    required this.showHidden,
+    required this.onToggleShowHidden,
   });
 
   final DashboardData data;
   final Map<String, IssuedAssetEntry> issuedAssets;
   final List<String> hiddenAssets;
+  final bool showHidden;
+  final VoidCallback onToggleShowHidden;
+
+  @override
+  State<_Chains> createState() => _ChainsState();
+}
+
+class _ChainsState extends State<_Chains> {
+  final ShareSelection _selection = ShareSelection();
+  late final Listenable _live = Listenable.merge([
+    _selection,
+    PriceService.instance,
+  ]);
+
+  /// Sats per chain at the last visit ([BalanceVisitStore.key]); null until
+  /// read, and nothing is recorded before it is.
+  Map<String, int>? _lastVisit;
+
+  /// The chains whose balance grew while the page was open, and a serial
+  /// that tells the ring a new arrival from the one it already drew.
+  Set<String> _arrived = const {};
+  int _arrivalSerial = 0;
+
+  /// Below this the ring sits over the ledger: side by side the ledger
+  /// would be too narrow for an amount and an address on one line.
+  static const double _sideBySide = 880;
+
+  /// The ring's column beside the ledger.
+  static const double _ringColumn = 296;
+
+  /// Enough to answer "did it arrive?" without becoming the Activity screen.
+  static const int _shown = 5;
+
+  static const double _pad = AppSpacing.cardPadding;
+
+  /// How far Liquid's own rows step in under Liquid: one icon column.
+  static const double _nest = kListTile + kListGap;
+
+  @override
+  void initState() {
+    super.initState();
+    _readLastVisit();
+  }
+
+  @override
+  void didUpdateWidget(covariant _Chains old) {
+    super.didUpdateWidget(old);
+    if (old.data.walletId != widget.data.walletId) {
+      _lastVisit = null;
+      _readLastVisit();
+      return;
+    }
+    final before = _holdings(old.data);
+    final now = _holdings(widget.data);
+    final arrived = {
+      for (final e in now.entries)
+        if ((before[e.key] ?? e.value) < e.value) e.key.split('@').first,
+    };
+    if (arrived.isNotEmpty) {
+      _arrived = arrived;
+      _arrivalSerial++;
+    }
+    if (!mapEquals(before, now)) _remember();
+  }
+
+  @override
+  void dispose() {
+    _selection.dispose();
+    super.dispose();
+  }
+
+  /// What each synced chain holds, by the store's key. A chain that is not
+  /// synced has no figure worth comparing or keeping.
+  static Map<String, int> _holdings(DashboardData d) => {
+    for (final (chain, ticker, network) in [
+      (_kBitcoin, 'BTC', d.bitcoinNetwork),
+      (_kLiquid, 'LBTC', d.liquidNetwork),
+    ])
+      if (_assetWithTicker(d.assets, ticker) case final a?
+          when a.status == 'synced')
+        BalanceVisitStore.key(chain, network): a.amount,
+  };
+
+  /// Reads the last visit, then makes this one the next "last": the line it
+  /// feeds stays for as long as this page is up.
+  Future<void> _readLastVisit() async {
+    final id = widget.data.walletId;
+    final seen = await BalanceVisitStore.instance.load(id);
+    if (!mounted || widget.data.walletId != id) return;
+    setState(() => _lastVisit = seen);
+    _remember();
+  }
+
+  void _remember() {
+    if (_lastVisit == null) return;
+    BalanceVisitStore.instance.remember(
+      widget.data.walletId,
+      _holdings(widget.data),
+    );
+  }
+
+  int? _since(String chain, String network, AssetBalance a) {
+    final seen = _lastVisit?[BalanceVisitStore.key(chain, network)];
+    if (seen == null || a.status != 'synced') return null;
+    final d = a.amount - seen;
+    return d == 0 ? null : d;
+  }
+
+  List<_Chain> get _chains {
+    final d = widget.data;
+    int pending(String chain) => d.recentActivity
+        .where((t) => t.chain == chain && !t.isConfirmed)
+        .length;
+    final btc = _assetWithTicker(d.assets, 'BTC');
+    final lbtc = _assetWithTicker(d.assets, 'LBTC');
+    return [
+      if (btc != null)
+        _Chain(
+          id: _kBitcoin,
+          title: 'Bitcoin',
+          native: btc,
+          pending: pending(_kBitcoin),
+          since: _since(_kBitcoin, d.bitcoinNetwork, btc),
+        ),
+      if (lbtc != null)
+        _Chain(
+          id: _kLiquid,
+          title: 'Liquid',
+          native: lbtc,
+          pending: pending(_kLiquid),
+          since: _since(_kLiquid, d.liquidNetwork, lbtc),
+        ),
+    ];
+  }
+
+  /// Everything on Liquid that is not LBTC: issued tokens and third-party
+  /// assets, with their reissuance tokens folded in.
+  List<AssetGroup> get _tokens => groupAssets(
+    widget.data.assets
+        .where((a) => a.ticker != 'BTC' && a.ticker != 'LBTC')
+        .toList(),
+    widget.issuedAssets,
+  );
+
+  bool _isHidden(AssetGroup g) => widget.hiddenAssets.contains(g.main.assetId);
+
+  /// A selected chain, as long as the ring still draws it: a chain that was
+  /// emptied while it was pinned must not keep the ledger narrowed to it.
+  static String? _drawn(String? id, List<_Chain> chains) =>
+      chains.any((c) => c.id == id && c.hasSlice) ? id : null;
+
+  /// The latest transactions, what is still pending first: an engine may
+  /// not date a transaction before its block does.
+  List<RecentActivityItem> _recent(String? chain) {
+    final all =
+        [
+          for (final t in widget.data.recentActivity)
+            if (chain == null || t.chain == chain) t,
+        ]..sort((a, b) {
+          if (a.isConfirmed != b.isConfirmed) return a.isConfirmed ? 1 : -1;
+          return b.timestamp.compareTo(a.timestamp);
+        });
+    return all.take(_shown).toList();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final useSats = context.select<AppState, bool>((st) => st.useSats);
-    final hasLiquid = context.select<AppState, bool>(
-      (st) => st.activeWalletLiquid,
+    final _Look look = (
+      useSats: context.select<AppState, bool>((st) => st.useSats),
+      masked: balancesHidden(context),
+      loans: context.select<AppState, bool>((st) => st.loansEnabled),
+      hasLiquid: context.select<AppState, bool>((st) => st.activeWalletLiquid),
     );
-    final masked = balancesHidden(context);
+    final phone = AppLayout.isPhone(context);
+    final chains = _chains;
+    return ListenableBuilder(
+      listenable: _live,
+      builder: (context, _) => phone
+          ? _phone(context, chains, look)
+          : _desktop(context, chains, look),
+    );
+  }
 
-    final btc = _assetWithTicker(data.assets, 'BTC');
-    final lbtc = _assetWithTicker(data.assets, 'LBTC');
-    final tokens = groupAssets(
-      data.assets
-          .where((a) => a.ticker != 'BTC' && a.ticker != 'LBTC')
-          .toList(),
-      issuedAssets,
-    ).where((g) => !hiddenAssets.contains(g.main.assetId)).toList();
+  // ── Desktop: one card ──────────────────────────────────────────────────────
 
-    return AnimatedBuilder(
-      animation: PriceService.instance,
-      builder: (context, _) {
-        final rows = <Widget>[
-          if (btc != null)
-            _nativeAssetRow(
-              context,
-              asset: btc,
-              title: 'Bitcoin',
-              useSats: useSats,
-              masked: masked,
-            ),
-          if (lbtc != null)
-            _nativeAssetRow(
-              context,
-              asset: lbtc,
-              title: 'Liquid Bitcoin',
-              useSats: useSats,
-              masked: masked,
-              onTap: () => context.go(AppRoutes.liquid),
-            ),
-          for (final g in tokens)
-            _tokenRow(
-              context,
-              g,
-              masked: masked,
-              isHidden: false,
-              onTap: () => _openToken(context, g),
-            ),
-        ];
-        if (rows.isEmpty) return const SizedBox.shrink();
+  Widget _desktop(BuildContext context, List<_Chain> chains, _Look look) {
+    if (chains.isEmpty) return const SizedBox.shrink();
+    final s = AppScheme.of(context);
+    final both = chains.length > 1;
+    Widget card(Widget child) => PlainCard(
+      padding: EdgeInsets.zero,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+        child: child,
+      ),
+    );
+    final ledger = _ledger(context, chains, look, both: both);
+    // One chain has nothing to be split from: its ledger is the card.
+    if (!both) return card(ledger);
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ListSectionLabel(
-              label: 'Assets',
-              actionLabel: hasLiquid ? 'Liquid' : null,
-              onAction: hasLiquid ? () => context.go(AppRoutes.liquid) : null,
+    return LayoutBuilder(
+      builder: (context, c) {
+        if (c.maxWidth < _sideBySide) {
+          return card(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(_pad),
+                  child: _split(context, chains, look, legendBeside: true),
+                ),
+                Divider(height: 1, thickness: 1, color: s.edge),
+                ledger,
+              ],
             ),
-            ListCard(children: rows),
-          ],
+          );
+        }
+        return card(
+          // Intrinsic height: the hairline between the ring and the ledger
+          // runs the card's whole height.
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  width: _ringColumn,
+                  padding: const EdgeInsets.all(_pad),
+                  decoration: BoxDecoration(
+                    border: Border(right: BorderSide(color: s.edge)),
+                  ),
+                  child: _split(context, chains, look, legendBeside: false),
+                ),
+                Expanded(child: ledger),
+              ],
+            ),
+          ),
         );
       },
     );
   }
-}
 
-class _PhoneActivity extends StatelessWidget {
-  const _PhoneActivity({required this.data});
+  /// "Split", then the ring. What the shares are measured in is the
+  /// eyebrow's tooltip, not a paragraph.
+  Widget _split(
+    BuildContext context,
+    List<_Chain> chains,
+    _Look look, {
+    required bool legendBeside,
+  }) {
+    final s = AppScheme.of(context);
+    final price = PriceService.instance;
+    final measure = price.btcPrice > 0
+        ? 'Shares by value in ${price.currency}, at the BTC price'
+        : 'Shares by value in BTC';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Tooltip(
+            message: measure,
+            child: Text(
+              'Split',
+              style: AppTypography.eyebrow.copyWith(color: s.inkFaint),
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        _ring(context, chains, look, legendBeside: legendBeside),
+      ],
+    );
+  }
 
-  final DashboardData data;
+  /// The ring: one slice per chain that holds something, in the chain's own
+  /// hue. BTC and LBTC are valued alike (one to one, at the BTC price); a
+  /// token has no price from the engine or the feed, so it has no slice and
+  /// is counted in the line under the legend.
+  Widget _ring(
+    BuildContext context,
+    List<_Chain> chains,
+    _Look look, {
+    bool legendBeside = false,
+    bool showLegend = true,
+    double size = 176,
+  }) {
+    final s = AppScheme.of(context);
+    final price = PriceService.instance;
+    final slices = [
+      for (final c in chains)
+        if (c.native.amount > 0)
+          ShareSlice(
+            id: c.id,
+            label: c.title,
+            amount: look.masked
+                ? kMaskedAmount
+                : PriceService.formatUnit(
+                    c.native.amount,
+                    sat: look.useSats,
+                    coin: c.coin,
+                  ),
+            color: c.id == _kLiquid ? s.liquid : s.bitcoin,
+            value: c.native.amount.toDouble(),
+          ),
+    ];
+    final valued = slices.fold<int>(0, (sum, x) => sum + x.value.round());
+    final unpriced = _tokens.where((g) => !_isHidden(g)).length;
+    final total = look.masked
+        ? kMaskedAmount
+        : price.fiatDisplay(valued) ??
+              PriceService.formatUnit(valued, sat: look.useSats, coin: 'BTC');
+    return ShareDonut(
+      slices: slices,
+      // "Total" only while the ring leaves nothing out.
+      totalLabel: unpriced == 0 ? 'Total' : 'Valued',
+      totalValue: total,
+      footnote: unpriced == 0
+          ? null
+          : unpriced == 1
+          ? '1 asset without a price'
+          : '$unpriced assets without a price',
+      legendBeside: legendBeside,
+      showLegend: showLegend,
+      size: size,
+      masked: look.masked,
+      selection: _selection,
+      liveIds: {
+        for (final c in chains)
+          if (c.pending > 0) c.id,
+      },
+      arrivedIds: _arrived,
+      arrivalSerial: _arrivalSerial,
+      semanticLabel: 'Split between chains',
+    );
+  }
 
-  /// Enough to answer "did it arrive?" without becoming the Activity screen.
-  static const int _shown = 4;
+  /// The ledger: the chains, Liquid's own rows under Liquid, the latest
+  /// activity.
+  Widget _ledger(
+    BuildContext context,
+    List<_Chain> chains,
+    _Look look, {
+    required bool both,
+  }) {
+    final s = AppScheme.of(context);
+    final selected = both ? _drawn(_selection.selected, chains) : null;
+    final pinned = both ? _drawn(_selection.pinned, chains) : null;
+    bool dim(String chain) => selected != null && selected != chain;
 
-  @override
-  Widget build(BuildContext context) {
-    final items = [...data.recentActivity]
-      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
-    final recent = items.take(_shown).toList();
+    final tokens = _tokens;
+    final hiddenCount = tokens.where(_isHidden).length;
+    final visible = widget.showHidden
+        ? tokens
+        : tokens.where((g) => !_isHidden(g)).toList();
+
+    Widget rule(double indent) =>
+        Divider(height: 1, thickness: 1, color: s.edge, indent: indent);
+    // A hairline starts where the text of the row above it does.
+    const textInset = _pad + _nest;
+
+    final rows = <Widget>[];
+    for (final (i, c) in chains.indexed) {
+      if (i > 0) rows.add(rule(textInset));
+      rows.add(
+        _Dim(
+          dim: dim(c.id),
+          child: _chainRow(context, c, look, gutter: _pad, selectable: both),
+        ),
+      );
+      if (c.id != _kLiquid) continue;
+      for (final g in visible) {
+        rows
+          ..add(rule(textInset + _nest))
+          ..add(
+            _Dim(
+              dim: dim(_kLiquid),
+              child: _tokenRow(
+                context,
+                g,
+                masked: look.masked,
+                isHidden: _isHidden(g),
+                gutter: _pad,
+                indent: _nest,
+                onTap: () => _openToken(context, g),
+              ),
+            ),
+          );
+      }
+      if (hiddenCount > 0) {
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.only(
+              right: AppSpacing.md,
+              bottom: AppSpacing.xs,
+            ),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: GhostButton(
+                label: widget.showHidden
+                    ? 'Hide hidden ($hiddenCount)'
+                    : 'Show hidden ($hiddenCount)',
+                onPressed: widget.onToggleShowHidden,
+              ),
+            ),
+          ),
+        );
+      }
+      // Templar Protocol — Liquid only, and only where Settings › Advanced
+      // keeps Loans in the wallet at all.
+      if (look.loans) {
+        rows
+          ..add(rule(textInset + _nest))
+          ..add(
+            _Dim(
+              dim: dim(_kLiquid),
+              child: _DataRow(
+                gutter: _pad,
+                indent: _nest,
+                leading: const ListIconTile(icon: Icons.handshake_outlined),
+                title: 'Loans',
+                subtitle: _caption(context, 'Templar Protocol'),
+                chevron: true,
+                onTap: () => context.go(AppRoutes.loans),
+              ),
+            ),
+          );
+      }
+    }
+
+    final pinnedChain = chains.where((c) => c.id == pinned).firstOrNull;
+    final recent = _recent(pinned);
+    final Widget latest = recent.isEmpty
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(_pad, AppSpacing.xs, _pad, _pad),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                pinnedChain == null
+                    ? 'Nothing yet'
+                    : 'Nothing yet on ${pinnedChain.title}',
+                style: AppTypography.caption.copyWith(color: s.inkFaint),
+              ),
+            ),
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: _ruled(context, [
+              for (final tx in recent)
+                _Dim(
+                  dim: dim(tx.chain),
+                  child: _ActivityRow(tx: tx, gutter: _pad),
+                ),
+            ], _pad),
+          );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ...rows,
+        Divider(height: 1, thickness: 1, color: s.edge),
+        _ListHead(
+          label: pinnedChain == null
+              ? 'Latest'
+              : 'Latest on ${pinnedChain.title}',
+          action: GhostButton(
+            label: 'All activity',
+            onPressed: () => context.go(AppRoutes.history),
+          ),
+        ),
+        // A pin swaps the list; the two cross-fade from the top.
+        AnimatedSwitcher(
+          duration: AppMotion.of(context, AppMotion.quick),
+          switchInCurve: AppMotion.settle,
+          switchOutCurve: AppMotion.exit,
+          layoutBuilder: (current, previous) => Stack(
+            alignment: Alignment.topCenter,
+            children: [...previous, ?current],
+          ),
+          child: KeyedSubtree(key: ValueKey(pinned ?? '_both'), child: latest),
+        ),
+      ],
+    );
+  }
+
+  /// One chain: its logo, what is in motion on it, and what it holds — or,
+  /// while it holds nothing, the way to change that.
+  Widget _chainRow(
+    BuildContext context,
+    _Chain c,
+    _Look look, {
+    required double gutter,
+    required bool selectable,
+    String? title,
+    String? tag,
+    VoidCallback? onTap,
+  }) {
+    final canSelect = selectable && c.hasSlice;
+    return _DataRow(
+      leading: AssetLogo(ticker: c.coin, size: 24),
+      title: title ?? c.title,
+      tag: tag,
+      gutter: gutter,
+      selected: c.hasSlice && _selection.pinned == c.id,
+      onTap: canSelect ? () => _selection.toggle(c.id) : onTap,
+      onHover: canSelect
+          ? (inside) =>
+                inside ? _selection.hover(c.id) : _selection.unhover(c.id)
+          : null,
+      subtitle: _chainLine(context, c, look),
+      trailing: c.empty
+          ? GhostButton(
+              label: 'Receive',
+              icon: Icons.call_received_outlined,
+              onPressed: () => context.go(
+                c.id == _kLiquid
+                    ? '${AppRoutes.receive}?chain=liquid'
+                    : AppRoutes.receive,
+              ),
+            )
+          : _SatsAmount(
+              sats: c.native.amount,
+              coin: c.coin,
+              useSats: look.useSats,
+              masked: look.masked,
+            ),
+    );
+  }
+
+  /// The line under a chain's name: what is on its way first, then its
+  /// coins, then what changed since the last visit.
+  Widget _chainLine(BuildContext context, _Chain c, _Look look) {
+    final s = AppScheme.of(context);
+    final quiet = AppTypography.caption.copyWith(color: s.inkSecondary);
+    final faint = AppTypography.caption.copyWith(color: s.inkFaint);
+    if (c.empty) {
+      return Text(
+        'Nothing on ${c.title} yet',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: quiet,
+      );
+    }
+    final since = look.masked ? null : c.since;
+    final parts = <List<InlineSpan>>[
+      if (c.pending > 0)
+        [
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Container(
+              width: 6,
+              height: 6,
+              margin: const EdgeInsets.only(right: AppSpacing.xs),
+              decoration: BoxDecoration(
+                color: s.pending,
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+          ),
+          TextSpan(text: '${c.pending} pending', style: quiet),
+        ],
+      [TextSpan(text: _coins(c.native.utxoCount), style: quiet)],
+      // 'synced' is the quiet case; anything else is worth a word, and
+      // 'unavailable' is worth a red one.
+      if (!c.synced)
+        [
+          TextSpan(
+            text: c.native.status,
+            style: c.native.status == 'unavailable'
+                ? quiet.copyWith(color: s.danger)
+                : quiet,
+          ),
+        ],
+      if (since != null)
+        [
+          TextSpan(
+            text:
+                '${since > 0 ? '+' : '−'}'
+                '${PriceService.formatUnit(since.abs(), sat: look.useSats, coin: c.coin)}',
+            style: AppTypography.numericSmall.copyWith(
+              color: since > 0 ? s.success : s.inkSecondary,
+            ),
+          ),
+          TextSpan(text: ' since your last visit', style: faint),
+        ],
+    ];
+    return Text.rich(
+      TextSpan(
+        children: [
+          for (final (i, part) in parts.indexed) ...[
+            if (i > 0) TextSpan(text: ' · ', style: faint),
+            ...part,
+          ],
+        ],
+      ),
+      // Beside an amount a phone has no room for the whole line; what
+      // changed is not cut to an ellipsis.
+      maxLines: AppLayout.isPhone(context) ? 2 : 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
+  // ── Phone: the ring, then the two lists ────────────────────────────────────
+
+  Widget _phone(BuildContext context, List<_Chain> chains, _Look look) {
+    final s = AppScheme.of(context);
+    final both = chains.length > 1;
+    final selected = both ? _drawn(_selection.selected, chains) : null;
+    final pinned = both ? _drawn(_selection.pinned, chains) : null;
+    bool dim(String chain) => selected != null && selected != chain;
+
+    final assets = <Widget>[
+      for (final c in chains)
+        _Dim(
+          dim: dim(c.id),
+          child: _chainRow(
+            context,
+            c,
+            look,
+            gutter: kListPad,
+            selectable: false,
+            title: c.id == _kLiquid ? 'Liquid Bitcoin' : 'Bitcoin',
+            tag: c.coin,
+            onTap: c.id == _kLiquid ? () => context.go(AppRoutes.liquid) : null,
+          ),
+        ),
+      for (final g in _tokens)
+        if (!_isHidden(g))
+          _Dim(
+            dim: dim(_kLiquid),
+            child: _tokenRow(
+              context,
+              g,
+              masked: look.masked,
+              isHidden: false,
+              onTap: () => _openToken(context, g),
+            ),
+          ),
+    ];
+    final recent = _recent(pinned);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (both) ...[
+          PlainCard(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Split',
+                  style: AppTypography.eyebrow.copyWith(color: s.inkFaint),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Center(
+                  child: _ring(
+                    context,
+                    chains,
+                    look,
+                    showLegend: false,
+                    size: 168,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xl),
+        ],
+        if (assets.isNotEmpty) ...[
+          ListSectionLabel(
+            label: 'Assets',
+            actionLabel: look.hasLiquid ? 'Liquid' : null,
+            onAction: look.hasLiquid
+                ? () => context.go(AppRoutes.liquid)
+                : null,
+          ),
+          ListCard(children: assets),
+          const SizedBox(height: AppSpacing.xl),
+        ],
         ListSectionLabel(
           label: 'Recent activity',
           actionLabel: recent.isEmpty ? null : 'All',
@@ -2516,323 +3157,66 @@ class _PhoneActivity extends StatelessWidget {
                     subtitle: 'Received and sent transactions land here',
                   ),
                 ]
-              : [for (final tx in recent) _ActivityRow(tx: tx)],
+              : [
+                  for (final tx in recent)
+                    _Dim(
+                      dim: dim(tx.chain),
+                      child: _ActivityRow(tx: tx),
+                    ),
+                ],
         ),
       ],
     );
   }
 }
 
-// ── Chain sections (desktop) ──────────────────────────────────────────────────
-//
-// Below the hero the wallet stops being one number and becomes two chains: a
-// row reading "+100 USDT" says nothing about which chain settled it, and BTC
-// and LBTC are not interchangeable. One card per chain, in the order the
-// chart's filter offers them (Bitcoin, then Liquid), each with its balance and
-// its lists inside it. The chain's hue lives in its logo and nowhere else.
+/// A row that drains while another chain is the one looked at.
+class _Dim extends StatelessWidget {
+  const _Dim({required this.dim, required this.child});
 
-class _ChainSections extends StatelessWidget {
-  const _ChainSections({
-    required this.data,
-    required this.issuedAssets,
-    required this.hiddenAssets,
-    required this.showHidden,
-    required this.onToggleShowHidden,
+  final bool dim;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnimatedOpacity(
+    duration: AppMotion.of(context, AppMotion.quick),
+    curve: AppMotion.settle,
+    opacity: dim ? 0.55 : 1,
+    child: child,
+  );
+}
+
+/// A chain's balance over its fiat value. A balance that changes counts to
+/// its new figure (design.md, "Motion": a changed figure tweens) — funds
+/// that land while the page is open are seen to land.
+class _SatsAmount extends StatelessWidget {
+  const _SatsAmount({
+    required this.sats,
+    required this.coin,
+    required this.useSats,
+    required this.masked,
   });
 
-  final DashboardData data;
-  final Map<String, IssuedAssetEntry> issuedAssets;
-  final List<String> hiddenAssets;
-  final bool showHidden;
-  final VoidCallback onToggleShowHidden;
-
-  /// Below this the two cards stack — side by side they would each be too
-  /// narrow for an amount and an address on one line.
-  static const double _sideBySide = 880;
-
-  List<RecentActivityItem> _activity(String chain) =>
-      data.recentActivity.where((t) => t.chain == chain).take(3).toList();
+  final int sats;
+  final String coin;
+  final bool useSats;
+  final bool masked;
 
   @override
   Widget build(BuildContext context) {
-    final btc = _assetWithTicker(data.assets, 'BTC');
-    final lbtc = _assetWithTicker(data.assets, 'LBTC');
-
-    final cards = <Widget>[
-      if (btc != null)
-        _ChainCard(
-          title: 'Bitcoin',
-          native: btc,
-          activity: _activity('bitcoin'),
-        ),
-      if (lbtc != null)
-        _ChainCard(
-          title: 'Liquid',
-          native: lbtc,
-          activity: _activity('liquid'),
-          // Optional: Settings › Advanced decides whether Loans exists in the
-          // wallet chrome at all, including this dashboard shortcut.
-          showLoans: context.select<AppState, bool>(
-            (state) => state.loansEnabled,
-          ),
-          // Everything that is not LBTC on the Liquid side: issued tokens and
-          // third-party assets, with their reissuance tokens folded in.
-          assets: data.assets
-              .where((a) => a.ticker != 'BTC' && a.ticker != 'LBTC')
-              .toList(),
-          issuedAssets: issuedAssets,
-          hiddenAssets: hiddenAssets,
-          showHidden: showHidden,
-          onToggleShowHidden: onToggleShowHidden,
-        ),
-    ];
-
-    if (cards.isEmpty) return const SizedBox.shrink();
-    if (cards.length == 1) return cards.single;
-
-    return LayoutBuilder(
-      builder: (context, c) {
-        if (c.maxWidth < _sideBySide) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              cards[0],
-              const SizedBox(height: AppSpacing.xl),
-              cards[1],
-            ],
-          );
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: cards[0]),
-            const SizedBox(width: AppSpacing.xl),
-            Expanded(child: cards[1]),
-          ],
+    if (masked) return const ListAmount(value: kMaskedAmount);
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: sats.toDouble()),
+      duration: AppMotion.of(context, AppMotion.grand),
+      curve: AppMotion.settle,
+      builder: (context, v, _) {
+        final n = v.round();
+        return ListAmount(
+          value: PriceService.formatUnit(n, sat: useSats, coin: coin),
+          unit: PriceService.instance.fiatDisplay(n),
         );
       },
     );
-  }
-}
-
-class _ChainCard extends StatelessWidget {
-  const _ChainCard({
-    required this.title,
-    required this.native,
-    required this.activity,
-    this.assets,
-    this.issuedAssets = const {},
-    this.hiddenAssets = const [],
-    this.showHidden = false,
-    this.onToggleShowHidden,
-    this.showLoans = false,
-  });
-
-  final String title;
-
-  /// The chain's own coin — BTC or LBTC. This is the card's lead figure.
-  final AssetBalance native;
-
-  final List<RecentActivityItem> activity;
-
-  /// Non-native assets on this chain. Null on Bitcoin, which has none.
-  final List<AssetBalance>? assets;
-  final Map<String, IssuedAssetEntry> issuedAssets;
-  final List<String> hiddenAssets;
-  final bool showHidden;
-  final VoidCallback? onToggleShowHidden;
-
-  /// Whether this chain carries the Templar Protocol row (Liquid does).
-  final bool showLoans;
-
-  static const double _pad = AppSpacing.cardPadding;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = AppScheme.of(context);
-    final useSats = context.select<AppState, bool>((st) => st.useSats);
-    final hidden = balancesHidden(context);
-    final price = PriceService.instance;
-    final coin = native.ticker == 'LBTC' ? 'LBTC' : 'BTC';
-    final rule = Divider(height: 1, thickness: 1, color: s.edge);
-
-    return PlainCard(
-      padding: EdgeInsets.zero,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-        child: AnimatedBuilder(
-          animation: price,
-          builder: (context, _) {
-            final (value, unit) = _splitUnit(
-              PriceService.formatUnit(native.amount, sat: useSats, coin: coin),
-            );
-            final fiat = price.fiatDisplay(native.amount);
-            final caption = [
-              if (fiat != null && !hidden) '≈ $fiat',
-              _coins(native.utxoCount),
-            ].join(' · ');
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(_pad),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          AssetLogo(ticker: coin, size: 24),
-                          const SizedBox(width: AppSpacing.md),
-                          Expanded(
-                            child: Text(
-                              title,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTypography.sectionTitle.copyWith(
-                                color: s.ink,
-                              ),
-                            ),
-                          ),
-                          if (native.status != 'synced')
-                            StatusBadge(
-                              label: native.status,
-                              variant: native.status == 'unavailable'
-                                  ? BadgeVariant.danger
-                                  : BadgeVariant.neutral,
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: AppSpacing.lg),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            Text(
-                              hidden ? kMaskedAmount : value,
-                              maxLines: 1,
-                              style: AppTypography.balanceLarge.copyWith(
-                                color: s.ink,
-                              ),
-                            ),
-                            if (!hidden && unit != null) ...[
-                              const SizedBox(width: AppSpacing.sm),
-                              Text(
-                                unit,
-                                maxLines: 1,
-                                style: AppTypography.balanceMedium.copyWith(
-                                  color: s.inkFaint,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.xs),
-                      Text(
-                        caption,
-                        style: AppTypography.caption.copyWith(
-                          color: s.inkSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                // Templar Protocol — Liquid only. A row that goes to the
-                // Loans page, where the protocol's state is read.
-                if (showLoans) ...[
-                  rule,
-                  _DataRow(
-                    gutter: _pad,
-                    leading: const ListIconTile(icon: Icons.handshake_outlined),
-                    title: 'Loans',
-                    subtitle: _caption(context, 'Templar Protocol'),
-                    chevron: true,
-                    onTap: () => context.go(AppRoutes.loans),
-                  ),
-                ],
-                if (assets != null) ...[rule, ..._assetBlock(context, hidden)],
-                rule,
-                _ListHead(
-                  label: 'Latest',
-                  action: GhostButton(
-                    label: 'All activity',
-                    onPressed: () => context.go(AppRoutes.history),
-                  ),
-                ),
-                if (activity.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      _pad,
-                      AppSpacing.xs,
-                      _pad,
-                      _pad,
-                    ),
-                    child: Text(
-                      'Nothing yet on this chain',
-                      style: AppTypography.caption.copyWith(color: s.inkFaint),
-                    ),
-                  )
-                else
-                  ..._ruled(context, [
-                    for (final tx in activity)
-                      _ActivityRow(tx: tx, gutter: _pad),
-                  ], _pad),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  /// The Liquid assets as rows, with the switch for hidden ones.
-  List<Widget> _assetBlock(BuildContext context, bool masked) {
-    final s = AppScheme.of(context);
-    final groups = groupAssets(assets!, issuedAssets);
-    final visible = showHidden
-        ? groups
-        : groups.where((g) => !hiddenAssets.contains(g.main.assetId)).toList();
-    final hiddenCount = groups
-        .where((g) => hiddenAssets.contains(g.main.assetId))
-        .length;
-    final toggle = onToggleShowHidden;
-
-    return [
-      _ListHead(
-        label: 'Assets',
-        action: hiddenCount > 0 && toggle != null
-            ? GhostButton(
-                label: showHidden
-                    ? 'Hide hidden ($hiddenCount)'
-                    : 'Show hidden ($hiddenCount)',
-                onPressed: toggle,
-              )
-            : null,
-      ),
-      if (visible.isEmpty)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(_pad, AppSpacing.xs, _pad, _pad),
-          child: Text(
-            'No other assets on Liquid',
-            style: AppTypography.caption.copyWith(color: s.inkFaint),
-          ),
-        )
-      else
-        ..._ruled(context, [
-          for (final g in visible)
-            _tokenRow(
-              context,
-              g,
-              masked: masked,
-              isHidden: hiddenAssets.contains(g.main.assetId),
-              gutter: _pad,
-              onTap: () => _openToken(context, g),
-            ),
-        ], _pad),
-    ];
   }
 }
 
@@ -2871,17 +3255,11 @@ class _ListHead extends StatelessWidget {
   }
 }
 
-/// "0.01734567 BTC" → the number, and its unit.
-(String, String?) _splitUnit(String text) {
-  final i = text.lastIndexOf(' ');
-  if (i <= 0) return (text, null);
-  return (text.substring(0, i), text.substring(i + 1));
-}
-
 /// The network the dashboard states: `TESTNET`, or `REGTEST` when Bitcoin
 /// runs on a joined test server's regtest (Liquid is then on its regtest too).
 String networkBadgeLabel(BuildContext context) {
   final st = maybeAppState(context);
-  final regtest = (st?.isBitcoinRegtest ?? false) || (st?.isLiquidRegtest ?? false);
+  final regtest =
+      (st?.isBitcoinRegtest ?? false) || (st?.isLiquidRegtest ?? false);
   return regtest ? 'REGTEST' : 'TESTNET';
 }

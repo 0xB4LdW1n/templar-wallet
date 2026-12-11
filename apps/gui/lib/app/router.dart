@@ -137,7 +137,13 @@ final appRouter = GoRouter(
         ),
         GoRoute(
           path: AppRoutes.receive,
-          builder: (_, _) => const ReceiveScreen(),
+          // `?chain=liquid` opens on Liquid: the Dashboard's "Receive" on a
+          // chain that holds nothing yet.
+          builder: (_, s) => ReceiveScreen(
+            initialAsset: s.uri.queryParameters['chain'] == 'liquid'
+                ? 'LBTC'
+                : null,
+          ),
         ),
         GoRoute(
           path: AppRoutes.receiveAddresses,

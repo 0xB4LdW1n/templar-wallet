@@ -68,6 +68,45 @@ void main() {
       expect(find.text('1 asset without a price'), findsOneWidget);
     });
 
+    testWidgets('a shared selection is driven from outside the ring, and '
+        'the ring can go without its legend', (t) async {
+      final selection = ShareSelection();
+      addTearDown(selection.dispose);
+      await t.pumpWidget(
+        _host(
+          SizedBox(
+            width: 360,
+            child: ShareDonut(
+              slices: const [_lbtc, _gold],
+              totalLabel: 'Valued',
+              totalValue: '€500.00',
+              showLegend: false,
+              selection: selection,
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      // No legend: no part is named until one is selected.
+      expect(find.text('Gold note'), findsNothing);
+      expect(find.text('Valued'), findsOneWidget);
+
+      // A caller's own row pins the part: the middle follows.
+      selection.toggle('gold');
+      await t.pumpAndSettle();
+      expect(find.text('Gold note'), findsOneWidget);
+      expect(find.text('25%'), findsOneWidget);
+      expect(find.text('2 GOLD'), findsOneWidget);
+
+      // The pointer on another part wins over the pin while it is there.
+      selection.hover('lbtc');
+      await t.pumpAndSettle();
+      expect(find.text('Liquid Bitcoin'), findsOneWidget);
+      selection.unhover('lbtc');
+      await t.pumpAndSettle();
+      expect(find.text('Gold note'), findsOneWidget);
+    });
+
     testWidgets('a tapped legend row takes the middle; a second tap clears '
         'it', (t) async {
       await t.pumpWidget(donut());
