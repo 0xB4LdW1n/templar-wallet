@@ -945,6 +945,9 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
                 figure: SelectionFigure(
                   count: SelectionCount(_selectedInPickOrder),
                 ),
+                line: LinkedAddressesLine(
+                  addresses: SelectionCount(_selected).addresses,
+                ),
                 allFrozen: _selectionAllFrozen,
                 busy: _freezing,
                 showConsolidate: _chain != 'Liquid',
@@ -1039,7 +1042,10 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
                     child: _body(
                       () => _phoneList(
                         bottom: selecting
-                            ? _PhoneSelectionBar.reserve
+                            ? _PhoneSelectionBar.reserve +
+                                  (SelectionCount(_selected).addresses > 1
+                                      ? _PhoneSelectionBar.lineReserve
+                                      : 0)
                             : AppSpacing.xl,
                       ),
                     ),
@@ -1073,6 +1079,10 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
                               figure: SelectionFigure(
                                 count: SelectionCount(_selectedInPickOrder),
                                 large: true,
+                              ),
+                              line: LinkedAddressesLine(
+                                addresses: SelectionCount(_selected).addresses,
+                                top: 0,
                               ),
                               allFrozen: _selectionAllFrozen,
                               busy: _freezing,
@@ -1195,9 +1205,20 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
           Row(
             children: [
               Expanded(
-                child: Text(
-                  summary,
-                  style: AppTypography.body.copyWith(color: s.inkSecondary),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      summary,
+                      style: AppTypography.body.copyWith(color: s.inkSecondary),
+                    ),
+                    // A consolidation is the very spend that ties the
+                    // addresses together.
+                    LinkedAddressesLine(
+                      addresses: SelectionCount(_selected).addresses,
+                    ),
+                  ],
                 ),
               ),
               GhostButton(
@@ -1330,6 +1351,7 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
+          LinkedAddressesLine(addresses: SelectionCount(_selected).addresses),
           const SizedBox(height: AppSpacing.md),
           Row(
             children: [
@@ -1671,6 +1693,7 @@ class _BottomActionBar extends StatelessWidget {
   const _BottomActionBar({
     required this.notes,
     required this.figure,
+    required this.line,
     required this.allFrozen,
     required this.busy,
     required this.showConsolidate,
@@ -1686,6 +1709,9 @@ class _BottomActionBar extends StatelessWidget {
 
   /// `2 selected · 0.01234567 BTC` ([SelectionFigure]).
   final Widget figure;
+
+  /// The privacy line under them ([LinkedAddressesLine]).
+  final Widget line;
 
   /// Every selected coin is frozen: the freeze button unfreezes.
   final bool allFrozen;
@@ -1718,19 +1744,28 @@ class _BottomActionBar extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: LayoutBuilder(
-              // The notes take what they need, up to under half the room;
-              // the figure is what must always be read whole.
-              builder: (context, c) => Row(
-                children: [
-                  ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: c.maxWidth * 0.45),
-                    child: notes,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LayoutBuilder(
+                  // The notes take what they need, up to under half the
+                  // room; the figure is what must always be read whole.
+                  builder: (context, c) => Row(
+                    children: [
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: c.maxWidth * 0.45,
+                        ),
+                        child: notes,
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      Flexible(child: figure),
+                    ],
                   ),
-                  const SizedBox(width: AppSpacing.md),
-                  Flexible(child: figure),
-                ],
-              ),
+                ),
+                line,
+              ],
             ),
           ),
           const SizedBox(width: AppSpacing.md),
@@ -1768,6 +1803,7 @@ class _PhoneSelectionBar extends StatelessWidget {
     super.key,
     required this.notes,
     required this.figure,
+    required this.line,
     required this.allFrozen,
     required this.busy,
     required this.showConsolidate,
@@ -1788,8 +1824,13 @@ class _PhoneSelectionBar extends StatelessWidget {
       AppSpacing.md +
       AppSpacing.lg;
 
+  /// What the privacy line adds under the count when it shows: two lines
+  /// of caption at a phone's width.
+  static const double lineReserve = AppSpacing.xxl + AppSpacing.sm;
+
   final Widget notes;
   final Widget figure;
+  final Widget line;
   final bool allFrozen;
   final bool busy;
   final bool showConsolidate;
@@ -1827,6 +1868,7 @@ class _PhoneSelectionBar extends StatelessWidget {
               _TextAction(label: 'Clear', onTap: onClear),
             ],
           ),
+          line,
           const SizedBox(height: AppSpacing.sm),
           Row(
             children: [

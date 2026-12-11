@@ -516,6 +516,11 @@ Desktop metrics; the phone's follow below.
   drained and the line says it was not counted. Past what the bar holds,
   the rest is a count (`+4`). The title's line keeps saying what is on
   screen; the selection is the counter's.
+  When what a spend would take sits on two addresses or more, one line in
+  the secondary ink under it says so with the count — "These coins sit on
+  3 addresses; spending them together links them" (`LinkedAddressesLine`)
+  — on the consolidation bar too. A fact, not an alarm: no colour, no
+  icon, no banner; it folds open and shut with the selection.
 - **The flow** (Send review, and a fee bump's before and after):
   `TxFlowDiagram`. Inputs on the left, outputs and the fee on the right,
   joined by curves through one node. Each box is washed in its role's hue

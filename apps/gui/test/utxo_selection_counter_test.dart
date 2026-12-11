@@ -210,6 +210,61 @@ void main() {
     expect(SelectionCount([_coin('a', 5)]).leftOut, isNull);
   });
 
+  group('the privacy line', () {
+    const line =
+        'These coins sit on 2 addresses; spending them together links them';
+
+    testWidgets('shows at two addresses, not at one', (t) async {
+      await _open(t, coins);
+      // Two coins on the savings address: one address, no line.
+      await t.tap(find.text('90000 sats'));
+      await t.tap(find.text('30000 sats'));
+      await t.pumpAndSettle();
+      expect(find.byType(LinkedAddressesLine), findsOneWidget);
+      expect(find.textContaining('spending them together'), findsNothing);
+
+      // A coin on the exchange address joins them: the line, with the count.
+      await t.tap(find.text('20000 sats'));
+      await t.pumpAndSettle();
+      expect(find.text(line), findsOneWidget);
+
+      // Put back: one address again, and the line is gone.
+      await t.tap(find.text('20000 sats'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('spending them together'), findsNothing);
+    });
+
+    testWidgets('a frozen coin is not spent, so it links nothing', (t) async {
+      await _open(t, [
+        _coin('a', 90000),
+        _coin('c', 20000, address: _exchange, state: UtxoState.frozen),
+      ]);
+      await t.tap(find.text('90000 sats'));
+      await t.tap(find.text('20000 sats'));
+      await t.pumpAndSettle();
+      expect(find.text('2 selected'), findsOneWidget);
+      expect(find.textContaining('spending them together'), findsNothing);
+    });
+
+    testWidgets('the consolidation bar says it too', (t) async {
+      await _open(t, coins);
+      await t.tap(find.text('90000 sats'));
+      await t.tap(find.text('20000 sats'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Consolidate').last);
+      await t.pumpAndSettle();
+      expect(find.text('Review & consolidate'), findsOneWidget);
+      expect(find.text(line), findsOneWidget);
+    });
+
+    test('counts the addresses a spend would take coins from', () {
+      expect(SelectionCount(coins).addresses, 2);
+      expect(SelectionCount([coins[0], coins[1]]).addresses, 1);
+      expect(linkedAddressesText(1), isNull);
+      expect(linkedAddressesText(3), contains('3 addresses'));
+    });
+  });
+
   group('on a phone', () {
     setUp(() => AppLayout.debugMobileOverride = true);
     tearDown(() => AppLayout.debugMobileOverride = null);
@@ -222,6 +277,11 @@ void main() {
       expect(_counterNotes, findsOneWidget);
       expect(find.text('1 selected'), findsOneWidget);
       expect(_sum(t), '0.00090000 BTC');
+      expect(find.textContaining('spending them together'), findsNothing);
+      // A coin of the other address: the same line as on the desktop.
+      await t.tap(find.bySemanticsLabel('Select').last);
+      await t.pumpAndSettle();
+      expect(find.textContaining('sit on 2 addresses'), findsOneWidget);
       expect(t.takeException(), isNull);
       semantics.dispose();
     });

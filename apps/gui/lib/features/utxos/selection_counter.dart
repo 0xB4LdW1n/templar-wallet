@@ -60,6 +60,67 @@ class SelectionCount {
     ];
     return parts.isEmpty ? null : '${parts.join(' and ')}, not counted';
   }
+
+  /// How many addresses the coins a spend would take sit on. Spent in one
+  /// transaction, they are tied together on-chain for anyone to see. Coins
+  /// the engine named no address for are not counted: nothing is known.
+  int get addresses => {
+    for (final u in spendable)
+      if (u.address case final a? when a.isNotEmpty) a,
+  }.length;
+}
+
+/// `These coins sit on 3 addresses; spending them together links them`, or
+/// null when they sit on one.
+String? linkedAddressesText(int addresses) => addresses < 2
+    ? null
+    : 'These coins sit on $addresses addresses; spending them together '
+          'links them';
+
+/// The privacy line: one quiet sentence under the counter when the coins a
+/// spend would take sit on several addresses. A fact, not an alarm — the
+/// secondary ink, no colour, no icon. It folds open and shut with the
+/// selection.
+class LinkedAddressesLine extends StatelessWidget {
+  const LinkedAddressesLine({
+    super.key,
+    required this.addresses,
+    this.top = AppSpacing.xs,
+  });
+
+  final int addresses;
+
+  /// Space above the line when it shows.
+  final double top;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScheme.of(context);
+    final text = linkedAddressesText(addresses);
+    final duration = AppMotion.of(context, AppMotion.standard);
+    return AnimatedSize(
+      duration: duration,
+      curve: AppMotion.settle,
+      alignment: Alignment.topLeft,
+      child: AnimatedSwitcher(
+        duration: duration,
+        switchInCurve: AppMotion.settle,
+        switchOutCurve: AppMotion.exit,
+        child: text == null
+            ? const SizedBox(width: double.infinity, key: ValueKey('one'))
+            : Padding(
+                key: const ValueKey('linked'),
+                padding: EdgeInsets.only(top: top),
+                child: Text(
+                  text,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.caption.copyWith(color: s.inkSecondary),
+                ),
+              ),
+      ),
+    );
+  }
 }
 
 /// `0.00934567 BTC`: eight decimals, the format of every sum on the screen.

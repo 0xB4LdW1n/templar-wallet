@@ -120,6 +120,11 @@ any release may change anything.
   coin (or one an open payjoin holds) is shown drained and left out of the
   sum, and the line says so. The title's line keeps saying what is on
   screen.
+- **The privacy line.** When the coins picked sit on several addresses,
+  one quiet line under the counter says so with the count ("These coins
+  sit on 3 addresses; spending them together links them"), on the
+  selection bar and on the consolidation bar alike. Frozen coins are not
+  spent, so they link nothing and are not counted.
 
 ### Test servers
 
