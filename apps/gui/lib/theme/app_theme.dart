@@ -30,14 +30,22 @@ abstract final class AppTheme {
     return Theme(data: _phone(context), child: c);
   }
 
+  /// The theme of [brightness] built from the accent drawn now, the phone's
+  /// controls laid over it on a phone: what a subtree that re-tints ahead
+  /// of the app (a wallet's entry, `ShellEntry`) puts above itself.
+  static ThemeData resolved(BuildContext context, Brightness brightness) {
+    final base = _build(brightness);
+    return AppLayout.isPhone(context) ? _phone(context, base) : base;
+  }
+
   static OutlineInputBorder _field(double radius, BorderSide side) =>
       OutlineInputBorder(
         borderRadius: BorderRadius.circular(radius),
         borderSide: side,
       );
 
-  static ThemeData _phone(BuildContext context) {
-    final base = Theme.of(context);
+  static ThemeData _phone(BuildContext context, [ThemeData? over]) {
+    final base = over ?? Theme.of(context);
     final s = AppScheme.of(context);
     const r = AppSpacing.radiusPhoneControl;
     final shape = RoundedRectangleBorder(

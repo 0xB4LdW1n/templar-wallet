@@ -89,9 +89,10 @@ read it as `AppScheme.accent`, with `onAccent` for ink on top of it).
   - *You chose this.* The dot of the chosen radio, the tick of a checkbox,
     the check on a picked coin.
   - *You are typing here.* The caret and the text selection.
-  - *This is yours.* The 6 px dot of the wallet's colour on its plate, the
-    circle of it round a wallet's glyph on the entry screen, the seal of a
-    signature, this wallet's key on a key ring (`KeyRingMark`).
+  - *This is yours.* The circle of the wallet's colour round its glyph —
+    on its row on the entry screen and on its plate in the shell
+    (`WalletPlate`, the same mark) —, the seal of a signature, this
+    wallet's key on a key ring (`KeyRingMark`).
 - In data it is two things more: the Dashboard chart's line, and the
   recipient of a transaction's flow.
 - **It is also the colour of small glyphs** (`AppScheme.accentGlyph`): the
@@ -402,13 +403,14 @@ Desktop metrics; the phone's follow below.
 ## Navigation
 
 - **Desktop**: a sidebar 264 wide on `chrome`. The wallet switcher at the
-  top; rows 40 tall, radius 8, 2 apart, a 20 px icon and the label (15 px)
+  top: the wallet's plate — the glyph of its kind in the circle of its
+  colour, the mark of its row on the entry screen — its name and kind; rows 40 tall, radius 8, 2 apart, a 20 px icon and the label (15 px)
   on one line; group labels are `eyebrow` in `inkFaint`, 24 above and 8
   below. The current row is `thumb` with the primary ink inside the
   `CurrentMark` border. Sync state and the network sit at the
   foot. Three groups: Wallet, Liquid (Liquid assets, Loans, LiquiDEX, Peg —
   a loan is a Liquid covenant), System.
-- **Phone**: a header (the wallet, the sync state) and a tab bar on `chrome`
+- **Phone**: a header (the wallet's plate and name, the sync state) and a tab bar on `chrome`
   with every destination visible and labelled, the `CurrentMark` round the
   current one's pill. No carousel. Send and Receive live on the Dashboard; Wallet
   info lives in Settings.
@@ -631,6 +633,14 @@ seals counts them again.
   of the key that signed fills with the wallet's colour from its start
   (`emphasized`), in the same frame its seal stamps. Nothing else moves, and
   signing never waits for it.
+- **Entering a wallet** says which wallet the app now is, once. When the
+  shell's page has come in, the wallet's plate draws the circle the entry
+  screen just closed on it — one stroke from the top, in the wallet's
+  colour (`WalletRing.close`) — and every mark of the accent settles from
+  the one the app wore before into the wallet's colour (a colour tween,
+  `emphasized`). Once per wallet entered: opening one from the entry
+  screen, or the wallet changing inside the shell; never a page change or
+  a sync. It holds no key and no tap.
 - Animate colour, opacity and transform. Never width, height or position
   — except a panel folding open or shut (an expander, the payjoin stage
   once its code is gone), which settles to its new height.

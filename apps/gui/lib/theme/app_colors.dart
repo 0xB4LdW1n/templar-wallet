@@ -13,11 +13,26 @@ abstract final class AppColors {
   static const Color accentDefault = Color(0xFFC1121F);
   static Color _accent = accentDefault;
 
-  static Color get accent => _accent;
+  /// The accent before the last [applyAccent], and how many times it was
+  /// applied: where a wallet's entry tweens the accent from, and whether
+  /// it was applied for that entry at all.
+  static Color _previous = accentDefault;
+  static int _applied = 0;
+
+  /// A frame of a tween toward [_accent], while one is being drawn.
+  static Color? _drawn;
+
+  static Color get accent => _drawn ?? _accent;
+
+  /// The accent the app wore before the last [applyAccent].
+  static Color get previousAccent => _previous;
+
+  /// Counts the calls to [applyAccent].
+  static int get accentApplied => _applied;
 
   /// Ink that reads on a fill of the current accent: white on the brand
   /// crimson, near-black on a pale accent a wallet may have been given.
-  static Color get onAccent => inkOn(_accent);
+  static Color get onAccent => inkOn(accent);
 
   /// Ink that reads on a fill of [fill]: white on a deep colour, near-black
   /// on a pale one. The rule [onAccent] follows, for a fill that is a
@@ -27,7 +42,18 @@ abstract final class AppColors {
 
   /// Re-tint the whole app. Pass null to fall back to the brand default.
   static void applyAccent(Color? c) {
+    _previous = _accent;
+    _applied++;
+    _drawn = null;
     _accent = (c ?? accentDefault).withAlpha(0xFF);
+  }
+
+  /// Draws the accent as [c] — one frame of a tween toward it (a wallet's
+  /// entry, `ShellEntry`) — without applying it; null draws the applied
+  /// accent again. The tween sets it in its build and clears it after the
+  /// frame, so nothing built outside that frame keeps a passing colour.
+  static void drawAccent(Color? c) {
+    _drawn = c?.withAlpha(0xFF);
   }
 
   // ── Status ────────────────────────────────────────────────────────────────

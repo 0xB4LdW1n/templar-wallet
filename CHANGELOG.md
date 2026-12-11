@@ -97,6 +97,15 @@ any release may change anything.
   fingerprint; a watch-only wallet is the dashed track with the fingerprint
   it watches.
 
+### Shell
+
+- **Entering a wallet.** The wallet's plate in the sidebar and the phone
+  header wears the circle of its row on the entry screen, in place of the
+  corner dot, and draws it once as the wallet is entered — the circle the
+  entry screen just closed. The accent settles from the one before into
+  the wallet's colour instead of changing at a stroke. Not on a page
+  change, not on a sync; skipped with motion reduced.
+
 ### Test servers
 
 - **Join a test server with one setting.** Settings › Network › Nodes and explorers ›

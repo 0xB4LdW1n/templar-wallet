@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'app_state.dart';
 import 'back_handler.dart';
 import 'routes.dart';
+import 'shell_entry.dart';
 import '../bridge/bridge_provider.dart';
 import '../dev/shot_mode.dart';
 import '../bridge/wallet_bridge.dart';
@@ -60,9 +61,17 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    _stampOpened(context.select<AppState, String?>((st) => st.activeWalletId));
-    // A payment on a payjoin link is told on whatever page is open.
-    return PayjoinArrivalNotices(child: _frame(context));
+    final walletId = context.select<AppState, String?>(
+      (st) => st.activeWalletId,
+    );
+    _stampOpened(walletId);
+    // Entering a wallet draws its plate's circle and settles the accent
+    // into its colour, once. A payment on a payjoin link is told on
+    // whatever page is open.
+    return ShellEntry(
+      walletId: walletId,
+      child: PayjoinArrivalNotices(child: _frame(context)),
+    );
   }
 
   Widget _frame(BuildContext context) {
@@ -638,6 +647,8 @@ class _WalletButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = AppScheme.of(context);
     final type = subtitle;
+    // The wallet's own colour — the one the accent settles into on entry.
+    final colour = context.select<AppState, Color>((st) => st.accent);
     return Semantics(
       button: true,
       hint: 'Opens the wallet list',
@@ -655,8 +666,9 @@ class _WalletButton extends StatelessWidget {
                   icon: walletId != null
                       ? kindIcon
                       : Icons.account_balance_wallet_outlined,
-                  tint: walletId != null ? s.accent : null,
+                  tint: walletId != null ? colour : null,
                   size: 32,
+                  drawn: ShellEntry.circleOf(context),
                 ),
                 const SizedBox(width: AppSpacing.md),
                 Expanded(
@@ -1104,8 +1116,11 @@ class _SidebarHeader extends StatelessWidget {
                       icon: walletId != null
                           ? WalletFlags.kindIconForLabel(walletType)
                           : Icons.account_balance_wallet_outlined,
-                      tint: walletId != null ? s.accent : null,
+                      tint: walletId != null
+                          ? context.select<AppState, Color>((st) => st.accent)
+                          : null,
                       size: 36,
+                      drawn: ShellEntry.circleOf(context),
                     ),
                   ),
                 ),
@@ -1219,9 +1234,13 @@ class _WalletSwitcherState extends State<_WalletSwitcher> {
                   icon: open
                       ? WalletFlags.kindIconForLabel(widget.walletType)
                       : Icons.account_balance_wallet_outlined,
-                  // The wallet's own colour — the accent while it is open.
-                  tint: open ? s.accent : null,
+                  // The wallet's own colour — the one the accent settles
+                  // into on entry, while the plate draws its circle.
+                  tint: open
+                      ? context.select<AppState, Color>((st) => st.accent)
+                      : null,
                   size: 40,
+                  drawn: ShellEntry.circleOf(context),
                 ),
                 const SizedBox(width: AppSpacing.md),
                 Expanded(

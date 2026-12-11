@@ -42,6 +42,7 @@ import 'package:templar_wallet/main.dart';
 import 'package:templar_wallet/services/fee_bump_store.dart';
 import 'package:templar_wallet/services/issued_asset_store.dart';
 import 'package:templar_wallet/services/price_service.dart';
+import 'package:templar_wallet/shared/widgets/wallet_plate.dart';
 import 'package:templar_wallet/theme/app_layout.dart';
 import 'package:templar_wallet/theme/app_typography.dart';
 
@@ -358,6 +359,28 @@ void main() {
       } else {
         await _tapText(tester, 'Open', ms: 2500);
       }
+    }
+
+    if (_want('entry')) {
+      // Entering a wallet: its plate draws the circle the entry screen closed
+      // on it, and the accent settles from the entry screen's crimson into
+      // the wallet's colour (the multisig wears blue).
+      await _go(tester, AppRoutes.walletPicker, ms: 1500);
+      await tester.tap(find.text('Treasury 2-of-3').first, warnIfMissed: false);
+      // Until the plate's stroke is a quarter of the way round.
+      for (var i = 0; i < 400; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+        final plates = find.byType(WalletPlate);
+        final drawn = plates.evaluate().isEmpty
+            ? null
+            : tester.widget<WalletPlate>(plates.first).drawn;
+        if (drawn != null && drawn.value >= 0.22) break;
+      }
+      await _shot(tester, 'entry-drawing', settle: 0);
+      await _shot(tester, 'entry', settle: 1500);
+      // Back on the wallet the rest of the tour is about.
+      await _go(tester, AppRoutes.walletPicker, ms: 1500);
+      await _tapText(tester, 'Primary', ms: 2500);
     }
 
     if (_want('dashboard')) {
