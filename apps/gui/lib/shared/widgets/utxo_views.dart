@@ -1015,10 +1015,15 @@ class UtxoBanknote extends StatefulWidget {
     this.compact = false,
     this.onToggleFrozen,
     this.onEditLabel,
+    this.focusNode,
   });
   final Utxo utxo;
   final BanknoteTier tier;
   final VoidCallback onTap;
+
+  /// The note's own focus, for a host that moves a keyboard cursor across
+  /// its coins (the coin screen's arrows). Null: the note keeps its own.
+  final FocusNode? focusNode;
 
   /// Freezes or unfreezes this coin from its details sheet. Only the coin
   /// screen passes it; a picker shows the sheet without the button.
@@ -1437,6 +1442,7 @@ class _UtxoBanknoteState extends State<UtxoBanknote> {
         skipTraversal: true,
         onFocusChange: (v) => setState(() => _focusWithin = v),
         child: FocusableActionDetector(
+          focusNode: widget.focusNode,
           mouseCursor: SystemMouseCursors.click,
           onShowHoverHighlight: (v) => setState(() {
             _hover = v;
@@ -1998,7 +2004,12 @@ class CoinRow extends StatefulWidget {
     this.tapOpensDetails = false,
     this.onEditLabel,
     this.onEditAddressLabel,
+    this.focusNode,
   });
+
+  /// The row's own focus, for a host that moves a keyboard cursor across
+  /// its coins (the coin screen's arrows). Null: the row keeps its own.
+  final FocusNode? focusNode;
 
   final Utxo utxo;
   final double share;
@@ -2335,6 +2346,7 @@ class _CoinRowState extends State<CoinRow> {
       selected: selected,
       label: _semanticLabel(context),
       child: FocusableActionDetector(
+        focusNode: widget.focusNode,
         enabled: enabled,
         mouseCursor: enabled
             ? SystemMouseCursors.click

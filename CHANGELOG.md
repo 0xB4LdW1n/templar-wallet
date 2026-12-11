@@ -132,6 +132,12 @@ any release may change anything.
   optional drawing for this (`showPsbtSignFlow(flowOf:)`); Send and
   Activity are unchanged. The mock bridge reads back the consolidation it
   built.
+- **Keys on the coin screen** (desktop). The arrows move a cursor across
+  the coins (on the wall left and right coin by coin, up and down address
+  by address; in the list a row at a time), Space picks, F freezes or
+  unfreezes, Enter opens the details, Esc clears the selection or leaves
+  a consolidation. The keys are printed as keycaps at the page's foot. A
+  frozen coin still cannot be picked into a consolidation.
 
 ### Test servers
 

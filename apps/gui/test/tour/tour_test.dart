@@ -747,7 +747,13 @@ void main() {
           '0.00334567 BTC',
           '0.00200000 BTC',
         ]) {
-          // The note, not its card's head (the last match on the page).
+          // The note, not its card's head (the last match on the page),
+          // scrolled into view first.
+          final note = find.text(amount);
+          if (note.evaluate().isNotEmpty) {
+            await tester.ensureVisible(note.last);
+            await _wait(tester, 300);
+          }
           await _tapText(tester, amount, ms: 400, last: true);
         }
       }
@@ -770,6 +776,12 @@ void main() {
           await _tapText(tester, 'Cancel', ms: 800, last: true);
         }
         await _tapText(tester, 'Cancel', ms: 800, last: true);
+      }
+      // Desktop: the keys printed at the foot, the cursor on a coin.
+      if (!_phone) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await _shot(tester, 'utxo-use-keys');
       }
     }
 

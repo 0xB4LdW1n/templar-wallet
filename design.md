@@ -521,6 +521,19 @@ Desktop metrics; the phone's follow below.
   3 addresses; spending them together links them" (`LinkedAddressesLine`)
   — on the consolidation bar too. A fact, not an alarm: no colour, no
   icon, no banner; it folds open and shut with the selection.
+- **The keys** (desktop). The coins answer the keyboard as the entry
+  screen's wallets do: the arrows move a cursor — on the wall left and
+  right coin by coin, up and down to the first coin of the address above
+  or below; in the list up and down a row — Space picks, F freezes or
+  unfreezes the coin under it (the selection when no coin has it), Enter
+  opens its details, Esc lets the selection go (or leaves a consolidation
+  being prepared). The cursor is the focus, so the coin under it wears the
+  focus ring and its two controls; a click puts it there without the
+  ring. A coin on its way is skipped. The keys are printed as keycaps at
+  the page's foot, Esc only while there is something to let go; they act
+  only while the focus is the page's or a coin's, never a field's. A
+  frozen coin is refused by Space exactly where a click refuses it. A
+  phone keeps its touch and prints no keys.
 - **The flow** (Send review, and a fee bump's before and after):
   `TxFlowDiagram`. Inputs on the left, outputs and the fee on the right,
   joined by curves through one node. Each box is washed in its role's hue

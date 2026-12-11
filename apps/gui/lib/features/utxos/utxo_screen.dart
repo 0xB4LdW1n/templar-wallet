@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../app/app_state.dart';
@@ -27,6 +28,7 @@ import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import '../receive/address_dialogs.dart' show showAddressLabelPrompt;
 import 'models/pending_consolidation.dart';
+import 'coin_keys.dart';
 import 'consolidation_flow.dart';
 import 'models/utxo.dart';
 import 'selection_counter.dart';
@@ -105,6 +107,10 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
     _appState?.removeListener(_onAppStateChanged);
     _pendingPoll?.cancel();
     _customFeeCtrl.dispose();
+    _keysNode.dispose();
+    for (final node in _coinNodes.values) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -206,6 +212,7 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
         _loading = false;
         _error = null;
       });
+      _dropGoneNodes();
       _syncPendingPoll();
     }
   }
@@ -254,7 +261,13 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
         .toList();
   }
 
-  void _toggle(int i) {
+  void _toggle(int i, {bool byKey = false}) {
+    // A click puts the keyboard's cursor on the coin, without the focus
+    // ring a key would bring: the arrows go on from here.
+    if (!byKey && !AppLayout.isPhone(context)) {
+      _cursor = _utxos[i].outpoint;
+      _keysNode.requestFocus();
+    }
     // A coin still in the mempool cannot be tagged or merged; the row and
     // the note already refuse the tap, this is the belt to their braces.
     if (_utxos[i].isPending) return;
@@ -621,6 +634,185 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
       onTap: () => _toggle(i),
       onToggleFrozen: _toggleFrozenOf(u),
       onEditLabel: () => _editLabel(u),
+      focusNode: _nodeOf(u),
+    );
+  }
+
+  // ── Keys (desktop) ─────────────────────────────────────────────────────────
+
+  /// The screen's own focus: it takes the keys when no coin has the cursor.
+  final FocusNode _keysNode = FocusNode(debugLabel: 'coin keys');
+
+  /// Each coin's focus, by outpoint: the cursor is the focus.
+  final Map<String, FocusNode> _coinNodes = {};
+
+  /// Where the arrows go on from when no coin has the focus: the coin
+  /// clicked last, or the one the cursor left.
+  String? _cursor;
+
+  FocusNode _nodeOf(Utxo u) => _coinNodes.putIfAbsent(
+    u.outpoint,
+    () => FocusNode(debugLabel: 'coin ${u.shortOutpoint}'),
+  );
+
+  /// Lets the focus of coins that are gone go, once the frame that dropped
+  /// them is built.
+  void _dropGoneNodes() {
+    final here = {for (final u in _utxos) u.outpoint};
+    final gone = [
+      for (final e in _coinNodes.entries)
+        if (!here.contains(e.key)) e,
+    ];
+    if (gone.isEmpty) return;
+    for (final e in gone) {
+      _coinNodes.remove(e.key);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final e in gone) {
+        e.value.dispose();
+      }
+    });
+  }
+
+  /// The coins the cursor walks, in the order they stand on screen, each
+  /// with the line it stands on: its address's card on the wall, its row
+  /// in the list. A coin on its way cannot be picked, so it is skipped.
+  List<(int, int)> get _keyOrder {
+    if (_viewMode == UtxoViewMode.notes) {
+      final groups = groupCoinsByAddress(_utxos);
+      return [
+        for (var g = 0; g < groups.length; g++)
+          for (final i in groups[g].indices)
+            if (!_utxos[i].isPending) (i, g),
+      ];
+    }
+    final rows = _sortedIndices;
+    return [
+      for (var n = 0; n < rows.length; n++)
+        if (!_utxos[rows[n]].isPending) (rows[n], n),
+    ];
+  }
+
+  /// The keys of the coin screen: the arrows move the cursor, Space picks,
+  /// F freezes or unfreezes, Enter opens the details, Esc lets go. Only
+  /// while the focus is the screen's or a coin's — never a field's or a
+  /// button's, whose keys are their own.
+  KeyEventResult _onKey(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (_loading || _error != null) return KeyEventResult.ignored;
+    final primary = FocusManager.instance.primaryFocus;
+    String? onCoin;
+    for (final e in _coinNodes.entries) {
+      if (identical(e.value, primary)) onCoin = e.key;
+    }
+    if (onCoin == null && !identical(primary, _keysNode)) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    final repeat = event is KeyRepeatEvent;
+    final order = _keyOrder;
+    final at = onCoin ?? _cursor;
+    final pos = order.indexWhere((o) => _utxos[o.$1].outpoint == at);
+    final wall = _viewMode == UtxoViewMode.notes;
+
+    if (key == LogicalKeyboardKey.arrowRight ||
+        (!wall && key == LogicalKeyboardKey.arrowDown)) {
+      return _moveCursor(order, pos < 0 ? 0 : pos + 1);
+    }
+    if (key == LogicalKeyboardKey.arrowLeft ||
+        (!wall && key == LogicalKeyboardKey.arrowUp)) {
+      return _moveCursor(order, pos < 0 ? 0 : pos - 1);
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      // The first coin of the next address.
+      if (pos < 0) return _moveCursor(order, 0);
+      final next = order.indexWhere((o) => o.$2 > order[pos].$2, pos);
+      return _moveCursor(order, next < 0 ? pos : next);
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      // The first coin of this address, then of the one above it.
+      if (pos < 0) return _moveCursor(order, 0);
+      final line = order[pos].$2;
+      final start = order.indexWhere((o) => o.$2 == line);
+      final target = start < pos
+          ? start
+          : order.indexWhere(
+              (o) => o.$2 == (pos > 0 ? order[pos - 1].$2 : line),
+            );
+      return _moveCursor(order, target < 0 ? pos : target);
+    }
+    if (repeat) return KeyEventResult.ignored;
+
+    final coin = onCoin == null
+        ? null
+        : _utxos.indexWhere((u) => u.outpoint == onCoin);
+    if (key == LogicalKeyboardKey.space) {
+      if (coin == null || coin < 0) return KeyEventResult.ignored;
+      _toggle(coin, byKey: true);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      if (coin == null || coin < 0) return KeyEventResult.ignored;
+      _openDetails(_utxos[coin]);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyF) {
+      // The coin under the cursor; with none, the selection, as the bar's
+      // own Freeze does.
+      if (coin != null && coin >= 0) {
+        final u = _utxos[coin];
+        _setFrozen([u], frozen: !u.isFrozen);
+      } else if (_selected.isNotEmpty) {
+        _setFrozen(_selected, frozen: !_selectionAllFrozen);
+      } else {
+        return KeyEventResult.ignored;
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      if (_consolidateMode) {
+        if (!_sending) _exitConsolidate();
+        return KeyEventResult.handled;
+      }
+      if (_selected.isEmpty) return KeyEventResult.ignored;
+      _clearSelection();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  /// Puts the cursor — the focus — on the coin at [pos] of [order] and
+  /// brings it into view.
+  KeyEventResult _moveCursor(List<(int, int)> order, int pos) {
+    if (order.isEmpty) return KeyEventResult.ignored;
+    final u = _utxos[order[pos.clamp(0, order.length - 1)].$1];
+    _cursor = u.outpoint;
+    final node = _nodeOf(u)..requestFocus();
+    final target = node.context;
+    if (target != null) {
+      Scrollable.ensureVisible(
+        target,
+        duration: AppMotion.of(context, AppMotion.standard),
+        curve: AppMotion.settle,
+        alignment: 0.5,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
+      );
+    }
+    return KeyEventResult.handled;
+  }
+
+  /// The coin's details, as its "i" opens them.
+  void _openDetails(Utxo u) {
+    final share = _shareOf(u);
+    showUtxoDetails(
+      context,
+      utxo: u,
+      share: share,
+      tier: utxoTier(u, share),
+      onToggleFrozen: _toggleFrozenOf(u),
     );
   }
 
@@ -726,6 +918,7 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
                     showShare: showShare,
                     onTap: () => _toggle(i),
                     compact: false,
+                    focusNode: _utxos[i].isPending ? null : _nodeOf(_utxos[i]),
                     onToggleFrozen: _toggleFrozenOf(_utxos[i]),
                     onEditLabel: () => _editLabel(_utxos[i]),
                     onEditAddressLabel: _utxos[i].address == null
@@ -887,6 +1080,27 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
       liquid: 'Liquid',
     );
     final pad = AppSpacing.pagePadding(context);
+    // The keys of the screen (desktop): its own focus takes them when no
+    // coin has the cursor, and every coin's focus passes them up to it.
+    return Focus(
+      focusNode: _keysNode,
+      autofocus: true,
+      onKeyEvent: _onKey,
+      child: _desktopPage(
+        context,
+        pad: pad,
+        chainSwitch: chainSwitch,
+        bothChains: bothChains,
+      ),
+    );
+  }
+
+  Widget _desktopPage(
+    BuildContext context, {
+    required double pad,
+    required Widget chainSwitch,
+    required bool bothChains,
+  }) {
     return Scaffold(
       body: PageBackground.flat(
         child: Column(
@@ -939,6 +1153,11 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
                 },
               ),
             ),
+            if (!_loading && _error == null && _utxos.isNotEmpty)
+              CoinKeysFoot(
+                wall: _viewMode == UtxoViewMode.notes,
+                canClear: _consolidateMode || _selected.isNotEmpty,
+              ),
             if (_consolidateMode)
               _buildConsolidateBar()
             else if (_selected.isNotEmpty)
