@@ -4,6 +4,9 @@
 // of what this wallet issued, each asset kept apart from its reissuance
 // token.
 
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -15,8 +18,10 @@ import 'package:templar_wallet/features/dashboard/models/dashboard_data.dart';
 import 'package:templar_wallet/app/routes.dart';
 import 'package:templar_wallet/features/liquid/asset_detail_dialog.dart';
 import 'package:templar_wallet/features/liquid/liquid_issued.dart';
+import 'package:templar_wallet/features/liquid/liquid_screen.dart';
 import 'package:templar_wallet/services/issued_asset_store.dart';
 import 'package:templar_wallet/shared/widgets/share_donut.dart';
+import 'package:templar_wallet/theme/app_scheme.dart';
 
 Widget _host(Widget child) => MaterialApp(
   theme: ThemeData(brightness: Brightness.dark),
@@ -37,6 +42,26 @@ const _gold = ShareSlice(
   color: Colors.amber,
   value: 250000,
 );
+const _token = UnpricedShare(id: 'token', label: 'Test token', amount: '7 TKN');
+
+/// The ring's painter, read through its fields: how many unpriced marks the
+/// orbit carries and which one is selected.
+dynamic _ring(WidgetTester t) => t
+    .widget<CustomPaint>(
+      find.byWidgetPredicate(
+        (w) => w is CustomPaint && '${w.painter.runtimeType}' == '_RingPainter',
+      ),
+    )
+    .painter;
+
+/// Where unpriced mark [i] of [n] sits on a ring of [size] in [box]: on the
+/// orbit, evenly spaced, clockwise from twelve o'clock.
+Offset _markAt(Rect box, double size, int i, int n) {
+  final a = (i + 0.5) * 2 * math.pi / n;
+  final r = size / 2 - 3;
+  return box.center + Offset(math.sin(a) * r, -math.cos(a) * r);
+}
+
 void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
 
@@ -124,6 +149,165 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Valued'), findsOneWidget);
       expect(find.text('2 GOLD'), findsNothing);
+    });
+  });
+
+  group('unpriced marks', () {
+    Widget donut({List<UnpricedShare> unpriced = const [_token]}) => _host(
+      SizedBox(
+        width: 360,
+        child: ShareDonut(
+          slices: const [_lbtc, _gold],
+          unpriced: unpriced,
+          totalLabel: 'Valued',
+          totalValue: '€500.00',
+          footnote: unpriced.isEmpty ? null : '1 asset without a price',
+          legendBeside: false,
+          size: 176,
+        ),
+      ),
+    );
+
+    testWidgets('an asset with no price is a dashed mark that claims no '
+        'share; pointing at it names it and says why', (t) async {
+      await t.pumpWidget(donut());
+      await t.pumpAndSettle();
+      // The shares are those of the priced parts alone.
+      expect(find.text('75%'), findsOneWidget);
+      expect(find.text('25%'), findsOneWidget);
+      expect(_ring(t).marks, 1);
+      expect(_ring(t).selectedMark, isNull);
+
+      final box = t.getRect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is CustomPaint && '${w.painter.runtimeType}' == '_RingPainter',
+        ),
+      );
+      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(_markAt(box, 176, 0, 1));
+      await t.pumpAndSettle();
+      expect(_ring(t).selectedMark, 0);
+      expect(_ring(t).selectedIndex, isNull);
+      expect(find.text('Test token'), findsOneWidget);
+      expect(find.text('7 TKN'), findsOneWidget);
+      expect(find.text('No price'), findsOneWidget);
+      // No percentage anywhere for it: only the two priced ones remain.
+      expect(find.textContaining('%'), findsNWidgets(2));
+
+      await mouse.moveTo(Offset.zero);
+      await t.pumpAndSettle();
+      expect(_ring(t).selectedMark, isNull);
+      expect(find.text('Valued'), findsOneWidget);
+    });
+
+    testWidgets('all priced: no mark and no orbit', (t) async {
+      await t.pumpWidget(donut(unpriced: const []));
+      await t.pumpAndSettle();
+      expect(_ring(t).marks, 0);
+      expect(find.text('No price'), findsNothing);
+    });
+  });
+
+  group('the Liquid page: a row and its part of the ring', () {
+    Future<void> open(WidgetTester t) async {
+      t.view.physicalSize = const Size(1400, 2400);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.reset);
+      // A desktop with a mouse: rows show their hover (the test host
+      // starts in touch mode).
+      FocusManager.instance.highlightStrategy =
+          FocusHighlightStrategy.alwaysTraditional;
+      addTearDown(
+        () => FocusManager.instance.highlightStrategy =
+            FocusHighlightStrategy.automatic,
+      );
+      SharedPreferences.setMockInitialValues({});
+      final router = GoRouter(
+        routes: [GoRoute(path: '/', builder: (_, _) => const LiquidScreen())],
+      );
+      await t.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: AppState(),
+          child: MaterialApp.router(
+            theme: ThemeData(brightness: Brightness.dark),
+            routerConfig: router,
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+    }
+
+    /// The row's own surface for the asset named [name].
+    Color? surface(WidgetTester t, String name) {
+      final row = find.ancestor(
+        of: find.text(name).last,
+        matching: find.byType(AnimatedContainer),
+      );
+      final box = t.widget<AnimatedContainer>(row.first);
+      return (box.decoration as BoxDecoration?)?.color;
+    }
+
+    Color lit(WidgetTester t) =>
+        AppScheme.of(t.element(find.byType(LiquidScreen))).selected;
+
+    testWidgets('the pointer on a row lights its mark; a tap on a mark lights '
+        'its row; an unpriced asset is dashed', (t) async {
+      await open(t);
+      final ring = _ring(t);
+      // The mock holds two assets with no price besides L-BTC (a Tether
+      // and this wallet's issued token, with its reissuance token).
+      expect(ring.marks, greaterThanOrEqualTo(2));
+
+      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(t.getCenter(find.text('Tether USD (Liquid)').last));
+      await t.pumpAndSettle();
+      expect(_ring(t).selectedMark, isNotNull);
+      expect(find.text('No price'), findsOneWidget);
+      expect(surface(t, 'Tether USD (Liquid)'), lit(t));
+
+      await mouse.moveTo(Offset.zero);
+      await t.pumpAndSettle();
+      expect(_ring(t).selectedMark, isNull);
+      expect(surface(t, 'Tether USD (Liquid)'), isNot(lit(t)));
+
+      // The other way: a tap on the ring's first mark pins it; the row of
+      // the asset the middle names is lit, and no other.
+      final paint = find.byWidgetPredicate(
+        (w) => w is CustomPaint && '${w.painter.runtimeType}' == '_RingPainter',
+      );
+      final box = t.getRect(paint);
+      await t.tapAt(_markAt(box, box.width, 0, _ring(t).marks as int));
+      await t.pumpAndSettle();
+      expect(_ring(t).selectedMark, 0);
+      final named = find.descendant(
+        of: find.ancestor(of: paint, matching: find.byType(Stack)).first,
+        matching: find.byType(Text),
+      );
+      final label = t.widget<Text>(named.first).data!;
+      expect(surface(t, label), lit(t));
+      expect(surface(t, 'Liquid Bitcoin'), isNot(lit(t)));
+    });
+
+    testWidgets('L-BTC\'s row lights its slice, and under reduced motion '
+        'the ring answers at once', (t) async {
+      t.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await open(t);
+      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(t.getCenter(find.text('Liquid Bitcoin').last));
+      await t.pump();
+      expect(_ring(t).selectedIndex, 0);
+      expect(_ring(t).selectedMark, isNull);
+      expect(find.text('100%'), findsWidgets);
+      expect(surface(t, 'Liquid Bitcoin'), lit(t));
     });
   });
 

@@ -17,6 +17,7 @@ import '../../shared/widgets/hybrid_kit.dart';
 import '../../shared/widgets/list_rows.dart';
 import '../../shared/widgets/page_header.dart';
 import '../../shared/widgets/privacy.dart';
+import '../../shared/widgets/share_donut.dart';
 import '../../theme/app_motion.dart';
 import '../../theme/app_scheme.dart';
 import '../../theme/app_spacing.dart';
@@ -73,9 +74,13 @@ class _LiquidScreenState extends State<LiquidScreen> {
     });
   }
 
+  /// The split's selection, shared by the ring and the asset rows.
+  final ShareSelection _split = ShareSelection();
+
   @override
   void dispose() {
     _appState?.removeListener(_onAppStateChanged);
+    _split.dispose();
     super.dispose();
   }
 
@@ -210,6 +215,14 @@ class _LiquidScreenState extends State<LiquidScreen> {
       for (final e in _issuedAssets.values)
         if (e.tokenId != null) e.tokenId!,
     };
+    final shares = [
+      // L-BTC first: the chain's own coin leads the split.
+      for (final g in visible)
+        if (g.main.ticker == 'LBTC') _share(g),
+      for (final g in visible)
+        if (g.main.ticker != 'LBTC' && !tokenIds.contains(g.main.assetId))
+          _share(g),
+    ];
 
     return Scaffold(
       body: PageBackground.flat(
@@ -242,19 +255,17 @@ class _LiquidScreenState extends State<LiquidScreen> {
                       lbtcSats: lbtc?.amount ?? 0,
                       history: _history,
                       historyFailed: _historyFailed,
-                      shares: [
-                        // L-BTC first: the chain's own coin leads the split.
-                        for (final g in visible)
-                          if (g.main.ticker == 'LBTC') _share(g),
-                        for (final g in visible)
-                          if (g.main.ticker != 'LBTC' &&
-                              !tokenIds.contains(g.main.assetId))
-                            _share(g),
-                      ],
+                      shares: shares,
+                      selection: _split,
                     ),
                     const SizedBox(height: AppSpacing.xxl),
                     const ListSectionLabel(label: 'Assets'),
-                    _assetList(context, visible, hiddenCount),
+                    _assetList(
+                      context,
+                      visible,
+                      hiddenCount,
+                      liquidSplitIds(shares),
+                    ),
                     const SizedBox(height: AppSpacing.xxl),
                     const ListSectionLabel(label: 'Issued assets'),
                     IssuedAssetsCard(
@@ -304,6 +315,7 @@ class _LiquidScreenState extends State<LiquidScreen> {
     BuildContext context,
     List<AssetGroup> visible,
     int hiddenCount,
+    Set<String> inSplit,
   ) {
     final s = AppScheme.of(context);
     final masked = balancesHidden(context);
@@ -318,6 +330,8 @@ class _LiquidScreenState extends State<LiquidScreen> {
               issued: _issuedAssets[g.main.assetId],
               hidden: _hiddenAssets.contains(g.main.assetId),
               masked: masked,
+              // A row with a slice or a mark lights with it, both ways.
+              selection: inSplit.contains(g.main.assetId) ? _split : null,
               onTap: () => _showDetail(g),
             ),
         if (hiddenCount > 0)
@@ -380,6 +394,7 @@ class _AssetRow extends StatefulWidget {
     required this.issued,
     required this.hidden,
     required this.masked,
+    required this.selection,
     required this.onTap,
   });
 
@@ -387,6 +402,11 @@ class _AssetRow extends StatefulWidget {
   final IssuedAssetEntry? issued;
   final bool hidden;
   final bool masked;
+
+  /// The split's selection when this asset has a slice or a mark in it: the
+  /// pointer or the focus on the row lights its part of the ring, and a
+  /// part selected on the ring lights the row.
+  final ShareSelection? selection;
   final VoidCallback onTap;
 
   @override
@@ -400,8 +420,34 @@ class _AssetRowState extends State<_AssetRow> {
 
   static const double _height = 64;
 
+  String get _id => widget.group.main.assetId;
+
+  void _preview(bool on) {
+    final sel = widget.selection;
+    if (sel == null) return;
+    on ? sel.hover(_id) : sel.unhover(_id);
+  }
+
+  @override
+  void didUpdateWidget(covariant _AssetRow old) {
+    super.didUpdateWidget(old);
+    // The row left the split while the pointer was on it.
+    if (old.selection != null && widget.selection == null) {
+      old.selection!.unhover(_id);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final sel = widget.selection;
+    if (sel == null) return _build(context, lit: false);
+    return ListenableBuilder(
+      listenable: sel,
+      builder: (context, _) => _build(context, lit: sel.selected == _id),
+    );
+  }
+
+  Widget _build(BuildContext context, {required bool lit}) {
     final s = AppScheme.of(context);
     final phone = AppLayout.isPhone(context);
     final reg = AssetRegistryService.instance;
@@ -535,8 +581,11 @@ class _AssetRowState extends State<_AssetRow> {
     final body = AnimatedContainer(
       duration: AppMotion.of(context, AppMotion.instant),
       curve: AppMotion.settle,
+      // Lit with its part of the ring: a surface step, like any selection.
       color: _down
           ? s.pressed
+          : lit
+          ? s.selected
           : _hover
           ? s.hover
           : Colors.transparent,
@@ -553,14 +602,21 @@ class _AssetRowState extends State<_AssetRow> {
 
     return Semantics(
       button: true,
+      selected: lit,
       child: MergeSemantics(
         child: FocusableActionDetector(
           mouseCursor: SystemMouseCursors.click,
-          onShowHoverHighlight: (v) => setState(() {
-            _hover = v;
-            if (!v) _down = false;
-          }),
-          onShowFocusHighlight: (v) => setState(() => _focus = v),
+          onShowHoverHighlight: (v) {
+            setState(() {
+              _hover = v;
+              if (!v) _down = false;
+            });
+            _preview(v);
+          },
+          onShowFocusHighlight: (v) {
+            setState(() => _focus = v);
+            _preview(v);
+          },
           actions: <Type, Action<Intent>>{
             ActivateIntent: CallbackAction<ActivateIntent>(
               onInvoke: (_) {

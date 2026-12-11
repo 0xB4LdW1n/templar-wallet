@@ -439,7 +439,7 @@ void main() {
     }
 
     // ── The Dashboard's moments: since the last visit, the count, the scrub ──
-    // Scenes `moments` (the hero's line, a mid-count frame, a scrubbed chart)
+    // Scenes `moments` (the hero's line, a scrubbed chart, a mid-count frame)
     // and `moments-liquid` (Liquid's ring with a row lit, the dashed marks).
     if (_want('moments')) {
       // The last visit as this device would have kept it: Bitcoin held
@@ -511,6 +511,57 @@ void main() {
       await _wait(tester, 1200);
       await _shot(tester, 'moments-counted');
       MockWalletBridge.debugExtraBtcSats = 0;
+    }
+
+    if (_want('moments-liquid')) {
+      // Liquid's ring: a row and its part light together; what has no price
+      // is a dashed mark outside the ring.
+      await _go(tester, AppRoutes.liquid, ms: 2500);
+      final ring = find.byWidgetPredicate(
+        (w) => w is CustomPaint && '${w.painter.runtimeType}' == '_RingPainter',
+      );
+      final tether = find.text('Tether USD (Liquid)');
+      if (ring.evaluate().isEmpty) {
+        debugPrint('MISS liquid ring');
+      } else if (_phone) {
+        // A finger pins a mark on the ring; its row is lit further down.
+        final box = tester.getRect(ring.first);
+        final marks =
+            (tester.widget<CustomPaint>(ring.first).painter as dynamic).marks
+                as int;
+        final a = 0.5 * 2 * math.pi / marks;
+        final r = box.width / 2 - 3;
+        await tester.tapAt(
+          box.center + Offset(math.sin(a) * r, -math.cos(a) * r),
+        );
+        await _shot(tester, 'moments-liquid-ring', settle: 400);
+        await tester.dragUntilVisible(
+          tether,
+          find.byType(ListView).first,
+          const Offset(0, -200),
+        );
+        await _shot(tester, 'moments-liquid-row', settle: 400);
+      } else if (tether.evaluate().isEmpty) {
+        debugPrint('MISS liquid row');
+      } else {
+        // The pointer on a row lights its mark; both in one frame.
+        await Scrollable.ensureVisible(
+          tester.element(tether.last),
+          alignment: 0.95,
+        );
+        await _wait(tester, 300);
+        FocusManager.instance.highlightStrategy =
+            FocusHighlightStrategy.alwaysTraditional;
+        final mouse = await tester.createGesture(
+          kind: ui.PointerDeviceKind.mouse,
+        );
+        await mouse.addPointer(location: Offset.zero);
+        await mouse.moveTo(tester.getCenter(tether.last));
+        await _shot(tester, 'moments-liquid-ring', settle: 400);
+        await mouse.removePointer();
+        FocusManager.instance.highlightStrategy =
+            FocusHighlightStrategy.automatic;
+      }
     }
 
     if (_want('receive')) {

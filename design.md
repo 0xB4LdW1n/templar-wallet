@@ -485,6 +485,16 @@ Desktop metrics; the phone's follow below.
   own. A wallet with one chain has nothing to split: its ledger is the
   card. A phone shows the ring alone over its assets list and its activity
   list, which are its legend. What is alive in it is under "Motion".
+  Liquid's own split is the same ring over its assets, and the page's
+  asset list is its other half: a row and its part of the ring light
+  together, both ways (the pointer or the focus on a row previews its
+  part; a tap on the ring pins one and lights its row, on a phone too —
+  a tap on a row still opens the asset). An asset with no price is a short
+  dashed mark on a thin orbit outside the ring — dashed is unknown, as on
+  a wallet without its key — every mark the same length and evenly
+  spaced, so it claims no share; pointed at, the middle names it, its
+  amount, and "No price". The quiet line under the legend carries the
+  dashes as its key.
 - **The notes** (UTXOs, desktop). Each coin is a banknote printed in its
   tier's hue: the paper is the card washed with it, the edge and the
   engraving — a fine inner frame and the Templar cross in guilloche: a

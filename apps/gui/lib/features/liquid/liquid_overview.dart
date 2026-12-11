@@ -64,6 +64,14 @@ class LiquidShare {
   bool get isLbtc => asset.ticker == 'LBTC';
 }
 
+/// The assets the split can point at: L-BTC when there is some (a slice),
+/// every other asset (an unpriced mark). The asset list lights these rows
+/// with the ring.
+Set<String> liquidSplitIds(List<LiquidShare> shares) => {
+  for (final a in shares)
+    if (!a.isLbtc || a.asset.amount > 0) a.asset.assetId,
+};
+
 /// The Liquid page's hero: balance and chart on the left, the split on the
 /// right (stacked on a phone).
 class LiquidOverview extends StatefulWidget {
@@ -73,6 +81,7 @@ class LiquidOverview extends StatefulWidget {
     required this.shares,
     required this.history,
     required this.historyFailed,
+    this.selection,
   });
 
   /// The L-BTC balance the engine reports (the figure).
@@ -83,6 +92,10 @@ class LiquidOverview extends StatefulWidget {
 
   final BalanceHistory? history;
   final bool historyFailed;
+
+  /// The split's selection, shared with the page's asset rows: a row and
+  /// its slice or mark light together. Null keeps the ring's own.
+  final ShareSelection? selection;
 
   @override
   State<LiquidOverview> createState() => _LiquidOverviewState();
@@ -324,6 +337,7 @@ class _LiquidOverviewState extends State<LiquidOverview> {
           masked: masked,
           useSats: useSats,
           phone: phone,
+          selection: widget.selection,
         );
 
         if (phone) {
@@ -513,26 +527,35 @@ class _Split extends StatelessWidget {
     required this.masked,
     required this.useSats,
     required this.phone,
+    required this.selection,
   });
 
   final List<LiquidShare> shares;
   final bool masked;
   final bool useSats;
   final bool phone;
+  final ShareSelection? selection;
 
   @override
   Widget build(BuildContext context) {
     final s = AppScheme.of(context);
     final price = PriceService.instance;
     // Only L-BTC has a value (sats, i.e. the BTC price). A token has no
-    // price from the engine or the feed, so it has no slice: it is counted
-    // in the note under the legend and named in the assets list.
+    // price from the engine or the feed, so it has no slice: it is a dashed
+    // mark outside the ring that claims no share, counted in the note under
+    // the legend and named in the assets list.
     final slices = <ShareSlice>[];
+    final marks = <UnpricedShare>[];
     var valuedSats = 0;
-    var unpriced = 0;
     for (final a in shares) {
       if (!a.isLbtc) {
-        unpriced++;
+        marks.add(
+          UnpricedShare(
+            id: a.asset.assetId,
+            label: a.name,
+            amount: masked ? kMaskedAmount : a.amount,
+          ),
+        );
         continue;
       }
       if (a.asset.amount <= 0) continue;
@@ -568,16 +591,18 @@ class _Split extends StatelessWidget {
           )
         : ShareDonut(
             slices: slices,
+            unpriced: marks,
             totalLabel: 'Valued',
             totalValue: total,
-            footnote: unpriced == 0
+            footnote: marks.isEmpty
                 ? null
-                : unpriced == 1
+                : marks.length == 1
                 ? '1 asset without a price'
-                : '$unpriced assets without a price',
+                : '${marks.length} assets without a price',
             legendBeside: false,
             size: phone ? 168 : 176,
             masked: masked,
+            selection: selection,
           );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

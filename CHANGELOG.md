@@ -269,6 +269,12 @@ any release may change anything.
   Escape gives the figure back to now. The read-out that sat in the controls
   row (desktop) or inside the chart (phone) is gone: the figure is the
   read-out. Liquid's chart reads back the same way.
+- **Liquid's ring and its assets light together.** On the Liquid page the
+  pointer (or the focus) on an asset's row lights its part of the ring, and
+  a part chosen on the ring lights its row; a tap on the ring pins it, on a
+  phone too. An asset with no price is now a short dashed mark outside the
+  ring — every mark the same length, so none claims a share — and pointed
+  at, the ring names it, its amount and "No price".
 
 ### Activity
 

@@ -7,6 +7,11 @@
 // no legend row — the caller says how many there are in one quiet line
 // ([ShareDonut.footnote]) — so nothing is ever drawn as a guess.
 //
+// Such an asset can still be pointed at ([ShareDonut.unpriced]): it gets a
+// short dashed mark on a thin orbit outside the ring, every mark the same
+// length and evenly spaced, so a mark claims no share. Dashed means unknown,
+// as on a wallet without its key (wallet_ring.dart).
+//
 // Interaction: hovering (pointer) or tapping (touch, or a click to pin) a
 // slice or its legend row selects it: the other slices drain, and the middle
 // of the ring names the part, its amount and its share. With nothing selected
@@ -103,11 +108,30 @@ class ShareSlice {
   final double value;
 }
 
+/// A part that has no price: it is named and can be selected, but it has no
+/// share of the whole.
+@immutable
+class UnpricedShare {
+  const UnpricedShare({
+    required this.id,
+    required this.label,
+    required this.amount,
+  });
+
+  /// Stable identity (an asset id), like [ShareSlice.id].
+  final String id;
+  final String label;
+
+  /// The part's own amount, already formatted (`2 GOLD`).
+  final String amount;
+}
+
 /// A ring of [slices] with its legend, beside it ([legendBeside]) or under it.
 class ShareDonut extends StatefulWidget {
   const ShareDonut({
     super.key,
     required this.slices,
+    this.unpriced = const [],
     required this.totalLabel,
     required this.totalValue,
     this.footnote,
@@ -124,6 +148,10 @@ class ShareDonut extends StatefulWidget {
   });
 
   final List<ShareSlice> slices;
+
+  /// Parts with no price, one dashed mark each outside the ring (none: no
+  /// orbit, and the ring keeps its full size).
+  final List<UnpricedShare> unpriced;
 
   /// The middle of the ring with nothing selected: a short label over the
   /// whole's figure (`Valued` / `€341.05`).
@@ -209,7 +237,10 @@ class _ShareDonutState extends State<ShareDonut> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(covariant ShareDonut old) {
     super.didUpdateWidget(old);
-    _sel._retain({for (final s in widget.slices) s.id});
+    _sel._retain({
+      for (final s in widget.slices) s.id,
+      for (final u in widget.unpriced) u.id,
+    });
     _syncBreath();
     if (widget.arrivalSerial != old.arrivalSerial &&
         widget.arrivedIds.isNotEmpty &&
@@ -263,18 +294,35 @@ class _ShareDonutState extends State<ShareDonut> with TickerProviderStateMixin {
 
   void _toggle(String id) => _sel.toggle(id);
 
-  /// The slice under [local] (ring-box coordinates), or null.
+  /// The slice or the unpriced mark under [local] (ring-box coordinates),
+  /// or null.
   String? _hit(Offset local) {
     final r = widget.size / 2;
     final d = local - Offset(r, r);
     final dist = d.distance;
-    // A band a little wider than the ring: a thin mark, a generous target.
+    final marks = widget.unpriced.length;
+    final g = _RingGeometry(widget.size, widget.thickness, marks: marks);
+    // Bands a little wider than what is drawn: a thin mark, a generous
+    // target. The orbit's band starts where the ring's ends.
     final outer = r + AppSpacing.xs;
-    final inner = r - widget.thickness - AppSpacing.sm;
+    final orbitInner = g.orbitRadius - AppSpacing.sm;
+    final ringOuter = marks > 0 ? orbitInner : outer;
+    final inner = g.radius - widget.thickness / 2 - AppSpacing.sm;
     if (dist > outer || dist < inner) return null;
     // Angle clockwise from twelve o'clock, 0..2π.
     var a = math.atan2(d.dy, d.dx) + math.pi / 2;
     if (a < 0) a += 2 * math.pi;
+    if (dist >= ringOuter) {
+      for (var i = 0; i < marks; i++) {
+        final (centre, span) = _RingGeometry.mark(i, marks);
+        // Half a slot either side at most, so two targets never overlap.
+        final reach = math.min(span / 2 + 0.15, math.pi / marks);
+        var off = (a - centre).abs();
+        if (off > math.pi) off = 2 * math.pi - off;
+        if (off <= reach) return widget.unpriced[i].id;
+      }
+      return null;
+    }
     final total = _total;
     if (total <= 0) return null;
     var start = 0.0;
@@ -297,6 +345,13 @@ class _ShareDonutState extends State<ShareDonut> with TickerProviderStateMixin {
     final selected = widget.slices.where((x) => x.id == _selected).firstOrNull;
     final slices = widget.slices;
     final selectedIndex = slices.indexWhere((x) => x.id == _selected);
+    final unpriced = widget.unpriced;
+    final selectedMark = unpriced.indexWhere((x) => x.id == _selected);
+    final geometry = _RingGeometry(
+      widget.size,
+      widget.thickness,
+      marks: unpriced.length,
+    );
 
     final ring = SizedBox.square(
       dimension: widget.size,
@@ -331,6 +386,11 @@ class _ShareDonutState extends State<ShareDonut> with TickerProviderStateMixin {
                       selectedIndex: widget.masked || selectedIndex < 0
                           ? null
                           : selectedIndex,
+                      geometry: geometry,
+                      marks: unpriced.length,
+                      selectedMark: selectedMark < 0 ? null : selectedMark,
+                      markColor: s.inkFaint,
+                      markSelectedColor: s.ink,
                       thickness: widget.thickness,
                       track: s.edge,
                       progress: AppMotion.settle.transform(_draw.value),
@@ -352,9 +412,12 @@ class _ShareDonutState extends State<ShareDonut> with TickerProviderStateMixin {
                 ),
               ),
               Padding(
-                padding: EdgeInsets.all(widget.thickness + AppSpacing.md),
+                padding: EdgeInsets.all(
+                  widget.thickness + AppSpacing.md + geometry.orbitRoom,
+                ),
                 child: _Middle(
                   selected: selected,
+                  unpriced: selectedMark < 0 ? null : unpriced[selectedMark],
                   share: selected == null || widget.masked
                       ? null
                       : _share(selected),
@@ -392,9 +455,23 @@ class _ShareDonutState extends State<ShareDonut> with TickerProviderStateMixin {
               AppSpacing.sm,
               0,
             ),
-            child: Text(
-              note,
-              style: AppTypography.caption.copyWith(color: s.inkFaint),
+            child: Row(
+              children: [
+                // The marks' key: what a dashed mark on the orbit stands for.
+                if (unpriced.isNotEmpty) ...[
+                  CustomPaint(
+                    size: const Size(AppSpacing.md, AppSpacing.sm),
+                    painter: _DashSwatch(s.inkFaint),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                ],
+                Expanded(
+                  child: Text(
+                    note,
+                    style: AppTypography.caption.copyWith(color: s.inkFaint),
+                  ),
+                ),
+              ],
             ),
           ),
       ],
@@ -441,6 +518,7 @@ class _ShareDonutState extends State<ShareDonut> with TickerProviderStateMixin {
 class _Middle extends StatelessWidget {
   const _Middle({
     required this.selected,
+    required this.unpriced,
     required this.share,
     required this.totalLabel,
     required this.totalValue,
@@ -448,6 +526,10 @@ class _Middle extends StatelessWidget {
   });
 
   final ShareSlice? selected;
+
+  /// A part with no price, selected: its amount is the figure, and the line
+  /// under it says why there is no share.
+  final UnpricedShare? unpriced;
   final double? share;
   final String totalLabel;
   final String totalValue;
@@ -457,10 +539,15 @@ class _Middle extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = AppScheme.of(context);
     final sel = selected;
+    final none = unpriced;
     final String top;
     final String figure;
     final String? foot;
-    if (sel == null) {
+    if (none != null) {
+      top = none.label;
+      figure = none.amount;
+      foot = 'No price';
+    } else if (sel == null) {
       top = totalLabel;
       figure = totalValue;
       foot = null;
@@ -476,7 +563,7 @@ class _Middle extends StatelessWidget {
     return AnimatedSwitcher(
       duration: AppMotion.of(context, AppMotion.instant),
       child: Column(
-        key: ValueKey(sel?.id ?? '_whole'),
+        key: ValueKey(none?.id ?? sel?.id ?? '_whole'),
         mainAxisSize: MainAxisSize.min,
         children: [
           line(top, AppTypography.caption.copyWith(color: s.inkSecondary)),
@@ -588,6 +675,11 @@ class _RingPainter extends CustomPainter {
     required this.values,
     required this.colors,
     required this.selectedIndex,
+    required this.geometry,
+    required this.marks,
+    required this.selectedMark,
+    required this.markColor,
+    required this.markSelectedColor,
     required this.thickness,
     required this.track,
     required this.progress,
@@ -600,6 +692,13 @@ class _RingPainter extends CustomPainter {
   final List<double> values;
   final List<Color> colors;
   final int? selectedIndex;
+  final _RingGeometry geometry;
+
+  /// How many unpriced marks the orbit carries, and which one is selected.
+  final int marks;
+  final int? selectedMark;
+  final Color markColor;
+  final Color markSelectedColor;
   final double thickness;
   final Color track;
   final double progress;
@@ -618,9 +717,10 @@ class _RingPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final center = size.center(Offset.zero);
-    // Room for the selected slice to grow by a nudge without clipping.
-    final radius = size.shortestSide / 2 - thickness / 2 - 2;
+    final radius = geometry.radius;
     final rect = Rect.fromCircle(center: center, radius: radius);
+    final anySelected = selectedIndex != null || selectedMark != null;
+    _paintMarks(canvas, center, anySelected);
 
     final total = values.fold<double>(0, (a, b) => a + b);
     if (total <= 0) {
@@ -647,7 +747,7 @@ class _RingPainter extends CustomPainter {
       final drawn = arriving[i] ? whole * arrival : whole;
       if (drawn > 0) {
         final isSel = selectedIndex == i;
-        final dim = selectedIndex != null && !isSel;
+        final dim = anySelected && !isSel;
         final alpha =
             (dim ? 0.3 : 1.0) *
             (live[i] ? 1 - (1 - _breathFloor) * breath : 1.0);
@@ -669,8 +769,42 @@ class _RingPainter extends CustomPainter {
     }
   }
 
+  /// The unpriced marks: a few short dashes each, all the same length, on
+  /// the orbit outside the ring. Not proportional, so not part of the draw.
+  void _paintMarks(Canvas canvas, Offset center, bool anySelected) {
+    if (marks == 0) return;
+    final orbit = Rect.fromCircle(center: center, radius: geometry.orbitRadius);
+    for (var i = 0; i < marks; i++) {
+      final isSel = selectedMark == i;
+      final dim = anySelected && !isSel;
+      final paint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = isSel
+            ? _RingGeometry.markStroke + 1.5
+            : _RingGeometry.markStroke
+        ..strokeCap = StrokeCap.butt
+        ..color = isSel
+            ? markSelectedColor
+            : dim
+            ? markColor.withValues(alpha: markColor.a * 0.4)
+            : markColor;
+      final (centre, span) = _RingGeometry.mark(i, marks);
+      final dashes = _RingGeometry.dashesIn(span);
+      var at = centre - span / 2 - math.pi / 2;
+      for (var k = 0; k < dashes; k++) {
+        canvas.drawArc(orbit, at, _RingGeometry.dash, false, paint);
+        at += _RingGeometry.period;
+      }
+    }
+  }
+
   @override
   bool shouldRepaint(covariant _RingPainter old) =>
+      old.marks != marks ||
+      old.selectedMark != selectedMark ||
+      old.markColor != markColor ||
+      old.markSelectedColor != markSelectedColor ||
+      old.geometry != geometry ||
       old.progress != progress ||
       old.breath != breath ||
       old.arrival != arrival ||
@@ -689,4 +823,81 @@ class _RingPainter extends CustomPainter {
     }
     return true;
   }
+}
+
+/// Where the ring and its orbit sit in a box of [size]: shared by the
+/// painter and the hit test, so a target is where its mark is drawn.
+@immutable
+class _RingGeometry {
+  const _RingGeometry(this.size, this.thickness, {required this.marks});
+
+  final double size;
+  final double thickness;
+  final int marks;
+
+  /// The dash rhythm of a wallet without its key (wallet_ring.dart): 48 to
+  /// the turn, each dash 0.4 of its step.
+  static const double period = 2 * math.pi / 48;
+  static const double dash = period * 0.4;
+
+  /// A mark is at most three dashes.
+  static const double markSpan = 2 * period + dash;
+  static const double markStroke = 3;
+
+  /// What the orbit takes from the ring's radius: nothing without marks.
+  double get orbitRoom => marks > 0 ? AppSpacing.sm : 0;
+
+  /// The proportional ring's centre line; room for the selected slice to
+  /// grow by a nudge without clipping, and for the orbit when there is one.
+  double get radius => size / 2 - thickness / 2 - 2 - orbitRoom;
+
+  double get orbitRadius => size / 2 - markStroke;
+
+  /// Mark [i] of [n]: its centre (clockwise from twelve o'clock) and span.
+  /// Every mark the same length, evenly spaced; never more than half its
+  /// slot, so many marks stay apart.
+  static (double, double) mark(int i, int n) {
+    final slot = 2 * math.pi / n;
+    final dashes = dashesIn(math.min(markSpan, slot / 2));
+    final span = (dashes - 1) * period + dash;
+    return ((i + 0.5) * slot, span);
+  }
+
+  /// How many whole dashes fit in [span] (at least one).
+  static int dashesIn(double span) =>
+      (((span - dash) / period).floor() + 1).clamp(1, 3);
+
+  @override
+  bool operator ==(Object other) =>
+      other is _RingGeometry &&
+      other.size == size &&
+      other.thickness == thickness &&
+      other.marks == marks;
+
+  @override
+  int get hashCode => Object.hash(size, thickness, marks);
+}
+
+/// The footnote's key: three short dashes, the marks' own look.
+class _DashSwatch extends CustomPainter {
+  const _DashSwatch(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = _RingGeometry.markStroke
+      ..strokeCap = StrokeCap.butt;
+    final y = size.height / 2;
+    final step = size.width / 3;
+    for (var i = 0; i < 3; i++) {
+      final x = i * step;
+      canvas.drawLine(Offset(x, y), Offset(x + step * 0.6, y), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashSwatch old) => old.color != color;
 }
