@@ -8,6 +8,10 @@ any release may change anything.
 
 ### Repository
 
+- **Engine templarlib v0.5.0, with payjoin.** Both manifests take the engine
+  from its `v0.5.0` tag, and `crates/wallet-ffi` turns on its `payjoin`
+  feature, so the app's payjoin send and receive run on the released engine
+  with no local override.
 - **Engine templarlib v0.2.0.** Both manifests take the engine from its
   `v0.2.0` tag (LWK 0.20, test servers, the native peg, the Liquid signing
   guards); the wallet builds from GitHub with no local override.
