@@ -31,6 +31,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:templar_wallet/app/app_state.dart';
 import 'package:templar_wallet/app/router.dart';
 import 'package:templar_wallet/app/routes.dart';
+import 'package:templar_wallet/app/shell.dart' show syncActiveWallet;
 import 'package:templar_wallet/bridge/bridge_provider.dart';
 import 'package:templar_wallet/bridge/mock_wallet_bridge.dart';
 import 'package:templar_wallet/features/create_wallet/models/new_wallet_draft.dart';
@@ -42,6 +43,7 @@ import 'package:templar_wallet/main.dart';
 import 'package:templar_wallet/services/fee_bump_store.dart';
 import 'package:templar_wallet/services/issued_asset_store.dart';
 import 'package:templar_wallet/services/price_service.dart';
+import 'package:templar_wallet/shared/widgets/live_edge.dart';
 import 'package:templar_wallet/shared/widgets/wallet_plate.dart';
 import 'package:templar_wallet/theme/app_layout.dart';
 import 'package:templar_wallet/theme/app_typography.dart';
@@ -361,26 +363,55 @@ void main() {
       }
     }
 
-    if (_want('entry')) {
+    if (_want('entry') || _want('sync')) {
       // Entering a wallet: its plate draws the circle the entry screen closed
       // on it, and the accent settles from the entry screen's crimson into
-      // the wallet's colour (the multisig wears blue).
-      await _go(tester, AppRoutes.walletPicker, ms: 1500);
-      await tester.tap(find.text('Treasury 2-of-3').first, warnIfMissed: false);
-      // Until the plate's stroke is a quarter of the way round.
-      for (var i = 0; i < 400; i++) {
-        await tester.pump(const Duration(milliseconds: 10));
-        final plates = find.byType(WalletPlate);
-        final drawn = plates.evaluate().isEmpty
-            ? null
-            : tester.widget<WalletPlate>(plates.first).drawn;
-        if (drawn != null && drawn.value >= 0.22) break;
+      // the wallet's colour (the multisig wears blue). Then the sync's mark:
+      // a stroke running round it, closing once the sync went through.
+      if (_want('entry')) {
+        await _go(tester, AppRoutes.walletPicker, ms: 1500);
+        await tester.tap(
+          find.text('Treasury 2-of-3').first,
+          warnIfMissed: false,
+        );
+        // Until the plate's stroke is a quarter of the way round.
+        for (var i = 0; i < 400; i++) {
+          await tester.pump(const Duration(milliseconds: 10));
+          final plates = find.byType(WalletPlate);
+          final drawn = plates.evaluate().isEmpty
+              ? null
+              : tester.widget<WalletPlate>(plates.first).drawn;
+          if (drawn != null && drawn.value >= 0.22) break;
+        }
+        await _shot(tester, 'entry-drawing', settle: 0);
+        await _shot(tester, 'entry', settle: 1500);
       }
-      await _shot(tester, 'entry-drawing', settle: 0);
-      await _shot(tester, 'entry', settle: 1500);
-      // Back on the wallet the rest of the tour is about.
-      await _go(tester, AppRoutes.walletPicker, ms: 1500);
-      await _tapText(tester, 'Primary', ms: 2500);
+      if (_want('sync')) {
+        // The tour draws live edges still; a shell opened after this is
+        // drawn moving. Its own first sync ends first, then one more.
+        LiveEdge.debugStill = false;
+        await _go(tester, AppRoutes.walletPicker, ms: 1500);
+        await _tapText(tester, 'Primary', ms: 2500);
+        await _wait(tester, 3000);
+        final synced = syncActiveWallet(appState, walletBridge);
+        await _wait(tester, 700);
+        await _shot(tester, 'sync-running', settle: 0);
+        for (var i = 0; i < 400; i++) {
+          if (appState.syncState != SyncState.syncing) break;
+          await tester.pump(const Duration(milliseconds: 10));
+        }
+        // A sixth of the way into the close: the green stroke part round.
+        await tester.pump(const Duration(milliseconds: 60));
+        await _shot(tester, 'sync-closing', settle: 0);
+        await _shot(tester, 'sync-done', settle: 1500);
+        await synced;
+        LiveEdge.debugStill = true;
+      }
+      if (!_want('sync')) {
+        // Back on the wallet the rest of the tour is about.
+        await _go(tester, AppRoutes.walletPicker, ms: 1500);
+        await _tapText(tester, 'Primary', ms: 2500);
+      }
     }
 
     if (_want('dashboard')) {

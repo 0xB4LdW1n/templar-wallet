@@ -98,7 +98,8 @@ read it as `AppScheme.accent`, with `onAccent` for ink on top of it).
 - **It is also the colour of small glyphs** (`AppScheme.accentGlyph`): the
   icon of a secondary or ghost button, the icon of the current destination
   (sidebar row, Settings section, phone tab), an icon control under the
-  pointer, a spinner, the arrow of a section's link. A glyph, never its
+  pointer, a spinner, the stroke running round a sync's mark, the arrow
+  of a section's link. A glyph, never its
   label: the words beside it stay ink. `accentGlyph` is the accent itself
   where it stands 3:1 clear of the raised surface and is otherwise lifted
   (dark) or deepened (light) just far enough to — still the wallet's own
@@ -123,9 +124,10 @@ read it as `AppScheme.accent`, with `onAccent` for ink on top of it).
   control also carries a verb and, where there is room, an icon.
 - `success` and `warning` carry meaning only, as a 6 px dot or as the ink of
   a short status. Never a filled pill, never a tinted panel. `success` is
-  also the check a copy turns into, a step that landed, and the live edge
+  also the check a copy turns into, a step that landed, the live edge
   closed once a signature or a broadcast landed (while it runs, the edge is
-  the accent); `pending` — orange, apart from the
+  the accent), and the circle a sync's mark closes when the sync went
+  through; `pending` — orange, apart from the
   warning's amber — is a wait: the dot of a pending status and the
   breathing edge of its row (see "Motion").
 - Chains own a hue for identification only — Bitcoin orange, Liquid teal —
@@ -613,6 +615,14 @@ seals counts them again.
   `success`, once, and stays — the signed transaction's dialog, the "Sent"
   receipt, the payment received on a payjoin link. Green only once it
   landed.
+- **The sync's mark** (`SyncMark`, the sidebar's foot and the phone's
+  header) is the live edge at the size of a dot. While a sync runs a
+  stroke runs round a faint circle in the accent's glyph, for as long as
+  it lasts. When it went through, the stroke draws the circle shut in
+  `success` (`LiveEdge.close`) and the circle draws in to the green dot
+  that stands after it (`standard`). A partial or failed sync does not
+  close: the circle fades and its own dot — warning, danger — stands with
+  its word, as before.
 - **The wallet ring** (`WalletRing`, the entry screen) moves three ways,
   each for a fact. *It changes shape* when the cursor moves to another
   wallet: its arcs settle from one policy to the next (`emphasized`) while

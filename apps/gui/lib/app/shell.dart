@@ -19,6 +19,7 @@ import '../shared/widgets/app_logo.dart';
 import '../shared/widgets/hybrid_kit.dart' show CurrentMark;
 import '../shared/widgets/mobile_tab_bar.dart';
 import '../shared/widgets/segmented_switch.dart';
+import '../shared/widgets/sync_mark.dart';
 import '../shared/widgets/wallet_plate.dart';
 import '../features/wallet_picker/wallet_flags.dart';
 import '../features/vault/lock_action.dart';
@@ -770,7 +771,7 @@ class _BackButton extends StatelessWidget {
   }
 }
 
-/// Sync state: a dot and a short word. Tap to sync. Runs the first sync on
+/// Sync state: its mark ([SyncMark]) and a short word. Tap to sync. Runs the first sync on
 /// mount when auto-sync is on, exactly as the desktop footer.
 ///
 /// The mark itself is small; its hit box is the full 48-dp header row, so the
@@ -828,7 +829,7 @@ class _SyncPillState extends State<_SyncPill> {
                     mainAxisSize: MainAxisSize.min,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      _SyncDot(color: dotColor, syncing: isSyncing),
+                      SyncMark(state: syncState, color: dotColor),
                       const SizedBox(width: AppSpacing.sm),
                       Text(
                         label,
@@ -848,12 +849,11 @@ class _SyncPillState extends State<_SyncPill> {
   }
 }
 
-/// The sync state's mark: a 6 px dot in the state's colour, or a small
-/// spinner while a sync is running (the one thing here that is live).
-class _SyncDot extends StatelessWidget {
-  const _SyncDot({required this.color, required this.syncing});
+/// The dot of a wait (a payjoin under way, beside Send or Receive): 6 px in
+/// `pending`, in the 12 px slot the sync state's mark takes.
+class _WaitDot extends StatelessWidget {
+  const _WaitDot({required this.color});
   final Color color;
-  final bool syncing;
 
   @override
   Widget build(BuildContext context) {
@@ -861,13 +861,11 @@ class _SyncDot extends StatelessWidget {
       width: AppSpacing.md,
       height: AppSpacing.md,
       child: Center(
-        child: syncing
-            ? CircularProgressIndicator(strokeWidth: 1.5, color: color)
-            : Container(
-                width: 6,
-                height: 6,
-                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-              ),
+        child: Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
       ),
     );
   }
@@ -1360,9 +1358,7 @@ class _SidebarItemState extends State<_SidebarItem> {
     void go() => context.go(widget.route);
     final waiting = widget.waiting;
     // The status dot of a wait, as a sync or a pending row wears it.
-    final dot = waiting == null
-        ? null
-        : _SyncDot(color: s.pending, syncing: false);
+    final dot = waiting == null ? null : _WaitDot(color: s.pending);
     final label = waiting == null ? widget.label : '${widget.label} · $waiting';
 
     final row = Padding(
@@ -1672,7 +1668,7 @@ class _SidebarFooterState extends State<_SidebarFooter> {
                     width: 32,
                     height: 32,
                     child: Center(
-                      child: _SyncDot(color: dotColor, syncing: isSyncing),
+                      child: SyncMark(state: syncState, color: dotColor),
                     ),
                   ),
                 ),
@@ -1698,7 +1694,7 @@ class _SidebarFooterState extends State<_SidebarFooter> {
           ),
           child: Row(
             children: [
-              _SyncDot(color: dotColor, syncing: isSyncing),
+              SyncMark(state: syncState, color: dotColor),
               const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Text(

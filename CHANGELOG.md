@@ -105,6 +105,11 @@ any release may change anything.
   entry screen just closed. The accent settles from the one before into
   the wallet's colour instead of changing at a stroke. Not on a page
   change, not on a sync; skipped with motion reduced.
+- **The sync's mark.** In place of the spinner, a stroke runs round the
+  sync state's mark (sidebar foot, phone header) while a sync runs, in the
+  wallet's colour; when the sync went through it closes the circle in
+  green and settles into the green dot. A partial or failed sync does not
+  close: it ends on its warning or error dot, as before.
 
 ### Test servers
 
