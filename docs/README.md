@@ -61,4 +61,4 @@ and CI (Ubuntu) skips them: `flutter test --tags golden` on a Mac.
 | [0003](decisions/0003-android-abis.md) | Android ABIs: arm64-v8a and x86_64 only |
 | [0004](decisions/0004-android-data-protection.md) | Android: no app backup, secure screens for secrets |
 | [0005](decisions/0005-mobile-shell.md) | One mobile shell; phone layouts never change the desktop |
-| [0006](decisions/0006-biometric-unlock.md) | Biometric unlock opens the vault; it does not confirm on Android |
+| [0006](decisions/0006-biometric-unlock.md) | Biometric unlock opens the vault and, on Android and macOS, confirms |

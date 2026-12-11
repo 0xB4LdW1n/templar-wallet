@@ -253,6 +253,17 @@ any release may change anything.
   needs a zero-value input untested on the device); every proof route says
   so and the site falls back to a signing request.
 
+### Security
+
+- **Sign with the fingerprint on Android.** With fingerprint unlock on,
+  every password confirmation on Android — signing, sharing wallet data,
+  revealing the seed or a private key — offers the fingerprint too, as
+  Touch ID already did on the Mac. The prompt asks for an explicit confirm
+  on a face sensor; the sealed key keeps its class-3 check on every use and
+  is proven by the engine (`verify_vault_key`). It is on once fingerprint
+  unlock is on; Settings › "Also confirm with fingerprint" turns it off. The
+  password always works too (decision 0006, amended).
+
 ## [0.1.0] — 2026-09-24
 
 The first public release. Testnet only: Bitcoin testnet and Liquid testnet,
