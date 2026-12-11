@@ -44,6 +44,7 @@ import 'package:templar_wallet/main.dart';
 import 'package:templar_wallet/services/fee_bump_store.dart';
 import 'package:templar_wallet/services/issued_asset_store.dart';
 import 'package:templar_wallet/services/price_service.dart';
+import 'package:templar_wallet/shared/widgets/app_password_gate.dart';
 import 'package:templar_wallet/shared/widgets/live_edge.dart';
 import 'package:templar_wallet/shared/widgets/wallet_plate.dart';
 import 'package:templar_wallet/theme/app_layout.dart';
@@ -563,6 +564,41 @@ void main() {
         } else {
           await _tapText(tester, 'Cancel', ms: 600);
         }
+      }
+    }
+
+    if (_want('gate')) {
+      // The password gate names the wallet it confirms for: the circle of
+      // its colour round the glyph of its kind, its name, how its keys are
+      // held and its fingerprint. Primary (one key), its recovery phrase's
+      // gate, then the 2-of-3 multisig; then back to Primary.
+      Future<void> gate(String name) async {
+        final context = tester.element(find.byType(Scaffold).first);
+        unawaited(
+          showSpendPasswordGate(
+            context,
+            message:
+                'Templar is about to sign this transaction with the key '
+                'stored on this ${_phone ? 'device' : 'computer'}.',
+          ),
+        );
+        await _shot(tester, name, settle: 900);
+        await _tapText(tester, 'Cancel', ms: 600, last: true);
+      }
+
+      await _go(tester, AppRoutes.dashboard, ms: 1200);
+      await gate('gate-single');
+      await _go(tester, AppRoutes.settingsSecurity, ms: 1600);
+      if (await _reveal(tester, 'Shows the words') &&
+          await _tapText(tester, 'Shows the words', ms: 900)) {
+        await _shot(tester, 'gate-seed');
+        await _tapText(tester, 'Cancel', ms: 600, last: true);
+      }
+      await _go(tester, AppRoutes.walletPicker, ms: 1200);
+      if (await _tapText(tester, 'Treasury 2-of-3', ms: 2500)) {
+        await gate('gate-multisig');
+        await _go(tester, AppRoutes.walletPicker, ms: 1200);
+        await _tapText(tester, 'Primary', ms: 2500);
       }
     }
 
