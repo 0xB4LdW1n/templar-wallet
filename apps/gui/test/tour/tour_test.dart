@@ -320,10 +320,39 @@ void main() {
       await _shot(tester, 'welcome');
       await _go(tester, AppRoutes.walletPicker, ms: 1500);
     }
-    if (_want('picker')) await _shot(tester, 'picker');
+    if (_want('picker')) {
+      await _shot(tester, 'picker');
+      if (!_phone) {
+        // The ring follows the cursor: a multisig, then a wallet that only
+        // watches, then back to the first row.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await _shot(tester, 'picker-multisig');
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await _shot(tester, 'picker-watch-only');
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await _wait(tester);
+      }
+    }
 
-    // "Primary" is the mock wallet with Bitcoin and Liquid.
-    await _tapText(tester, 'Primary', ms: 2500);
+    // "Primary" is the mock wallet with Bitcoin and Liquid: the cursor is on
+    // it, so on a desktop Open opens it; on a phone its row does.
+    if (_phone) {
+      await _tapText(tester, 'Primary', ms: 2500);
+    } else {
+      if (_want('picker')) {
+        // The ring half-way closed on the wallet being opened.
+        await tester.tap(find.text('Open'), warnIfMissed: false);
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 40));
+          if (find.text('Open').evaluate().isEmpty) break;
+        }
+        await _shot(tester, 'picker-opening', settle: 0);
+        await _wait(tester, 2500);
+      } else {
+        await _tapText(tester, 'Open', ms: 2500);
+      }
+    }
 
     if (_want('dashboard')) {
       await _shot(tester, 'dashboard', settle: 1500);

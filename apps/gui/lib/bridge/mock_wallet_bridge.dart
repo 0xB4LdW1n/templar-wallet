@@ -74,6 +74,10 @@ class MockWalletBridge implements WalletBridge {
     return 'mock-wallet-${DateTime.now().millisecondsSinceEpoch}';
   }
 
+  /// Wallets listed after the three every mock has (tests: a register
+  /// longer than its card). A test that fills it empties it again.
+  final List<WalletSummary> extraWallets = [];
+
   @override
   Future<List<WalletSummary>> listWallets() async {
     await Future.delayed(const Duration(milliseconds: 400));
@@ -112,6 +116,7 @@ class MockWalletBridge implements WalletBridge {
         isWatchOnly: true,
         masterFingerprint: 'a1b2c3d4',
       ),
+      ...extraWallets,
     ];
   }
 

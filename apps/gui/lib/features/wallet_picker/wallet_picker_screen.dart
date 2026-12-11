@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,7 +14,7 @@ import '../../shared/widgets/asset_logo.dart';
 import '../../shared/widgets/app_logo.dart';
 import '../../shared/widgets/buttons.dart';
 import '../../shared/widgets/app_dialog.dart';
-import '../../shared/widgets/wallet_plate.dart';
+import '../../shared/widgets/wallet_ring.dart';
 import '../hardware/ledger_connect_dialog.dart';
 import '../send/models/payjoin.dart';
 import '../vault/lock_action.dart';
@@ -26,12 +27,20 @@ import 'entry_controls.dart';
 import 'models/wallet_summary.dart';
 import 'wallet_flags.dart';
 
-// "Wallets": the app's entry once at least one wallet exists. A top bar with
-// the product mark, a title with the two ways to add a wallet, and the
-// wallets as a register (design.md, "The moments"): one card, one row per
-// wallet — a spine in the wallet's own colour (the accent the app wears once
-// that wallet is open), the glyph of its kind, its name over how its keys
-// are held, its chains and its fingerprint in columns that line up.
+// The app's entry once at least one wallet exists (design.md, "The
+// moments"): a top bar with the product mark and, on a desktop, one card in
+// two halves — the ring of the wallet under the cursor, and the register of
+// the wallets.
+//
+// The ring says how that wallet's keys are held, in the wallet's own colour
+// (the accent the app wears once it is open): one arc a key, the arcs a
+// spend needs lit, a dashed ring for a wallet that only watches. Under it
+// the wallet's name, its chains, its fingerprint, when it was last opened,
+// and the screen's one filled control, Open, in the same colour. The
+// register beside it is one row a wallet: a circle of the wallet's colour
+// round the glyph of its kind, its name over how its keys are held, and the
+// digit that opens it. The two ways to add a wallet are quiet buttons at
+// the register's foot.
 //
 // The screen exists to get back into a wallet, and almost always the same
 // one. So the cursor starts on the wallet opened last and Enter opens it;
@@ -39,9 +48,13 @@ import 'wallet_flags.dart';
 // outright. The rows keep the order of their kinds, so a digit means the
 // same wallet every day.
 //
-// The block sits in the upper middle of the window rather than stranded at
-// its top; a long list scrolls as usual. New wallet is the screen's one
-// accent control.
+// Opening is the screen's one moment: a stroke runs round the ring while
+// the wallet is made ready, the ring closes once, and the wallet's first
+// page comes in already wearing its colour.
+//
+// A phone has no room for the two halves: it keeps the title, the two
+// buttons and the wallets as rows, each with the same circle round its
+// glyph, which runs and closes when the row is opened.
 
 /// Widest the page's column grows before it stops and centres.
 const double _columnMax = 960;
@@ -74,12 +87,40 @@ int _kindRank(WalletSummary w) {
 class WalletPickerScreen extends StatefulWidget {
   const WalletPickerScreen({super.key});
 
+  /// The ring's half of the desktop's card: the wallet under the cursor.
+  static const detailKey = Key('wallet-detail');
+
+  /// The register's half: one row a wallet.
+  static const registerKey = Key('wallet-register');
+
   @override
   State<WalletPickerScreen> createState() => _WalletPickerScreenState();
 }
 
-class _WalletPickerScreenState extends State<WalletPickerScreen> {
+class _WalletPickerScreenState extends State<WalletPickerScreen>
+    with TickerProviderStateMixin {
   final _bridge = walletBridge;
+
+  /// The wallets come in once, one after the other, when the list is read.
+  late final AnimationController _arrive = AnimationController(
+    vsync: this,
+    duration: _arrival,
+  );
+
+  /// The ring closing on the wallet being opened: the page is left when it
+  /// has closed.
+  late final AnimationController _ceremony = AnimationController(
+    vsync: this,
+    duration: WalletRing.close,
+  );
+
+  /// An opening is under way, its dialogs included: a second Enter does not
+  /// start another.
+  bool _busy = false;
+
+  /// The wallet being opened, from the moment nothing can stop it (password
+  /// given, device chosen) until the page is left.
+  String? _openingId;
   final _searchController = TextEditingController();
   List<WalletSummary> _wallets = [];
 
@@ -93,6 +134,11 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
   /// The row the keyboard is on, as an index into [_filtered]. It starts on
   /// the wallet opened last.
   int _cursor = 0;
+
+  /// The cursor was last moved by the keyboard, not the pointer: only then
+  /// does a long register scroll to keep it in view. (A register that
+  /// scrolled under a resting pointer would move the cursor again, and run.)
+  bool _cursorByKeys = true;
 
   /// Storage is open — the header offers to lock it. Never guessed: no
   /// status, no button.
@@ -160,6 +206,11 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
       _error = null;
       _cursor = _lastOpenedIndex();
     });
+    if (AppMotion.reduced(context)) {
+      _arrive.value = 1;
+    } else {
+      _arrive.forward(from: 0);
+    }
   }
 
   /// Where the wallet opened most recently sits in [_filtered]; the first
@@ -180,8 +231,11 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
 
   void _moveCursor(int by) {
     final n = _filtered.length;
-    if (n == 0) return;
-    setState(() => _cursor = (_cursor + by).clamp(0, n - 1));
+    if (n == 0 || _openingId != null) return;
+    setState(() {
+      _cursor = (_cursor + by).clamp(0, n - 1);
+      _cursorByKeys = true;
+    });
   }
 
   void _openCursor() {
@@ -206,6 +260,8 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
 
   @override
   void dispose() {
+    _arrive.dispose();
+    _ceremony.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -237,23 +293,47 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
     } else if (_filtered.isEmpty) {
       body = _NoMatches(query: _query);
     } else {
-      body = _WalletRegister(
-        wallets: _filtered,
-        customs: _customs,
-        cursor: _cursor.clamp(0, _filtered.length - 1),
-        numbered: numbered,
-        onCursor: (i) {
-          if (i != _cursor) setState(() => _cursor = i);
-        },
-        onOpen: _openWallet,
-      );
+      final shown = _filtered;
+      final cursor = _cursor.clamp(0, shown.length - 1);
+      // The pointer moves the cursor, until a wallet is on its way open.
+      void onCursor(int i) {
+        if (i == _cursor || _openingId != null) return;
+        setState(() {
+          _cursor = i;
+          _cursorByKeys = false;
+        });
+      }
+
+      body = phone
+          ? _PhoneRegister(
+              wallets: shown,
+              customs: _customs,
+              openingId: _openingId,
+              ceremony: _ceremony,
+              arrive: _arrive,
+              onOpen: _openWallet,
+            )
+          : _WalletBoard(
+              wallets: shown,
+              customs: _customs,
+              cursor: cursor,
+              follow: _cursorByKeys,
+              numbered: numbered,
+              openingId: _openingId,
+              ceremony: _ceremony,
+              arrive: _arrive,
+              onCursor: onCursor,
+              onOpen: _openWallet,
+            );
     }
 
     // The arrows move the cursor and Enter opens the row it is on. 1–9 open
     // the row that carries the number — only while there is no search field
     // on the page: a digit typed there is part of a name.
     final shown = _filtered;
-    final ready = !_loading && _error == null && shown.isNotEmpty;
+    final listed = !_loading && _error == null && shown.isNotEmpty;
+    // While a wallet is on its way open the keys are spoken for.
+    final ready = listed && _openingId == null;
     final shortcuts = <ShortcutActivator, VoidCallback>{
       if (ready && !phone) ...{
         const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
@@ -267,6 +347,19 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
         for (var i = 0; i < shown.length && i < _digitKeys.length; i++)
           SingleActivator(_digitKeys[i]): () => _openWallet(shown[i]),
     };
+
+    final search = TextField(
+      controller: _searchController,
+      decoration: const InputDecoration(
+        hintText: 'Search',
+        prefixIcon: Icon(Icons.search_outlined, size: AppSpacing.icon),
+      ),
+      onChanged: (v) => setState(() {
+        _query = v;
+        _cursor = 0;
+      }),
+      onSubmitted: (_) => _openCursor(),
+    );
 
     return Scaffold(
       backgroundColor: s.canvas,
@@ -292,9 +385,9 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
                         phone ? AppSpacing.lg : AppSpacing.xl,
                       ),
                       // Intrinsic height lets the two spacers share whatever
-                      // the window has left: the block rides in the upper
+                      // the window has left: the card rides in the upper
                       // middle on a tall window and the page simply scrolls
-                      // once the rows outgrow it.
+                      // on a short one.
                       child: IntrinsicHeight(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -305,42 +398,30 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
                               // it.
                               onLock: _vaultUnlocked && !phone ? _lock : null,
                             ),
-                            if (phone)
-                              const SizedBox(height: AppSpacing.xl)
-                            else ...[
+                            if (phone) ...[
+                              const SizedBox(height: AppSpacing.xl),
+                              _PhoneHeader(
+                                count: _loading ? null : _wallets.length,
+                              ),
+                              if (showSearch) ...[
+                                const SizedBox(height: AppSpacing.xl),
+                                search,
+                              ],
+                              const SizedBox(height: AppSpacing.lg),
+                              body,
+                              const SizedBox(height: AppSpacing.xl),
+                            ] else ...[
                               const SizedBox(height: AppSpacing.xxl),
                               const Spacer(flex: 2),
-                            ],
-                            _Header(count: _loading ? null : _wallets.length),
-                            if (showSearch) ...[
-                              const SizedBox(height: AppSpacing.xl),
-                              TextField(
-                                controller: _searchController,
-                                decoration: const InputDecoration(
-                                  hintText: 'Search',
-                                  prefixIcon: Icon(
-                                    Icons.search_outlined,
-                                    size: AppSpacing.icon,
-                                  ),
-                                ),
-                                onChanged: (v) => setState(() {
-                                  _query = v;
-                                  _cursor = 0;
-                                }),
-                                onSubmitted: (_) => _openCursor(),
-                              ),
-                            ],
-                            SizedBox(
-                              height: phone ? AppSpacing.lg : AppSpacing.xxl,
-                            ),
-                            body,
-                            if (phone)
-                              const SizedBox(height: AppSpacing.xl)
-                            else ...[
+                              if (showSearch) ...[
+                                search,
+                                const SizedBox(height: AppSpacing.lg),
+                              ],
+                              body,
                               const SizedBox(height: AppSpacing.xxl),
                               const Spacer(flex: 5),
                             ],
-                            _Footer(keys: ready && !phone, digits: numbered),
+                            _Footer(keys: listed && !phone, digits: numbered),
                           ],
                         ),
                       ),
@@ -355,15 +436,34 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
     );
   }
 
+  /// Opens [wallet], one opening at a time: a second Enter while the ring
+  /// is closing must not enter the wallet twice.
   Future<void> _openWallet(WalletSummary wallet) async {
+    if (_busy) return;
+    _busy = true;
+    var entered = false;
+    try {
+      entered = await _enter(wallet);
+    } finally {
+      _busy = false;
+      // Backed out of, or the page was not left: the ring goes back to rest.
+      if (!entered && mounted && _openingId != null) {
+        _ceremony.value = 0;
+        setState(() => _openingId = null);
+      }
+    }
+  }
+
+  /// The opening itself. True once the page has been left for the wallet.
+  Future<bool> _enter(WalletSummary wallet) async {
     // Read again rather than trust the list: the password gate must be the
     // one on disk now.
     final custom = await WalletCustomizationStore.instance.load(wallet.id);
-    if (!mounted) return;
+    if (!mounted) return false;
 
     if (custom.passwordHash != null) {
       final ok = await _showPasswordPrompt(custom.passwordHash!);
-      if (!ok || !mounted) return;
+      if (!ok || !mounted) return false;
     }
 
     final displayName = custom.nameOverride ?? wallet.name;
@@ -383,10 +483,10 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
         context,
         walletName: displayName,
       );
-      if (!mounted) return;
+      if (!mounted) return false;
       switch (choice) {
         case HwOpenChoice.cancelled:
-          return;
+          return false;
         case HwOpenChoice.watchOnly:
           hwWatchOnly = true;
         case HwOpenChoice.connect:
@@ -394,10 +494,10 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
             context,
             expectedFingerprint: fingerprintFromTypeLabel(wallet.typeLabel),
           );
-          if (!mounted) return;
+          if (!mounted) return false;
           switch (result) {
             case LedgerConnectResult.cancelled:
-              return;
+              return false;
             case LedgerConnectResult.watchOnly:
               hwWatchOnly = true;
             case LedgerConnectResult.connected:
@@ -405,6 +505,14 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
           }
       }
     }
+    // From here the wallet opens, and its ring says so: the cursor is on
+    // it and a stroke runs round the ring while the wallet is made ready.
+    final at = _filtered.indexWhere((w) => w.id == wallet.id);
+    _ceremony.value = 0;
+    setState(() {
+      _openingId = wallet.id;
+      if (at >= 0) _cursor = at;
+    });
     context.read<AppState>().setActiveWallet(
       wallet.id,
       name: displayName,
@@ -421,16 +529,26 @@ class _WalletPickerScreenState extends State<WalletPickerScreen> {
     // GlobalObjectKey: "Multiple widgets used the same GlobalKey". So a tap
     // that lands mid-transition waits for it to end.
     await _untilRouteSettled();
-    if (!mounted) return;
+    if (!mounted) return false;
     // A payjoin left under way — the app closed mid-wait, or a second
     // signature still to make — is where the wallet opens: on it.
     final payjoin = await _openPayjoin(wallet.id);
-    if (!mounted) return;
+    if (!mounted) return false;
+    // The wallet is ready: the ring closes, once, and then the page is
+    // left. Under reduced motion it is closed at once.
+    _ceremony.duration = AppMotion.of(context, WalletRing.close);
+    try {
+      await _ceremony.forward(from: 0).orCancel;
+    } on TickerCanceled {
+      return false;
+    }
+    if (!mounted) return false;
     context.go(
       payjoin == null
           ? AppRoutes.dashboard
           : '${AppRoutes.send}?payjoin=$payjoin',
     );
+    return true;
   }
 
   /// The newest payjoin of [walletId] still under way that the wallet opens
@@ -533,25 +651,21 @@ class _TopBar extends StatelessWidget {
   }
 }
 
-/// "Wallets", how many there are, and the two ways to add one — a pair of
-/// equal buttons. On a phone they go under the title as two halves.
-class _Header extends StatelessWidget {
-  const _Header({required this.count});
+/// A phone's head: "Wallets", how many there are, and the two ways to add
+/// one as two halves under the title. (A desktop has no title — the card is
+/// the page — and keeps the two at the register's foot.)
+class _PhoneHeader extends StatelessWidget {
+  const _PhoneHeader({required this.count});
 
   /// Null while the list is loading: no number is printed before it is known.
   final int? count;
 
-  /// One width for the pair, so Restore and New wallet are the same size.
-  static const double _pairWidth = 176;
-
   @override
   Widget build(BuildContext context) {
     final s = AppScheme.of(context);
-    final phone = AppLayout.isPhone(context);
     final n = count;
-    final title = Column(
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
       children: [
         Text(
           'Wallets',
@@ -566,45 +680,30 @@ class _Header extends StatelessWidget {
             ).copyWith(color: s.inkSecondary),
           ),
         ],
-      ],
-    );
-    final restore = SecondaryButton(
-      label: 'Restore',
-      icon: Icons.settings_backup_restore_outlined,
-      isFullWidth: true,
-      large: true,
-      onPressed: () => context.go(AppRoutes.importWallet),
-    );
-    final create = PrimaryButton(
-      label: 'New wallet',
-      icon: Icons.add,
-      isFullWidth: true,
-      large: true,
-      onPressed: () => context.go(AppRoutes.walletType),
-    );
-    if (phone) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          title,
-          const SizedBox(height: AppSpacing.lg),
-          Row(
-            children: [
-              Expanded(child: restore),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(child: create),
-            ],
-          ),
-        ],
-      );
-    }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Expanded(child: title),
-        SizedBox(width: _pairWidth, child: restore),
-        const SizedBox(width: AppSpacing.md),
-        SizedBox(width: _pairWidth, child: create),
+        const SizedBox(height: AppSpacing.lg),
+        Row(
+          children: [
+            Expanded(
+              child: SecondaryButton(
+                label: 'Restore',
+                icon: Icons.settings_backup_restore_outlined,
+                isFullWidth: true,
+                large: true,
+                onPressed: () => context.go(AppRoutes.importWallet),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.md),
+            Expanded(
+              child: PrimaryButton(
+                label: 'New wallet',
+                icon: Icons.add,
+                isFullWidth: true,
+                large: true,
+                onPressed: () => context.go(AppRoutes.walletType),
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -722,27 +821,115 @@ class _LoadError extends StatelessWidget {
   }
 }
 
-// ── The register ──────────────────────────────────────────────────────────────
+// ── The card: the ring and the register ──────────────────────────────────────
 
-/// A row's height on desktop: a 48 px mark and two lines, with air.
-const double _rowHeight = 84;
+/// The card's height on a desktop. The ring's half needs it, and it is six
+/// rows of the register over its foot; past six the register scrolls inside
+/// the card (and the page has a search field).
+const double _boardHeight = 456;
 
-/// The spine: the wallet's own colour down the row's leading edge.
-const double _spine = 4;
+/// The ring's half of the card.
+const double _detailWidth = 320;
 
-/// Where a row's text starts, past the spine, the inset and the mark — the
-/// hairlines between rows start here too.
-const double _rowTextInset =
-    _spine + AppSpacing.cardPadding + AppSpacing.xxxl + AppSpacing.lg;
+/// A row of the register on a desktop.
+const double _rowHeight = 64;
 
-/// The wallets as one register: a card of rows, each a wallet, with the
-/// cursor on the one opened last (design.md, "The moments").
-class _WalletRegister extends StatelessWidget {
-  const _WalletRegister({
+/// How long the wallets take to come in, the last of them included.
+const Duration _arrival = Duration(milliseconds: 600);
+
+/// The colour a wallet was given in Settings, or the brand's: either way
+/// the accent the app wears once that wallet is open.
+Color _colourOf(WalletCustomization? custom) => custom?.accentColor != null
+    ? Color(custom!.accentColor!)
+    : AppColors.accentDefault;
+
+/// The wallet opened most recently, if any was: it says so.
+String? _lastOpenedId(
+  List<WalletSummary> wallets,
+  Map<String, WalletCustomization> customs,
+) {
+  String? lastId;
+  var lastAt = 0;
+  for (final w in wallets) {
+    final at = customs[w.id]?.lastOpenedAt ?? 0;
+    if (at > lastAt) {
+      lastAt = at;
+      lastId = w.id;
+    }
+  }
+  return lastId;
+}
+
+/// One thing coming in with the list: it fades and rises a few pixels,
+/// [order] steps after the first. All of them ride the screen's one arrival
+/// animation, so none keeps a timer of its own.
+class _Arrive extends StatelessWidget {
+  const _Arrive({
+    required this.animation,
+    required this.order,
+    required this.child,
+  });
+
+  final Animation<double> animation;
+  final int order;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final start = math.min(order * 0.08, 0.4);
+    final curve = Interval(start, start + 0.6, curve: AppMotion.settle);
+    return AnimatedBuilder(
+      animation: animation,
+      child: child,
+      builder: (context, child) {
+        final t = curve.transform(animation.value);
+        return Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset(0, (1 - t) * AppSpacing.sm),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// What changes with the wallet under the cursor: the old words fade out,
+/// then the new ones fade in — never one over the other.
+class _Swap extends StatelessWidget {
+  const _Swap({required this.id, required this.child});
+
+  /// The wallet the words belong to.
+  final String id;
+  final Widget child;
+
+  /// The second half of the switch: the first is the other side's.
+  static const Curve _half = Interval(0.5, 1, curve: Curves.easeOut);
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSwitcher(
+      duration: AppMotion.of(context, AppMotion.standard),
+      switchInCurve: _half,
+      switchOutCurve: _half,
+      child: KeyedSubtree(key: ValueKey(id), child: child),
+    );
+  }
+}
+
+/// The desktop's card (design.md, "The moments"): the ring of the wallet
+/// under the cursor in one half, the register of the wallets in the other.
+class _WalletBoard extends StatelessWidget {
+  const _WalletBoard({
     required this.wallets,
     required this.customs,
     required this.cursor,
+    required this.follow,
     required this.numbered,
+    required this.openingId,
+    required this.ceremony,
+    required this.arrive,
     required this.onCursor,
     required this.onOpen,
   });
@@ -753,11 +940,23 @@ class _WalletRegister extends StatelessWidget {
   /// colour, its lock, when it was last opened.
   final Map<String, WalletCustomization> customs;
 
-  /// The row the keyboard is on; Enter opens it.
+  /// The row the cursor is on: the ring is that wallet's, Enter opens it.
   final int cursor;
+
+  /// The keyboard moved the cursor: a long register keeps it in view.
+  final bool follow;
 
   /// The first nine rows carry the digit that opens them.
   final bool numbered;
+
+  /// The wallet on its way open, if one is.
+  final String? openingId;
+
+  /// The ring closing on it.
+  final Animation<double> ceremony;
+
+  /// The list coming in.
+  final Animation<double> arrive;
 
   /// The pointer moved onto a row: the cursor follows it.
   final ValueChanged<int> onCursor;
@@ -766,17 +965,562 @@ class _WalletRegister extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = AppScheme.of(context);
-    final phone = AppLayout.isPhone(context);
-    // The wallet opened most recently, if any was: it says so.
-    String? lastId;
-    var lastAt = 0;
-    for (final w in wallets) {
-      final at = customs[w.id]?.lastOpenedAt ?? 0;
-      if (at > lastAt) {
-        lastAt = at;
-        lastId = w.id;
-      }
+    final current = wallets[cursor];
+    return _Arrive(
+      animation: arrive,
+      order: 0,
+      child: Container(
+        height: _boardHeight,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: s.panel,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+          border: Border.all(color: s.edge),
+          boxShadow: s.panelShadow,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: _detailWidth,
+              child: _WalletDetail(
+                key: WalletPickerScreen.detailKey,
+                wallet: current,
+                custom: customs[current.id],
+                lastOpened: current.id == _lastOpenedId(wallets, customs),
+                opening: openingId == current.id,
+                ceremony: ceremony,
+                onOpen: () => onOpen(current),
+              ),
+            ),
+            SizedBox(width: 1, child: ColoredBox(color: s.edge)),
+            Expanded(
+              child: _Register(
+                key: WalletPickerScreen.registerKey,
+                wallets: wallets,
+                customs: customs,
+                cursor: cursor,
+                follow: follow,
+                numbered: numbered,
+                arrive: arrive,
+                onCursor: onCursor,
+                onOpen: onOpen,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The ring's half of the card: the wallet under the cursor. Its ring, its
+/// name over how its keys are held, its chains and its fingerprint, when it
+/// was last opened, and Open — the screen's one filled control, in the
+/// wallet's own colour.
+class _WalletDetail extends StatelessWidget {
+  const _WalletDetail({
+    super.key,
+    required this.wallet,
+    required this.custom,
+    required this.lastOpened,
+    required this.opening,
+    required this.ceremony,
+    required this.onOpen,
+  });
+
+  final WalletSummary wallet;
+  final WalletCustomization? custom;
+
+  /// The wallet opened most recently on this device.
+  final bool lastOpened;
+
+  /// This wallet is on its way open: a stroke runs round its ring, and
+  /// [ceremony] closes it.
+  final bool opening;
+  final Animation<double> ceremony;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScheme.of(context);
+    final w = wallet;
+    final colour = _colourOf(custom);
+    final ring = WalletFlags.ring(w);
+    final words = WalletFlags.ringWords(w);
+    final name = custom?.nameOverride ?? w.name;
+    final locked = custom?.passwordHash != null;
+    final fp = w.masterFingerprint;
+    final opened = custom?.lastOpenedAt;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.xl,
+        AppSpacing.xxl,
+        AppSpacing.xl,
+        AppSpacing.xl,
+      ),
+      child: Column(
+        children: [
+          Semantics(
+            label: '${words.figure}, ${words.caption}',
+            excludeSemantics: true,
+            child: WalletRing(
+              keys: ring.keys,
+              quorum: ring.quorum,
+              color: colour,
+              working: opening,
+              closing: opening ? ceremony : null,
+              child: _Swap(
+                id: w.id,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      words.figure,
+                      style: AppTypography.balanceMedium.copyWith(color: s.ink),
+                    ),
+                    Text(
+                      words.caption,
+                      style: AppTypography.caption.copyWith(
+                        color: s.inkSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.cardPadding),
+          _Swap(
+            id: w.id,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.galleryTitle.copyWith(
+                          color: s.ink,
+                        ),
+                      ),
+                    ),
+                    if (locked) ...[
+                      const SizedBox(width: AppSpacing.sm),
+                      const _LockGlyph(),
+                    ],
+                  ],
+                ),
+                Text(
+                  WalletFlags.kindLabel(w),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.caption.copyWith(color: s.inkSecondary),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _ChainLogos(wallet: w),
+                    if (fp != null && fp.isNotEmpty) ...[
+                      const SizedBox(width: AppSpacing.lg),
+                      Flexible(
+                        child: _GlyphFact(
+                          icon: Icons.fingerprint,
+                          text: fp,
+                          tooltip: 'Master key fingerprint',
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                // The line keeps its place for a wallet never opened here,
+                // so the words above it do not move from wallet to wallet.
+                Text(
+                  opened == null
+                      ? ''
+                      : '${lastOpened ? 'Last opened' : 'Opened'} '
+                            '${relativeTimeShort(DateTime.fromMillisecondsSinceEpoch(opened))}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.caption.copyWith(color: s.inkFaint),
+                ),
+              ],
+            ),
+          ),
+          const Spacer(),
+          // Open wears the colour of the wallet it opens, and settles from
+          // one wallet's to the next's with the ring.
+          TweenAnimationBuilder<Color?>(
+            tween: ColorTween(end: colour),
+            duration: AppMotion.of(context, AppMotion.emphasized),
+            curve: AppMotion.settle,
+            builder: (context, tint, _) => PrimaryButton(
+              label: 'Open',
+              isFullWidth: true,
+              large: true,
+              tint: tint ?? colour,
+              onPressed: onOpen,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A wallet that asks its own password before it opens.
+class _LockGlyph extends StatelessWidget {
+  const _LockGlyph();
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Password protected',
+      child: Icon(
+        Icons.lock_outline,
+        size: AppSpacing.iconSmall,
+        color: AppScheme.of(context).inkFaint,
+      ),
+    );
+  }
+}
+
+/// The register's half of the card: one row a wallet under a cursor that
+/// glides from row to row, and at the foot the two ways to add a wallet.
+class _Register extends StatefulWidget {
+  const _Register({
+    super.key,
+    required this.wallets,
+    required this.customs,
+    required this.cursor,
+    required this.follow,
+    required this.numbered,
+    required this.arrive,
+    required this.onCursor,
+    required this.onOpen,
+  });
+
+  final List<WalletSummary> wallets;
+  final Map<String, WalletCustomization> customs;
+  final int cursor;
+  final bool follow;
+  final bool numbered;
+  final Animation<double> arrive;
+  final ValueChanged<int> onCursor;
+  final void Function(WalletSummary) onOpen;
+
+  @override
+  State<_Register> createState() => _RegisterState();
+}
+
+class _RegisterState extends State<_Register> {
+  final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    // The wallet opened last may sit past the card's sixth row.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _reveal(jump: true);
+    });
+  }
+
+  @override
+  void didUpdateWidget(_Register old) {
+    super.didUpdateWidget(old);
+    if (old.cursor != widget.cursor && widget.follow) _reveal();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Brings the row under the cursor inside the card, when the register is
+  /// longer than it.
+  void _reveal({bool jump = false}) {
+    if (!_scroll.hasClients) return;
+    final view = _scroll.position;
+    final top = widget.cursor * _rowHeight;
+    final bottom = top + _rowHeight + AppSpacing.sm * 2;
+    final double target;
+    if (top < view.pixels) {
+      target = top;
+    } else if (bottom > view.pixels + view.viewportDimension) {
+      target = bottom - view.viewportDimension;
+    } else {
+      return;
     }
+    final to = target.clamp(0.0, view.maxScrollExtent);
+    if (jump || AppMotion.reduced(context)) {
+      _scroll.jumpTo(to);
+    } else {
+      _scroll.animateTo(to, duration: AppMotion.quick, curve: AppMotion.settle);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScheme.of(context);
+    final wallets = widget.wallets;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            controller: _scroll,
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+            child: Stack(
+              children: [
+                // The cursor: one raised surface that glides from row to
+                // row (a transform, so no row moves for it).
+                Positioned(
+                  left: AppSpacing.sm,
+                  right: AppSpacing.sm,
+                  top: 2,
+                  height: _rowHeight - AppSpacing.xs,
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(end: widget.cursor.toDouble()),
+                    duration: AppMotion.of(context, AppMotion.quick),
+                    curve: AppMotion.settle,
+                    builder: (context, at, child) => Transform.translate(
+                      offset: Offset(0, at * _rowHeight),
+                      child: child,
+                    ),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: s.selected,
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.radiusMd,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Column(
+                  children: [
+                    for (var i = 0; i < wallets.length; i++)
+                      _Arrive(
+                        animation: widget.arrive,
+                        order: i + 1,
+                        child: _RegisterRow(
+                          key: ValueKey(wallets[i].id),
+                          wallet: wallets[i],
+                          custom: widget.customs[wallets[i].id],
+                          current: i == widget.cursor,
+                          shortcut: widget.numbered && i < _digitKeys.length
+                              ? i + 1
+                              : null,
+                          onHover: () => widget.onCursor(i),
+                          onTap: () => widget.onOpen(wallets[i]),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        SizedBox(height: 1, child: ColoredBox(color: s.edge)),
+        Padding(
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          child: Row(
+            children: [
+              GhostButton(
+                label: 'New wallet',
+                icon: Icons.add,
+                onPressed: () => context.go(AppRoutes.walletType),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              GhostButton(
+                label: 'Restore',
+                icon: Icons.settings_backup_restore_outlined,
+                onPressed: () => context.go(AppRoutes.importWallet),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// One wallet as a row of the desktop's register: a circle of the wallet's
+/// own colour round the glyph of its kind, its name over how its keys are
+/// held, and the key that opens it.
+///
+/// The row under the cursor stands on the cursor's raised surface and its
+/// digit's circle is firmer; the pointer moves the cursor, so there is one
+/// such row at a time and Enter always opens what is lit.
+class _RegisterRow extends StatefulWidget {
+  const _RegisterRow({
+    super.key,
+    required this.wallet,
+    required this.custom,
+    required this.current,
+    required this.onHover,
+    required this.onTap,
+    this.shortcut,
+  });
+
+  final WalletSummary wallet;
+  final WalletCustomization? custom;
+
+  /// The cursor is on this row.
+  final bool current;
+
+  /// The digit that opens this row from the keyboard, printed in a circle.
+  final int? shortcut;
+
+  final VoidCallback onHover;
+  final VoidCallback onTap;
+
+  @override
+  State<_RegisterRow> createState() => _RegisterRowState();
+}
+
+class _RegisterRowState extends State<_RegisterRow> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScheme.of(context);
+    final w = widget.wallet;
+    final custom = widget.custom;
+    final name = custom?.nameOverride ?? w.name;
+    final shortcut = widget.shortcut;
+
+    final row = SizedBox(
+      height: _rowHeight,
+      child: AnimatedContainer(
+        duration: AppMotion.of(context, AppMotion.instant),
+        curve: AppMotion.settle,
+        margin: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: 2,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+        decoration: BoxDecoration(
+          color: _down ? s.pressed : s.pressed.withValues(alpha: 0),
+          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        ),
+        child: Row(
+          children: [
+            WalletRing.mark(
+              color: _colourOf(custom),
+              child: Icon(
+                WalletFlags.kindIcon(w),
+                size: AppSpacing.navIcon,
+                color: widget.current ? s.ink : s.inkSecondary,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.lg),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.sectionTitle.copyWith(
+                            color: s.ink,
+                          ),
+                        ),
+                      ),
+                      if (custom?.passwordHash != null) ...[
+                        const SizedBox(width: AppSpacing.sm),
+                        const _LockGlyph(),
+                      ],
+                    ],
+                  ),
+                  Text(
+                    WalletFlags.kindLabel(w),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.caption.copyWith(
+                      color: s.inkSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (shortcut != null) ...[
+              const SizedBox(width: AppSpacing.md),
+              _ShortcutBadge(digit: shortcut, current: widget.current),
+            ],
+          ],
+        ),
+      ),
+    );
+
+    return Semantics(
+      button: true,
+      selected: widget.current,
+      label: [name, WalletFlags.describe(w)].join(', '),
+      excludeSemantics: true,
+      onTap: widget.onTap,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => widget.onHover(),
+        onHover: (_) {
+          if (!widget.current) widget.onHover();
+        },
+        onExit: (_) {
+          if (_down) setState(() => _down = false);
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          onTapDown: (_) => setState(() => _down = true),
+          onTapUp: (_) => setState(() => _down = false),
+          onTapCancel: () => setState(() => _down = false),
+          child: row,
+        ),
+      ),
+    );
+  }
+}
+
+// ── The phone's register ─────────────────────────────────────────────────────
+
+/// The mark that leads a phone's row.
+const double _phoneMark = 44;
+
+/// A phone's wallets: the rows of one card.
+class _PhoneRegister extends StatelessWidget {
+  const _PhoneRegister({
+    required this.wallets,
+    required this.customs,
+    required this.openingId,
+    required this.ceremony,
+    required this.arrive,
+    required this.onOpen,
+  });
+
+  final List<WalletSummary> wallets;
+  final Map<String, WalletCustomization> customs;
+  final String? openingId;
+  final Animation<double> ceremony;
+  final Animation<double> arrive;
+  final void Function(WalletSummary) onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScheme.of(context);
+    final lastId = _lastOpenedId(wallets, customs);
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
@@ -793,19 +1537,20 @@ class _WalletRegister extends StatelessWidget {
                 height: 1,
                 thickness: 1,
                 color: s.edge,
-                indent: phone
-                    ? _spine + AppSpacing.md + 44 + AppSpacing.md
-                    : _rowTextInset,
+                indent: AppSpacing.md + _phoneMark + AppSpacing.md,
               ),
-            _WalletRow(
-              key: ValueKey(wallets[i].id),
-              wallet: wallets[i],
-              custom: customs[wallets[i].id],
-              current: !phone && i == cursor,
-              lastOpened: wallets[i].id == lastId,
-              shortcut: numbered && i < _digitKeys.length ? i + 1 : null,
-              onHover: () => onCursor(i),
-              onTap: () => onOpen(wallets[i]),
+            _Arrive(
+              animation: arrive,
+              order: i,
+              child: _PhoneRow(
+                key: ValueKey(wallets[i].id),
+                wallet: wallets[i],
+                custom: customs[wallets[i].id],
+                lastOpened: wallets[i].id == lastId,
+                opening: wallets[i].id == openingId,
+                ceremony: ceremony,
+                onTap: () => onOpen(wallets[i]),
+              ),
             ),
           ],
         ],
@@ -962,235 +1707,136 @@ class _Keycap extends StatelessWidget {
   }
 }
 
-/// One wallet as a row of the register: a spine in the wallet's own colour,
-/// the glyph of its kind, its name over how its keys are held, the chains
-/// it carries, its fingerprint, and the key that opens it.
-///
-/// The row under the cursor is the raised surface and its digit's circle is
-/// firmer; the pointer moves the cursor, so there is one such row at a time
-/// and Enter always opens what is lit.
-class _WalletRow extends StatefulWidget {
-  const _WalletRow({
+/// One wallet as a row on a phone: a circle of the wallet's own colour
+/// round the glyph of its kind, its name over how its keys are held and
+/// when it was last opened, then its chains, a multisig's threshold and its
+/// fingerprint on a line of their own. The whole row is one target; opened,
+/// a stroke runs round its circle and closes it.
+class _PhoneRow extends StatefulWidget {
+  const _PhoneRow({
     super.key,
     required this.wallet,
     required this.custom,
-    required this.current,
     required this.lastOpened,
-    required this.onHover,
+    required this.opening,
+    required this.ceremony,
     required this.onTap,
-    this.shortcut,
   });
 
   final WalletSummary wallet;
   final WalletCustomization? custom;
 
-  /// The cursor is on this row.
-  final bool current;
-
   /// The wallet opened most recently on this device.
   final bool lastOpened;
 
-  /// The digit that opens this row from the keyboard, printed in a circle.
-  final int? shortcut;
-
-  final VoidCallback onHover;
+  /// This wallet is on its way open.
+  final bool opening;
+  final Animation<double> ceremony;
   final VoidCallback onTap;
 
   @override
-  State<_WalletRow> createState() => _WalletRowState();
+  State<_PhoneRow> createState() => _PhoneRowState();
 }
 
-class _WalletRowState extends State<_WalletRow> {
+class _PhoneRowState extends State<_PhoneRow> {
   bool _down = false;
 
   @override
   Widget build(BuildContext context) {
     final s = AppScheme.of(context);
-    final phone = AppLayout.isPhone(context);
     final w = widget.wallet;
     final custom = widget.custom;
     final name = custom?.nameOverride ?? w.name;
-    // The colour the wallet was given in Settings, or the brand's: either
-    // way it is the accent the app wears once this wallet is open.
-    final colour = custom?.accentColor != null
-        ? Color(custom!.accentColor!)
-        : AppColors.accentDefault;
-    final locked = custom?.passwordHash != null;
     final fp = w.masterFingerprint;
-    final hasFp = fp != null && fp.isNotEmpty;
-    final lit = widget.current || _down;
     final opened = custom?.lastOpenedAt;
 
-    final title = Row(
+    final content = Row(
       children: [
-        Flexible(
-          child: Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppTypography.galleryTitleOf(context).copyWith(color: s.ink),
+        WalletRing.mark(
+          color: _colourOf(custom),
+          size: _phoneMark,
+          working: widget.opening,
+          closing: widget.opening ? widget.ceremony : null,
+          child: Icon(
+            WalletFlags.kindIcon(w),
+            size: AppSpacing.navIcon,
+            color: s.inkSecondary,
           ),
         ),
-        if (locked) ...[
-          const SizedBox(width: AppSpacing.sm),
-          Tooltip(
-            message: 'Password protected',
-            child: Icon(
-              Icons.lock_outline,
-              size: AppSpacing.iconSmall,
-              color: s.inkFaint,
-            ),
-          ),
-        ],
-      ],
-    );
-    // How the keys are held, then when it was last opened: the two facts
-    // that tell this wallet from the one beside it.
-    final facts = Text(
-      [
-        WalletFlags.kindLabel(w),
-        if (opened != null)
-          '${widget.lastOpened ? 'Last opened' : 'Opened'} '
-              '${relativeTimeShort(DateTime.fromMillisecondsSinceEpoch(opened))}',
-      ].join(' · '),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: AppTypography.caption.copyWith(color: s.inkSecondary),
-    );
-    final chains = _ChainLogos(wallet: w);
-    final threshold = w.requiredSigs != null && w.totalSigners != null
-        ? _GlyphFact(
-            icon: Icons.key_outlined,
-            text: '${w.requiredSigs}-of-${w.totalSigners}',
-            tooltip: '${w.requiredSigs} of ${w.totalSigners} keys sign a spend',
-          )
-        : null;
-    final fingerprint = hasFp
-        ? _GlyphFact(
-            icon: Icons.fingerprint,
-            text: fp,
-            tooltip: 'Master key fingerprint',
-          )
-        : null;
-    final arrow = Icon(
-      Icons.arrow_forward_outlined,
-      size: AppSpacing.navIcon,
-      color: lit ? s.ink : s.inkFaint,
-    );
-
-    final Widget content;
-    if (phone) {
-      // Phone: the same facts on three lines, the whole row one target.
-      content = Row(
-        children: [
-          WalletPlate(icon: WalletFlags.kindIcon(w), size: 44),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                title,
-                facts,
-                const SizedBox(height: AppSpacing.sm),
-                Row(
-                  children: [
-                    chains,
-                    if (threshold != null) ...[
-                      const SizedBox(width: AppSpacing.md),
-                      threshold,
-                    ],
-                    const Spacer(),
-                    ?fingerprint,
+        const SizedBox(width: AppSpacing.md),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.galleryTitleOf(
+                        context,
+                      ).copyWith(color: s.ink),
+                    ),
+                  ),
+                  if (custom?.passwordHash != null) ...[
+                    const SizedBox(width: AppSpacing.sm),
+                    const _LockGlyph(),
                   ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          arrow,
-        ],
-      );
-    } else {
-      final shortcut = widget.shortcut;
-      content = Row(
-        children: [
-          WalletPlate(
-            icon: WalletFlags.kindIcon(w),
-            size: AppSpacing.xxxl,
-            raised: lit,
-          ),
-          const SizedBox(width: AppSpacing.lg),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [title, facts],
-            ),
-          ),
-          const SizedBox(width: AppSpacing.xl),
-          // Fixed columns: the chains, a multisig's threshold and the
-          // fingerprints of every row line up, so two wallets are compared
-          // down a column.
-          SizedBox(width: 64, child: chains),
-          SizedBox(
-            width: 96,
-            child: Align(alignment: Alignment.centerRight, child: threshold),
-          ),
-          SizedBox(
-            width: 124,
-            child: Align(alignment: Alignment.centerRight, child: fingerprint),
-          ),
-          const SizedBox(width: AppSpacing.xl),
-          SizedBox(
-            width: AppSpacing.xxl,
-            child: shortcut == null
-                ? null
-                : _ShortcutBadge(digit: shortcut, current: widget.current),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          arrow,
-        ],
-      );
-    }
-
-    final row = AnimatedContainer(
-      duration: AppMotion.of(context, AppMotion.instant),
-      curve: AppMotion.settle,
-      constraints: BoxConstraints(minHeight: phone ? 0 : _rowHeight),
-      color: _down
-          ? Color.alphaBlend(s.pressed, s.selected)
-          : widget.current
-          ? s.selected
-          : s.selected.withValues(alpha: 0),
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              width: _spine,
-              child: ColoredBox(color: colour),
-            ),
-            Expanded(
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: phone ? AppSpacing.md : AppSpacing.cardPadding,
-                  vertical: phone ? AppSpacing.lg : AppSpacing.md,
-                ),
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: content,
-                ),
+                ],
               ),
-            ),
-          ],
+              // How the keys are held, then when it was last opened: the
+              // two facts that tell this wallet from the one beside it.
+              Text(
+                [
+                  WalletFlags.kindLabel(w),
+                  if (opened != null)
+                    '${widget.lastOpened ? 'Last opened' : 'Opened'} '
+                        '${relativeTimeShort(DateTime.fromMillisecondsSinceEpoch(opened))}',
+                ].join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.caption.copyWith(color: s.inkSecondary),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Row(
+                children: [
+                  _ChainLogos(wallet: w),
+                  if (w.requiredSigs != null && w.totalSigners != null) ...[
+                    const SizedBox(width: AppSpacing.md),
+                    _GlyphFact(
+                      icon: Icons.key_outlined,
+                      text: '${w.requiredSigs}-of-${w.totalSigners}',
+                      tooltip:
+                          '${w.requiredSigs} of ${w.totalSigners} keys sign a '
+                          'spend',
+                    ),
+                  ],
+                  const Spacer(),
+                  if (fp != null && fp.isNotEmpty)
+                    _GlyphFact(
+                      icon: Icons.fingerprint,
+                      text: fp,
+                      tooltip: 'Master key fingerprint',
+                    ),
+                ],
+              ),
+            ],
+          ),
         ),
-      ),
+        const SizedBox(width: AppSpacing.sm),
+        Icon(
+          Icons.arrow_forward_outlined,
+          size: AppSpacing.navIcon,
+          color: _down ? s.ink : s.inkFaint,
+        ),
+      ],
     );
 
     return Semantics(
       button: true,
-      selected: widget.current,
       label: [
         name,
         WalletFlags.describe(w),
@@ -1198,22 +1844,23 @@ class _WalletRowState extends State<_WalletRow> {
       ].join(', '),
       excludeSemantics: true,
       onTap: widget.onTap,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => widget.onHover(),
-        onHover: (_) {
-          if (!widget.current) widget.onHover();
-        },
-        onExit: (_) {
-          if (_down) setState(() => _down = false);
-        },
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          onTapDown: (_) => setState(() => _down = true),
-          onTapUp: (_) => setState(() => _down = false),
-          onTapCancel: () => setState(() => _down = false),
-          child: row,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onTapDown: (_) => setState(() => _down = true),
+        onTapUp: (_) => setState(() => _down = false),
+        onTapCancel: () => setState(() => _down = false),
+        child: AnimatedContainer(
+          duration: AppMotion.of(context, AppMotion.instant),
+          curve: AppMotion.settle,
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.lg,
+          ),
+          color: _down
+              ? Color.alphaBlend(s.pressed, s.selected)
+              : s.selected.withValues(alpha: 0),
+          child: content,
         ),
       ),
     );

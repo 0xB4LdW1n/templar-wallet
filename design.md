@@ -18,7 +18,7 @@ live in `apps/gui/lib/shared/widgets/`.
   the split of its assets), the coins as physical notes kept in the cards
   of their addresses (UTXOs), the flow of a transaction from inputs to
   outputs (Send review, a fee bump's before and after), and the wallets as
-  a register on the entry screen.
+  a ring and a register on the entry screen.
 - **Signature.** The seal — the Templar cross in a ring (`SealMark`). It is
   stamped once per collected signature and nowhere else.
 
@@ -74,7 +74,11 @@ Templar crimson `#C1121F` (`AppColors.accentDefault`, re-tinted per wallet;
 read it as `AppScheme.accent`, with `onAccent` for ink on top of it).
 
 - **One filled accent control per screen** — the thing the screen exists
-  for (`PrimaryButton`). Everything beside it is neutral.
+  for (`PrimaryButton`). Everything beside it is neutral. On the entry
+  screen no wallet is open yet, so that control — Open — is filled with
+  the colour of the wallet it opens (`PrimaryButton.tint`, ink from
+  `AppColors.inkOn`): the colour the accent is about to be. Nowhere else
+  is a button tinted.
 - Beyond that button the accent is a **mark**, never an area: the wax on
   the page. It is small, it is the user's, and it says one of four things.
   - *You are here.* A 1 px border (`CurrentMark`) round the raised surface
@@ -84,7 +88,8 @@ read it as `AppScheme.accent`, with `onAccent` for ink on top of it).
     the check on a picked coin.
   - *You are typing here.* The caret and the text selection.
   - *This is yours.* The 6 px dot of the wallet's colour on its plate, the
-    seal of a signature, this wallet's key on a key ring (`KeyRingMark`).
+    circle of it round a wallet's glyph on the entry screen, the seal of a
+    signature, this wallet's key on a key ring (`KeyRingMark`).
 - In data it is two things more: the Dashboard chart's line, and the
   recipient of a transaction's flow.
 - **It is also the colour of small glyphs** (`AppScheme.accentGlyph`): the
@@ -149,8 +154,9 @@ would otherwise have to read, and then it is a tool, not a decoration.
     list, on the coin's miniature note and its share meter.
   - *A chart's slices.* `AppScheme.series`, in its fixed order; a chain's
     own coin keeps the chain hue.
-  - *A wallet's own colour*, the one picked in Settings: the spine of its
-    row on the entry screen, and the accent once it is open.
+  - *A wallet's own colour*, the one picked in Settings: on the entry
+    screen the circle round its glyph, the lit arcs of its ring and the
+    fill of Open; the accent once it is open.
   - *An address's own colour.* Grey (`hueSlate`,
     `AddressLabelStore.greyHue`) until the user picks a hue with its label
     (`AddressLabelStore`, the tag hues of `AppScheme.series`; grey leads
@@ -285,9 +291,10 @@ Desktop metrics; the phone's follow below.
 
 - **Buttons** (`buttons.dart`) — 36 tall, radius 8, 16 side padding, label
   `button`, optional 16 px icon 8 from the label. `large: true` is the
-  screen's lead pair and nothing else — Send and Receive on the Dashboard,
-  Restore and New wallet on the entry screen: 48 tall, radius 12, label 16,
-  an 18 px icon, and one minimum width so the pair is the same size.
+  screen's lead and nothing else — Send and Receive on the Dashboard, Open
+  on the entry screen (on a phone, where a row opens its wallet, Restore
+  and New wallet): 48 tall, radius 12, label 16, an 18 px icon, and one
+  minimum width so a pair is the same size.
   `PrimaryButton`: accent fill, `onAccent` ink. `SecondaryButton`:
   `panelInset` with a hairline. `GhostButton`: bare text, a hover surface.
   `DangerButton`: the secondary surface with danger ink and a danger
@@ -481,20 +488,34 @@ Desktop metrics; the phone's follow below.
   the engine gave. The inspection of a transaction to co-sign tells the
   same story as a list, because there every outpoint and address is
   printed in full.
-- **The register** (the entry screen). The wallets are the rows of one
-  card, not a grid of tiles: a spine in the wallet's own colour, the glyph
-  of its kind, its name over how its keys are held and when it was last
-  opened, then in columns that line up down the rows: its chains as their
-  logos alone, a multisig's threshold beside a key ("2-of-3"), its
-  fingerprint beside a fingerprint glyph, and its digit in a 32 px circle.
-  The screen exists to get back into a wallet, almost always the same one,
-  so the cursor starts on the wallet opened last and Enter opens it; the
-  arrows and the pointer move the cursor, and 1–9 open a row outright. The
-  rows keep the order of their kinds, so a digit means the same wallet
-  every day; the keys are printed as keycaps at the foot. The foot's left
-  corner is the network switch (Testnet / Regtest, the testnet dot); the
-  top bar carries Tor (a placeholder until the engine has a transport) and
-  the theme, then a hairline, then the storage lock.
+- **The ring and the register** (the entry screen). One card of two
+  halves, alone on the page. The right half is the register: a row a
+  wallet — a 40 px circle in the wallet's own colour round the glyph of
+  its kind, its name over how its keys are held, its digit in a 32 px
+  circle — with no rule between rows and, at its foot, New wallet and
+  Restore as ghost buttons. The left half is the wallet under the cursor,
+  and its **ring** (`WalletRing`) is how that wallet is held, drawn: one
+  arc a key of its policy, the arcs a spend needs lit in the wallet's
+  colour, the others in `edgeStrong`; a single key is a closed circle; a
+  wallet that holds no key is a dashed track. The ring's centre says the
+  same in words ("2 of 3 · Keys to spend", "1 key · On this device", "No
+  key · Watches only"). A ring is never drawn from a number the engine did
+  not give: a multisig whose threshold is unknown is a closed circle that
+  says "Multisig". Under it: the name, its chains as their logos, its
+  fingerprint, when it was last opened, and Open — the screen's one filled
+  control, in the wallet's colour. The screen exists to get back into a
+  wallet, almost always the same one, so the cursor starts on the wallet
+  opened last and Enter opens it; the arrows and the pointer move the
+  cursor, and 1–9 open a row outright. The rows keep the order of their
+  kinds, so a digit means the same wallet every day; the keys are printed
+  as keycaps at the foot. The card keeps one height: past six wallets the
+  register scrolls inside it and a search field stands above. The foot's
+  left corner is the network switch (Testnet / Regtest, the testnet dot);
+  the top bar carries Tor (a placeholder until the engine has a transport)
+  and the theme, then a hairline, then the storage lock. On a phone there
+  is no second half: "Wallets" and the count, Restore and New wallet as
+  two halves, then the rows of one card, each with the same circle, its
+  chains, a multisig's threshold and its fingerprint; a tap opens the row.
 
 ## The seal
 
@@ -531,6 +552,18 @@ about a multisig and nothing has been signed, the mark is the key ring
   `success`, once, and stays — the signed transaction's dialog, the "Sent"
   receipt, the payment received on a payjoin link. Green only once it
   landed.
+- **The wallet ring** (`WalletRing`, the entry screen) moves three ways,
+  each for a fact. *It changes shape* when the cursor moves to another
+  wallet: its arcs settle from one policy to the next (`emphasized`) while
+  the words under it fade out and the new ones in, and the cursor's
+  raised surface glides to the row (`quick`, a transform). *A stroke runs
+  round it* from the moment a wallet is opened — password given, device
+  chosen — while the engine opens it. *It closes*, once, when the wallet
+  is open (`WalletRing.close`, 420): the stroke draws the circle shut and
+  only then is the page left. That is all the opening adds, and it never
+  holds a key press: a second Enter is ignored, not queued. The wallets
+  themselves come in once when the list is read, one after the other
+  (fade, 8 px rise), and never again on that page.
 - Animate colour, opacity and transform. Never width, height or position
   — except a panel folding open or shut (an expander, the payjoin stage
   once its code is gone), which settles to its new height.

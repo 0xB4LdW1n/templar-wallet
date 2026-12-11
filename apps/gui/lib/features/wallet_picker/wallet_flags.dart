@@ -74,6 +74,50 @@ class WalletFlags extends StatelessWidget {
     return 'Single key · software';
   }
 
+  /// The wallet's ring ([WalletRing]) in numbers: the keys of its policy
+  /// and how many of them a spend needs. Zero keys is a wallet that holds
+  /// none and only watches. Only what the summary carries: a multisig whose
+  /// threshold the registry does not give is drawn as one whole ring, never
+  /// with a count made up for it.
+  static ({int keys, int quorum}) ring(WalletSummary w) {
+    if (w.isAirgapWallet) return (keys: 1, quorum: 1);
+    if (w.isViewOnlyWallet) return (keys: 0, quorum: 0);
+    if (w.type == WalletType.multisig) {
+      final n = w.totalSigners;
+      final m = w.requiredSigs;
+      if (n == null || m == null || n < 1) return (keys: 1, quorum: 1);
+      return (keys: n, quorum: m.clamp(0, n));
+    }
+    if (w.isHardwareWallet) return (keys: 1, quorum: 1);
+    if (w.type == WalletType.watchOnly || w.isWatchOnly) {
+      return (keys: 0, quorum: 0);
+    }
+    return (keys: 1, quorum: 1);
+  }
+
+  /// What stands inside the ring: the count, and under it where the key
+  /// signs — "2 of 3" over "Keys to spend", "1 key" over "On this device",
+  /// "No key" over "Watches only".
+  static ({String figure, String caption}) ringWords(WalletSummary w) {
+    if (w.isAirgapWallet) return (figure: '1 key', caption: 'Signs by QR');
+    if (w.isViewOnlyWallet) return (figure: 'No key', caption: 'Watches only');
+    if (w.type == WalletType.multisig) {
+      final n = w.totalSigners;
+      final m = w.requiredSigs;
+      if (n == null || m == null || n < 1) {
+        return (figure: 'Multisig', caption: 'Several keys');
+      }
+      return (figure: '$m of $n', caption: 'Keys to spend');
+    }
+    if (w.isHardwareWallet) {
+      return (figure: '1 key', caption: w.keyOriginLabel ?? 'USB device');
+    }
+    if (w.type == WalletType.watchOnly || w.isWatchOnly) {
+      return (figure: 'No key', caption: 'Watches only');
+    }
+    return (figure: '1 key', caption: 'On this device');
+  }
+
   /// Icon for the key-origin fact — the one glyph worth keeping.
   static IconData kindIcon(WalletSummary w) {
     if (w.isAirgapWallet) return Icons.qr_code_2_outlined;

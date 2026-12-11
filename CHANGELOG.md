@@ -60,6 +60,18 @@ any release may change anything.
   docs are one user guide and one connector guide; `docs/README.md` is the
   index.
 
+### Entry screen
+
+- **The ring and the register.** The wallet list is one card of two halves.
+  On the right a row per wallet, led by a circle in the wallet's own colour
+  round the glyph of its kind. On the left the wallet under the cursor: a
+  ring that draws how it is held (one arc a key, the arcs a spend needs
+  lit; a closed circle for a single key; a dashed one for a wallet that
+  only watches), its chains, its fingerprint, when it was last opened, and
+  **Open** in the wallet's colour. Opening runs a stroke round the ring and
+  closes it once the wallet is open. The keys are the same: arrows, Enter,
+  1–9. New wallet and Restore moved to the register's foot.
+
 ### Test servers
 
 - **Join a test server with one setting.** Settings › Network › Nodes and explorers ›
