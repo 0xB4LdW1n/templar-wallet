@@ -26,10 +26,15 @@ RUSTUP="$(find_tool rustup || true)"
 # Intel Macs crash at dlopen. Build every architecture whose Rust target is
 # installed and lipo them together — with only the host target installed this
 # degrades to a host-arch dylib (fine for local dev runs).
+# Require an explicit network mode before the first wallet call.
+set --
+case ",${DART_DEFINES:-}," in
+    *,VEVNUExBUl9UT1I9dHJ1ZQ==,*) set -- --features tor-session ;;
+esac
 SLICES=""
 for TARGET in aarch64-apple-darwin x86_64-apple-darwin; do
     if [ -n "$RUSTUP" ] && "$RUSTUP" target list --installed 2>/dev/null | grep -q "$TARGET"; then
-        "$CARGO" build --release -p wallet-ffi --target "$TARGET" \
+        "$CARGO" build --release -p wallet-ffi "$@" --target "$TARGET" \
             --manifest-path "$REPO_ROOT/Cargo.toml"
         SLICES="$SLICES $REPO_ROOT/target/$TARGET/release/libwallet_ffi.dylib"
     fi
@@ -40,7 +45,7 @@ mkdir -p "$DEST"
 
 if [ -z "$SLICES" ]; then
     # rustup missing (plain cargo install): host-only build, old behavior.
-    "$CARGO" build --release -p wallet-ffi --manifest-path "$REPO_ROOT/Cargo.toml"
+    "$CARGO" build --release -p wallet-ffi "$@" --manifest-path "$REPO_ROOT/Cargo.toml"
     cp "$REPO_ROOT/target/release/libwallet_ffi.dylib" "$DEST/"
 else
     lipo -create $SLICES -output "$DEST/libwallet_ffi.dylib"

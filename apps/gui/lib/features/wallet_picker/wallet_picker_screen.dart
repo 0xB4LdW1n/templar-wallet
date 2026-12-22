@@ -739,7 +739,8 @@ class _Footer extends StatelessWidget {
     );
     return Row(
       children: [
-        const NetworkButton(),
+        if (context.select<AppState, bool>((st) => st.developerMode))
+          const NetworkButton(),
         const Spacer(),
         if (keys) ...[
           hint(const [

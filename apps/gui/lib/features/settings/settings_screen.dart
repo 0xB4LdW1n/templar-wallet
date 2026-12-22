@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../app/app_state.dart';
+import '../../app/shell.dart' show syncActiveWallet;
 import '../../app/app_version.dart';
 import '../../app/routes.dart';
 import '../../bridge/bridge_provider.dart';
@@ -36,12 +37,13 @@ import 'protocol_section.dart';
 import 'seed_phrase_section.dart';
 import 'settings_kit.dart';
 import 'test_server_section.dart';
+import '../wallet_picker/tor_check.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_motion.dart';
 import '../../theme/app_scheme.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:templar_wallet/services/external_links.dart';
 
 /// A settings section. Each is a route of its own (see [AppRoutes]): on a
 /// phone that is what makes a section a sub-page, with the shell's back
@@ -106,11 +108,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final s = AppScheme.of(context);
+    final loans = context.select<AppState, bool>((st) => st.loansEnabled);
+    final selected = _section == SettingsSection.protocol && !loans
+        ? SettingsSection.network
+        : _section;
     // Phones: the settings root is a list of sections, and a section is a
     // page of its own under the shell's "‹ Section" header. Desktop keeps
     // its two panes whatever the window size.
     if (AppLayout.isPhone(context)) {
-      final section = widget.section;
+      final section = widget.section == SettingsSection.protocol && !loans
+          ? null
+          : widget.section;
       if (section == null) return const _SettingsHome();
       final p = AppSpacing.pagePadding(context);
       // No Scaffold of its own: MobileShell supplies the Scaffold, the
@@ -159,10 +167,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     style: AppTypography.pageTitle.copyWith(color: s.ink),
                   ),
                 ),
-                for (final section in SettingsSection.values)
+                for (final section in SettingsSection.values.where(
+                  (s) => s != SettingsSection.protocol || loans,
+                ))
                   _RailRow(
                     section: section,
-                    selected: section == _section,
+                    selected: section == selected,
                     onTap: () => setState(() => _section = section),
                   ),
               ],
@@ -178,7 +188,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   alignment: Alignment.topLeft,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: _kPaneMaxWidth),
-                    child: _contentOf(_section),
+                    child: _contentOf(selected),
                   ),
                 ),
               ],
@@ -469,13 +479,14 @@ class _SettingsHomeState extends State<_SettingsHome> {
                 chevron: true,
                 onTap: () => context.go(SettingsSection.network.route),
               ),
-              ListRow(
-                glyph: (size, color) => CrossGlyph(size: size, color: color),
-                title: 'Templar Protocol',
-                subtitle: _protocolSubtitle(st),
-                chevron: true,
-                onTap: () => context.go(SettingsSection.protocol.route),
-              ),
+              if (st.loansEnabled)
+                ListRow(
+                  glyph: (size, color) => CrossGlyph(size: size, color: color),
+                  title: 'Templar Protocol',
+                  subtitle: _protocolSubtitle(st),
+                  chevron: true,
+                  onTap: () => context.go(SettingsSection.protocol.route),
+                ),
               ListRow(
                 icon: Icons.sync_outlined,
                 title: 'Auto-sync',
@@ -524,6 +535,7 @@ class _SettingsHomeState extends State<_SettingsHome> {
 
 String _advancedSummary(AppState state) {
   final enabled = <String>[
+    if (state.developerMode) 'Developer mode',
     if (state.liquidDexEnabled) 'LiquiDEX',
     if (state.pegEnabled) 'Peg',
     if (state.loansEnabled) 'Loans',
@@ -550,38 +562,66 @@ class _AdvancedSection extends StatelessWidget {
           'does not share keys, sign, broadcast, or move funds.',
       children: [
         ListRow(
-          key: const Key('advanced-liquiddex'),
-          icon: Icons.swap_horiz_outlined,
-          title: 'LiquiDEX',
-          subtitle: 'Atomic swaps between Liquid assets',
+          key: const Key('developer-mode'),
+          icon: Icons.code_rounded,
+          title: 'Developer mode',
+          subtitle: 'Regtest, custom nodes and experimental features',
           trailing: ListSwitch(
-            value: state.liquidDexEnabled,
-            onChanged: state.setLiquidDexEnabled,
-            semanticLabel: 'Show LiquiDEX',
+            value: state.developerMode,
+            semanticLabel: 'Developer mode',
+            onChanged: (v) async {
+              final reset = !v && state.customNodes;
+              if (reset && !await _confirmReset(context)) return;
+              try {
+                await state.setDeveloperMode(v);
+                if (reset && context.mounted) {
+                  await _returnToPicker(context, state);
+                }
+              } on FormatException catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(SnackBar(content: Text(e.message)));
+                }
+              }
+            },
           ),
         ),
-        ListRow(
-          key: const Key('advanced-peg'),
-          icon: Icons.swap_vert_outlined,
-          title: 'Peg',
-          subtitle: 'Move value between Bitcoin and Liquid',
-          trailing: ListSwitch(
-            value: state.pegEnabled,
-            onChanged: state.setPegEnabled,
-            semanticLabel: 'Show Peg',
+        if (state.developerMode) ...[
+          ListRow(
+            key: const Key('advanced-liquiddex'),
+            icon: Icons.swap_horiz_outlined,
+            title: 'LiquiDEX',
+            subtitle: 'Atomic swaps between Liquid assets',
+            trailing: ListSwitch(
+              value: state.liquidDexEnabled,
+              onChanged: state.setLiquidDexEnabled,
+              semanticLabel: 'Show LiquiDEX',
+            ),
           ),
-        ),
-        ListRow(
-          key: const Key('advanced-loans'),
-          icon: Icons.handshake_outlined,
-          title: 'Loans',
-          subtitle: 'Templar Protocol positions and requests',
-          trailing: ListSwitch(
-            value: state.loansEnabled,
-            onChanged: state.setLoansEnabled,
-            semanticLabel: 'Show Loans',
+          ListRow(
+            key: const Key('advanced-peg'),
+            icon: Icons.swap_vert_outlined,
+            title: 'Peg',
+            subtitle: 'Move value between Bitcoin and Liquid',
+            trailing: ListSwitch(
+              value: state.pegEnabled,
+              onChanged: state.setPegEnabled,
+              semanticLabel: 'Show Peg',
+            ),
           ),
-        ),
+          ListRow(
+            key: const Key('advanced-loans'),
+            icon: Icons.handshake_outlined,
+            title: 'Loans',
+            subtitle: 'Templar Protocol positions and requests',
+            trailing: ListSwitch(
+              value: state.loansEnabled,
+              onChanged: state.setLoansEnabled,
+              semanticLabel: 'Show Loans',
+            ),
+          ),
+        ],
         ListRow(
           key: const Key('advanced-payjoin-receive'),
           icon: Icons.call_merge_outlined,
@@ -865,6 +905,31 @@ class _NetworkSection extends StatefulWidget {
 }
 
 class _NetworkSectionState extends State<_NetworkSection> {
+  bool _switchingSync = false;
+  String? _switchError;
+
+  Future<void> _selectSync(AppState state, bool filters) async {
+    if (_switchingSync || filters == state.blockFilters) return;
+    setState(() {
+      _switchingSync = true;
+      _switchError = null;
+    });
+    try {
+      await state.setBlockFilters(filters);
+      if (state.activeWalletId != null && state.activeWalletBitcoin) {
+        unawaited(syncActiveWallet(state, walletBridge));
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _switchError = 'Could not change the sync method. Try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _switchingSync = false);
+    }
+  }
+
   late TextEditingController _btcExplorer;
   late TextEditingController _liquidExplorer;
   _ExplorerEdit _editing = _ExplorerEdit.none;
@@ -1006,10 +1071,62 @@ class _NetworkSectionState extends State<_NetworkSection> {
           ),
           const SettingsGap(),
         ],
-        const _LiquidNetworkCard(),
-        const SettingsGap(),
-        const TestServerCard(),
-        const SettingsGap(),
+        if (filtersAvailable && !state.isBitcoinRegtest) ...[
+          SettingsGroup(
+            label: 'Bitcoin sync',
+            note: state.blockFilters
+                ? 'Testnet4 peers send compact filters. Your wallet checks them locally. Incoming payments appear after confirmation. The first scan may take several minutes. Broadcasts and some fee lookups still use Electrum. Liquid is unchanged.'
+                : 'An Electrum server checks the transaction history of your Bitcoin addresses. Both sync methods follow your Tor setting.',
+            children: [
+              SettingsBlock(
+                child: AbsorbPointer(
+                  absorbing: _switchingSync,
+                  child: SegmentedSwitch<bool>(
+                    options: const [
+                      SegOption(value: false, label: 'Electrum'),
+                      SegOption(value: true, label: 'Block filters'),
+                    ],
+                    selected: state.blockFilters,
+                    onChanged: (value) => _selectSync(state, value),
+                    expand: true,
+                  ),
+                ),
+              ),
+              if (_switchingSync)
+                const SettingsBlock(child: LinearProgressIndicator()),
+              if (_switchError != null)
+                SettingsBlock(child: DangerBanner(message: _switchError!)),
+              if (!_switchingSync &&
+                  state.blockFilters &&
+                  state.activeWalletBitcoin &&
+                  state.syncState == SyncState.syncing)
+                SettingsRow(
+                  icon: Icons.sync_rounded,
+                  title: state.syncDetail ?? 'Syncing…',
+                  subtitle: 'Bitcoin Testnet4',
+                ),
+              if (!_switchingSync &&
+                  state.blockFilters &&
+                  state.activeWalletId != null &&
+                  state.activeWalletBitcoin &&
+                  (state.syncDetail?.contains('Bitcoin sync failed') ?? false))
+                ListRow(
+                  icon: Icons.refresh_rounded,
+                  title: 'Retry block filters',
+                  subtitle: 'Bitcoin sync failed. No fallback to Electrum.',
+                  onTap: () => syncActiveWallet(state, walletBridge),
+                ),
+            ],
+          ),
+          const SettingsGap(),
+        ],
+        if (torAvailable) ...[const TorSettings(), const SettingsGap()],
+        if (state.developerMode) ...[
+          const _LiquidNetworkCard(),
+          const SettingsGap(),
+          const TestServerCard(),
+          const SettingsGap(),
+        ],
         _NodesGroup(state: state),
         const SettingsGap(),
         SettingsGroup(
@@ -1024,7 +1141,7 @@ class _NetworkSectionState extends State<_NetworkSection> {
               which: _ExplorerEdit.bitcoin,
               title: 'Bitcoin explorer',
               value: state.btcExplorerUrl,
-              hint: 'https://mempool.space/testnet',
+              hint: 'https://mempool.space/testnet4',
               ctrl: _btcExplorer,
             ),
             _explorerRow(
@@ -1085,17 +1202,156 @@ class _NetworkSectionState extends State<_NetworkSection> {
                 mono: true,
                 wrap: true,
               ),
-            const ListRow(
-              icon: Icons.shield_outlined,
-              title: 'Tor',
-              subtitle: 'Not yet implemented',
-              trailing: QuietTag(label: 'Coming soon'),
-            ),
           ],
         ),
       ],
     );
   }
+}
+
+Future<bool> _confirmReset(BuildContext context) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Restore default nodes?'),
+        content: const Text(
+          'Turning off developer mode resets custom nodes and closes the current wallet.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Restore defaults'),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+
+Future<void> _returnToPicker(BuildContext context, AppState state) async {
+  state.setActiveWallet(null);
+  context.go(AppRoutes.walletPicker);
+  await refreshTestServerInfo(state);
+  state.setLiquidNetworkInfo(await walletBridge.getLiquidNetwork());
+}
+
+class _NodeEditor extends StatefulWidget {
+  const _NodeEditor({required this.state});
+  final AppState state;
+  @override
+  State<_NodeEditor> createState() => _NodeEditorState();
+}
+
+class _NodeEditorState extends State<_NodeEditor> {
+  late final fields = widget.state.nodes
+      .map((n) => TextEditingController(text: n))
+      .toList();
+  bool saving = false;
+  String? error;
+  @override
+  void dispose() {
+    for (final f in fields) {
+      f.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    if (saving) return;
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      final values = fields.map((f) => f.text.trim()).toList();
+      final changed = List.generate(
+        3,
+        (i) => values[i] != widget.state.nodes[i],
+      ).any((v) => v);
+      if (changed) await widget.state.setNodes(values);
+      if (mounted) Navigator.pop(context, changed);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          saving = false;
+          error = e is FormatException
+              ? e.message
+              : 'Could not save the selected nodes.';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !saving,
+    child: AlertDialog(
+      title: const Text('Edit nodes'),
+      scrollable: true,
+      content: SizedBox(
+        width: 464,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Leave a field empty to use its default. Saving changes closes the current wallet. Use only servers you trust.',
+            ),
+            for (int i = 0; i < 3; i++) ...[
+              const SizedBox(height: 18),
+              TextField(
+                controller: fields[i],
+                enabled: !saving,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  labelText: const [
+                    'Bitcoin Testnet4',
+                    'Liquid Testnet',
+                    'Order book',
+                  ][i],
+                  hintText: const [
+                    'ssl://host:57010',
+                    'ssl://host:50002',
+                    'https://host',
+                  ][i],
+                  floatingLabelBehavior: FloatingLabelBehavior.always,
+                ),
+              ),
+            ],
+            if (error != null)
+              SettingsNote(
+                text: error!,
+                color: Theme.of(context).colorScheme.error,
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: saving
+              ? null
+              : () {
+                  for (final f in fields) {
+                    f.clear();
+                  }
+                },
+          child: const Text('Reset fields'),
+        ),
+        TextButton(
+          onPressed: saving ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: saving ? null : save,
+          child: const Text('Save'),
+        ),
+      ],
+    ),
+  );
 }
 
 /// The servers the engine talks to, each with where it came from (a test
@@ -1121,10 +1377,9 @@ class _NodesGroup extends StatelessWidget {
     final active = state.testServer?.active;
     return SettingsGroup(
       label: 'Nodes',
-      note:
-          'The servers in use and where each comes from. A test server sets '
-          'them all; TEMPLAR_LIQUID_ELECTRUM_URL, TEMPLAR_ELEMENTS_RPC_URL and '
-          'the TEMPLAR_SWAP_* variables override single ones.',
+      note: state.developerMode
+          ? 'Environment overrides take priority. Changes to public nodes do not affect regtest.'
+          : null,
       children: active == null
           ? [
               // No answer from the engine yet: never a testnet default that
@@ -1137,8 +1392,10 @@ class _NodesGroup extends StatelessWidget {
             ]
           : [
               _row(
-                'Bitcoin ${active.bitcoin.shortName} · '
-                '${_from(active.bitcoin.source)}',
+                state.blockFilters && !state.isBitcoinRegtest
+                    ? 'Bitcoin · fee lookups and broadcast'
+                    : 'Bitcoin ${active.bitcoin.shortName} · '
+                          '${_from(active.bitcoin.source)}',
                 active.bitcoin.electrumUrl,
               ),
               _row(
@@ -1146,10 +1403,27 @@ class _NodesGroup extends StatelessWidget {
                 ' · ${_from(active.liquid.backendSource)}',
                 active.liquid.backendDescription,
               ),
-              _row(
-                'Order book · ${_from(active.orderbook.origin.source)}',
-                active.orderbook.origin.url,
-              ),
+              if (state.developerMode)
+                _row(
+                  'Order book · ${_from(active.orderbook.origin.source)}',
+                  active.orderbook.origin.url,
+                ),
+              if (state.developerMode && torAvailable)
+                ListRow(
+                  icon: Icons.tune_rounded,
+                  title: 'Edit nodes',
+                  subtitle: 'Bitcoin Testnet4, Liquid Testnet and order book',
+                  chevron: true,
+                  onTap: () async {
+                    final saved = await showDialog<bool>(
+                      context: context,
+                      builder: (_) => _NodeEditor(state: state),
+                    );
+                    if (saved == true && context.mounted) {
+                      await _returnToPicker(context, state);
+                    }
+                  },
+                ),
             ],
     );
   }
@@ -1409,7 +1683,7 @@ class _SecuritySectionState extends State<_SecuritySection> {
   String? _dataDirError;
 
   /// True when the active wallet stores a seed on this device (software only).
-  bool _hasSeed = false;
+  bool? _hasSeed;
 
   @override
   void initState() {
@@ -1753,16 +2027,14 @@ class _SecuritySectionState extends State<_SecuritySection> {
           const SettingsGroup(label: 'Session', children: [AutoLockRow()]),
         ],
         const SettingsGap(),
-        // Verifying a paper backup needs no secret and applies to every wallet
-        // type — including the hardware and air-gap ones the seed tools below
-        // can never touch.
-        if (walletId != null) ...[
-          BackupVerifyCard(walletId: walletId),
-          const SettingsGap(),
-        ],
-        // Seed tools — software wallets only; HW/air-gap keep keys off-device.
-        if (walletId != null && _hasSeed) ...[
-          SeedPhraseCard(walletId: walletId),
+        if (walletId != null && _hasSeed != null) ...[
+          if (_hasSeed == true)
+            SeedPhraseCard(walletId: walletId)
+          else
+            SettingsGroup(
+              label: 'Recovery phrase',
+              children: [RecoveryPhraseRow(walletId: walletId)],
+            ),
           const SettingsGap(),
         ],
         _passwordGroup,

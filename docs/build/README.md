@@ -59,6 +59,23 @@ Never commit that `Cargo.lock` or the config file; drop the patch and
 `tag = "vX.Y.Z"` in both manifests, run `cargo update -p templarlib`, and
 commit the manifests and `Cargo.lock` together.
 
+## Testnet4 development builds
+
+The unreleased Testnet4 UI needs the matching engine checkout. Apply the
+local patch above while the release manifests still target v0.6.0.
+Verify the native bridge reports `active.bitcoin.network = bitcoin-testnet4`
+in `get_test_server` before using the build. Finish pending Testnet3 swaps
+on the previous engine first. Root-level Testnet3 state is preserved, but
+Testnet4 cannot refund a Testnet3 transaction.
+
+Run `python3 scripts/check_testnet4.py PATH_TO_WALLET_FFI` on a local build
+to test a temporary encrypted wallet, address persistence across vault
+lock and unlock, and the absence of confidential descriptors in native
+logs. On macOS, use `arch -arm64 /usr/bin/python3` and, with Rosetta,
+`arch -x86_64 /usr/bin/python3` to test both halves of a universal build.
+
+See [Unified Testnet4 macOS build with Tor](TorPreview.md).
+
 ## Toolchains
 
 | Tool | Version |

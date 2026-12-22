@@ -2247,7 +2247,8 @@ class MockWalletBridge implements WalletBridge {
   @override
   Future<List<String>> getMnemonic(String walletId) async {
     await Future.delayed(const Duration(milliseconds: 200));
-    return const [
+    // Like the real bridge, let the reveal dialog clear the list on close.
+    return [
       'abandon',
       'ability',
       'able',
@@ -3605,8 +3606,8 @@ class MockWalletBridge implements WalletBridge {
                 source: 'profile',
               )
             : const BitcoinEndpoint(
-                network: 'bitcoin-testnet',
-                electrumUrl: 'ssl://electrum.blockstream.info:60002',
+                network: 'bitcoin-testnet4',
+                electrumUrl: 'ssl://blackie.c3-soft.com:57010',
                 source: 'default',
               ),
         protocol: _onLab && lab!.protocolUrl != null

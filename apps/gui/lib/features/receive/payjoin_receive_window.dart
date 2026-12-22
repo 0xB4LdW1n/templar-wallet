@@ -85,7 +85,7 @@ String payjoinReceiveStartError(Object e) {
     return kPayjoinReceiveUnsupported;
   }
   if (PayjoinErrors.hasTag(e, PayjoinErrors.unreachable)) {
-    return 'The payjoin directory could not be reached · try again';
+    return 'Could not fetch the Payjoin directory keys through a relay. Check your connection and try again.';
   }
   if (PayjoinErrors.hasTag(e, PayjoinErrors.noRelay)) {
     return 'No payjoin relay is set';

@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:templar_wallet/services/external_links.dart';
 
 import '../settings/test_server_switch.dart' show kTestServerSettingsPath;
 import '../test_coins/test_coins_card.dart';

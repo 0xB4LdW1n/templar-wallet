@@ -73,6 +73,8 @@ final appRouter = GoRouter(
     // itself asks for a wallet or the vault passphrase when needed.
     GoRoute(
       path: AppRoutes.protocol,
+      redirect: (context, _) =>
+          context.read<AppState>().loansEnabled ? null : AppRoutes.walletPicker,
       // Keyed by the link: a second link arriving while the screen is up
       // must start a fresh request, not update the finished one in place.
       builder: (_, s) {
@@ -238,6 +240,8 @@ final appRouter = GoRouter(
         ),
         GoRoute(
           path: AppRoutes.settingsProtocol,
+          redirect: (context, _) =>
+              context.read<AppState>().loansEnabled ? null : AppRoutes.settings,
           builder: (_, _) =>
               const SettingsScreen(section: SettingsSection.protocol),
         ),

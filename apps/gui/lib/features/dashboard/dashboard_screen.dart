@@ -818,7 +818,7 @@ class _DashboardContent extends StatelessWidget {
           // Joined to a test server with a faucet: the coins it pays, one
           // action each, where the balance they land in is.
           if (context.select<AppState, bool>(
-            (st) => testCoinsFor(st).isNotEmpty,
+            (st) => st.developerMode && testCoinsFor(st).isNotEmpty,
           )) ...[
             const SizedBox(height: AppSpacing.xl),
             const Reveal(delay: 2, child: TestCoinsCard()),

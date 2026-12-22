@@ -12,6 +12,7 @@ import '../../theme/app_scheme.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import '../wallet_picker/entry_controls.dart';
+import '../wallet_picker/tor_check.dart';
 
 // First run, no wallets yet. The screen says what the product does in its
 // own nouns and then shows it: the left column is the headline and the two
@@ -174,7 +175,20 @@ class _DesktopLayout extends StatelessWidget {
             ),
           ],
         ),
-        Positioned(top: pad, right: pad, child: const ThemeToggleButton()),
+        Positioned(
+          top: pad,
+          right: pad,
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (torAvailable) ...[
+                TorButton(),
+                SizedBox(width: AppSpacing.sm),
+              ],
+              ThemeToggleButton(),
+            ],
+          ),
+        ),
       ],
     );
   }

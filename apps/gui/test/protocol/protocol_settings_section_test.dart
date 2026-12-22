@@ -290,6 +290,7 @@ void main() {
       ),
     );
     final state = AppState();
+    await state.setDeveloperMode(true);
     await state.setLoansEnabled(true);
     await t.pumpWidget(_host(_StubBridge(regtest: true), state: state));
     await t.pumpAndSettle();
@@ -317,6 +318,7 @@ void main() {
     expect(state.loansEnabled, isFalse);
     expect(find.byKey(const Key('protocol-loans-shortcut')), findsNothing);
 
+    await state.setDeveloperMode(true);
     await state.setLoansEnabled(true);
     await t.pumpAndSettle();
     expect(find.byKey(const Key('protocol-loans-shortcut')), findsOneWidget);

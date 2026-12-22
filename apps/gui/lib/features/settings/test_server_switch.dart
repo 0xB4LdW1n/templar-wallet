@@ -138,7 +138,7 @@ Future<TestServerSwitch?> leaveTestServer(
     title: 'Leave $name?',
     icon: Icons.logout_rounded,
     body:
-        'Liquid and Bitcoin return to the public testnet, and the order book '
+        'Liquid returns to testnet and Bitcoin to Testnet4, and the order book '
         'and servers to their defaults. The '
         'test server\'s regtest data is dropped from this device; keys and '
         'the wallet list are not touched.'

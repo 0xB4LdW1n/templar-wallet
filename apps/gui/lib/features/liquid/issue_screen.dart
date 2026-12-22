@@ -447,9 +447,9 @@ class _Step1 extends StatelessWidget {
         const SizedBox(height: AppSpacing.lg),
         FieldBlock(
           label: 'Ticker',
-          help:
-              '3–24 letters, digits, "." or "-"; the order book lists a '
-              'ticker of 3–16 characters',
+          help: context.read<AppState>().developerMode
+              ? '3–24 letters, digits, "." or "-". The order book lists a ticker of 3–16 characters.'
+              : '3–24 letters, digits, "." or "-".',
           child: TextField(
             controller: ticker,
             decoration: const InputDecoration(hintText: 'MYTKN'),
@@ -788,7 +788,7 @@ class _Step4Result extends StatelessWidget {
     final s = AppScheme.of(context);
     return ListView(
       children: [
-        _bookStatus(),
+        if (context.read<AppState>().developerMode) _bookStatus(),
         if (!regtest) ...[
           const SizedBox(height: AppSpacing.lg),
           if (result.registryRegistered)

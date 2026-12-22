@@ -12,7 +12,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:templar_wallet/services/external_links.dart';
 
 import '../../app/app_state.dart';
 import '../../features/utxos/models/utxo.dart';
@@ -40,7 +40,7 @@ Future<void> showUtxoDetails(
 }) {
   // Read the explorer bases here, on the caller's tree: the dialog route
   // sits under the root navigator and may not see the same providers.
-  String? btcBase = 'https://mempool.space/testnet';
+  String? btcBase = 'https://mempool.space/testnet4';
   String? liquidBase = 'https://blockstream.info/liquidtestnet';
   try {
     final st = context.read<AppState>();

@@ -14,7 +14,7 @@ void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('Advanced owns four off-by-default persistent feature gates', (
+  testWidgets('Developer mode reveals three gates independently of Payjoin', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1400, 1000);
@@ -40,11 +40,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Features'), findsOneWidget);
-    expect(find.byType(Switch), findsNWidgets(4));
+    expect(find.byType(Switch), findsNWidgets(2));
+    expect(find.text('Developer mode'), findsOneWidget);
+    expect(find.text('Templar Protocol'), findsNothing);
+    expect(find.text('LiquiDEX'), findsNothing);
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+    expect(find.byType(Switch), findsNWidgets(5));
     expect(find.text('Payjoin receive'), findsOneWidget);
     expect(find.text('Receive with a payjoin link'), findsOneWidget);
 
-    for (var index = 0; index < 4; index++) {
+    for (var index = 1; index < 5; index++) {
       await tester.tap(find.byType(Switch).at(index));
       await tester.pumpAndSettle();
     }
@@ -53,6 +59,7 @@ void main() {
     expect(state.loansEnabled, isTrue);
     expect(state.payjoinReceiveEnabled, isTrue);
 
+    expect(find.text('Templar Protocol'), findsOneWidget);
     final restored = AppState();
     await restored.loadPrefs();
     expect(restored.liquidDexEnabled, isTrue);
@@ -61,6 +68,13 @@ void main() {
     expect(restored.payjoinReceiveEnabled, isTrue);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('pref_advanced_payjoin_receive_enabled'), isTrue);
+    await state.setDeveloperMode(false);
+    await tester.pumpAndSettle();
+    expect(find.text('Templar Protocol'), findsNothing);
+    expect(state.loansEnabled, isFalse);
+    expect(state.pegEnabled, isFalse);
+    expect(state.liquidDexEnabled, isFalse);
+    expect(state.payjoinReceiveEnabled, isTrue);
   });
 
   testWidgets('the Advanced row names Payjoin receive once it is on', (
