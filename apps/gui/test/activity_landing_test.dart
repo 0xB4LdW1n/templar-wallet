@@ -34,7 +34,7 @@ Transaction _payment(int confirmations, {String? txid, String? note}) =>
       // Unconfirmed: no block time (the engine reports 0).
       timestamp: confirmations == 0
           ? DateTime.fromMillisecondsSinceEpoch(0)
-          : DateTime.now().subtract(const Duration(minutes: 2)),
+          : DateTime.now(),
       confirmations: confirmations,
       note: note ?? 'Rent',
     );
@@ -95,14 +95,17 @@ void main() {
     testWidgets('closes its edge once where it stood, then settles into '
         'its day group', (t) async {
       final state = _state();
-      final bridge = MockWalletBridge()..debugExtraActivity = [_payment(0)];
+      // A confirmed fixture keeps today's group present just after midnight.
+      final earlier = _payment(7, txid: 'b' * 64, note: 'Earlier');
+      final bridge = MockWalletBridge()
+        ..debugExtraActivity = [_payment(0), earlier];
       await _open(t, _app(state, bridge));
 
       // Pending, breathing, above the day groups.
       expect(_top(t, find.text('Rent')), lessThan(_top(t, find.text('Today'))));
       expect(_closingEdge, findsNothing);
 
-      bridge.debugExtraActivity = [_payment(1)];
+      bridge.debugExtraActivity = [_payment(1), earlier];
       await _sync(t, state);
 
       // Closing: still in its place in "Pending", the edge in success.

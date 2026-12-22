@@ -198,6 +198,7 @@ void main() {
       addTearDown(tester.view.reset);
       final state = AppState();
       if (optionalLiquidTools) {
+        await state.setDeveloperMode(true);
         await state.setLiquidDexEnabled(true);
         await state.setPegEnabled(true);
       }

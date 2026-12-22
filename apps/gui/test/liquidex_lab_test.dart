@@ -86,13 +86,18 @@ void main() {
     expect(find.text('BTC ↔ Liquid'), findsNothing);
   });
 
-  testWidgets('on testnet the cross-chain feature stays', (tester) async {
+  testWidgets('Testnet4 keeps history but offers only Liquid settlement', (
+    tester,
+  ) async {
     await _pump(tester, (await tester.runAsync(() => _state(lab: false)))!);
-    expect(find.text('BTC routes'), findsOneWidget);
+    expect(find.text('BTC routes'), findsNothing);
     expect(find.text('Cross-chain swaps'), findsOneWidget);
     await tester.tap(find.text('New offer'));
-    await tester.pumpAndSettle();
-    expect(find.text('Choose settlement'), findsOneWidget);
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Choose settlement'), findsNothing);
+    expect(find.byType(MakeOfferFlowScreen), findsOneWidget);
   });
 
   testWidgets('a failing cross-chain list never hides the offers', (

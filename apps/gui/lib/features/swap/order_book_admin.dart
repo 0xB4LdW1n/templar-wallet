@@ -9,7 +9,7 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:templar_wallet/services/external_links.dart';
 
 import '../../app/app_state.dart';
 

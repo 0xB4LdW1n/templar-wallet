@@ -256,6 +256,7 @@ void main() {
       'pref_fiat_currency': 'EUR',
       'pref_first_run_seen': true,
       'pref_theme_mode': _theme,
+      'pref_developer_mode': true,
       'pref_advanced_liquiddex_enabled': true,
       'pref_advanced_peg_enabled': true,
       'pref_advanced_loans_enabled': true,
@@ -450,14 +451,14 @@ void main() {
         await prefs.setString(
           'balance_visit_v1_wallet-1',
           json.encode({
-            key('bitcoin', 'bitcoin-testnet'): 734567,
+            key('bitcoin', 'bitcoin-testnet4'): 734567,
             key('liquid', 'liquid-testnet'): 500000,
           }),
         );
         await prefs.setString(
           'balance_visit_txids_v1_wallet-1',
           json.encode({
-            key('bitcoin', 'bitcoin-testnet'): ['1234567890abcdef' * 4],
+            key('bitcoin', 'bitcoin-testnet4'): ['1234567890abcdef' * 4],
             key('liquid', 'liquid-testnet'): [
               'fedcba0987654321' * 4,
               '775407c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d70a4a7d',

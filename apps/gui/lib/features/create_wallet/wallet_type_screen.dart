@@ -691,7 +691,7 @@ class _CoinsStep extends StatelessWidget {
             title: 'Bitcoin',
             description:
                 'This wallet holds bitcoin on the Bitcoin '
-                '${maybeAppState(context)?.bitcoinNetworkName ?? 'testnet'} '
+                '${maybeAppState(context)?.bitcoinNetworkName ?? 'testnet4'} '
                 'chain',
             isSelected: true,
             icon: Icons.currency_bitcoin,

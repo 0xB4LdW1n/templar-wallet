@@ -151,8 +151,9 @@ class AppState extends ChangeNotifier {
   /// `active.bitcoin.network`.
   bool get isBitcoinRegtest => _testServer?.active.bitcoin.isRegtest ?? false;
 
-  /// `testnet` | `regtest`, for wording.
-  String get bitcoinNetworkName => isBitcoinRegtest ? 'regtest' : 'testnet';
+  /// Follow the engine even when loading an older bridge.
+  String get bitcoinNetworkName =>
+      _testServer?.active.bitcoin.shortName ?? 'testnet4';
   String get liquidNetworkName => _liquidNetwork?.shortName ?? 'testnet';
 
   /// The Liquid chain in words: "Liquid testnet", "Liquid regtest", or the
@@ -165,7 +166,11 @@ class AppState extends ChangeNotifier {
 
   /// Explorer bases for links, or null when the chain is a regtest no public
   /// explorer knows.
-  String? get btcExplorerBase => isBitcoinRegtest ? null : _btcExplorerUrl;
+  String? get btcExplorerBase => switch (bitcoinNetworkName) {
+    'testnet4' => _btcExplorerUrl,
+    'testnet' => 'https://mempool.space/testnet',
+    _ => null,
+  };
   String? get liquidExplorerBase => isLiquidRegtest ? null : _liquidExplorerUrl;
 
   SyncState _syncState = SyncState.idle;
@@ -192,13 +197,15 @@ class AppState extends ChangeNotifier {
   static const _kFiatCurrency = 'pref_fiat_currency';
   static const _kBitcoinUnit = 'pref_bitcoin_unit';
   static const _kBalancesHidden = 'pref_balances_hidden';
+  static const _kDeveloper = 'pref_developer_mode';
+  static const _kNodes = 'pref_developer_nodes';
   static const _kLiquidDexEnabled = 'pref_advanced_liquiddex_enabled';
   static const _kPegEnabled = 'pref_advanced_peg_enabled';
   static const _kLoansEnabled = 'pref_advanced_loans_enabled';
   static const _kPayjoinReceiveEnabled =
       'pref_advanced_payjoin_receive_enabled';
   static const _kPayjoinEnabled = 'pref_payjoin_enabled';
-  static const _kBtcExplorerDefault = 'https://mempool.space/testnet';
+  static const _kBtcExplorerDefault = 'https://mempool.space/testnet4';
   static const _kLiquidExplorerDefault =
       'https://blockstream.info/liquidtestnet';
 
@@ -235,6 +242,30 @@ class AppState extends ChangeNotifier {
 
   /// 'en' or 'it'
 
+  static const _kFilters = 'pref_testnet4_block_filters';
+  bool _filters = false;
+  bool get blockFilters => _filters;
+  Future<void> Function(bool)? applyBitcoinSync;
+  Future<List<int>> Function()? filterProgress;
+
+  Future<void> setBlockFilters(bool value) async {
+    if (_filters == value) return;
+    final apply = applyBitcoinSync;
+    if (apply == null) throw const FormatException('Bitcoin sync unavailable');
+    final prefs = await SharedPreferences.getInstance();
+    await apply(value);
+    try {
+      if (!await prefs.setBool(_kFilters, value)) {
+        throw const FormatException('Could not save Bitcoin sync settings');
+      }
+    } catch (_) {
+      await apply(_filters);
+      rethrow;
+    }
+    _filters = value;
+    setSyncState(SyncState.idle);
+  }
+
   bool _autoSync = true;
   bool get autoSync => _autoSync;
 
@@ -253,14 +284,62 @@ class AppState extends ChangeNotifier {
 
   /// Optional wallet modules. They are deliberately off in a fresh install:
   /// enabling one only reveals its UI; it never moves funds or changes keys.
+  bool _developer = false;
+  bool get developerMode => _developer;
+  List<String> _nodes = const ['', '', ''];
+  List<String> get nodes => List.unmodifiable(_nodes);
+  bool get customNodes => _nodes.any((value) => value.isNotEmpty);
+  Future<void> Function(Map<String, String>)? applyNodes;
+
+  Future<void> configureNodes(bool enabled, List<String> values) async {
+    await applyNodes?.call({
+      'developer': enabled.toString(),
+      'bitcoin': enabled ? values[0] : '',
+      'liquid': enabled ? values[1] : '',
+      'orderbook': enabled ? values[2] : '',
+    });
+  }
+
+  Future<void> setDeveloperMode(bool value) async {
+    if (_developer == value) return;
+    if (!value &&
+        (isBitcoinRegtest ||
+            isLiquidRegtest ||
+            testServer?.configured == true)) {
+      throw const FormatException(
+        'Switch to Testnet and leave the test server in Network first.',
+      );
+    }
+    await configureNodes(value, _nodes);
+    final prefs = await SharedPreferences.getInstance();
+    _developer = value;
+    if (!value) {
+      _nodes = const ['', '', ''];
+      await prefs.remove(_kNodes);
+    }
+    await prefs.setBool(_kDeveloper, value);
+    notifyListeners();
+  }
+
+  Future<void> setNodes(List<String> values) async {
+    if (!_developer) {
+      throw const FormatException('Enable developer mode first.');
+    }
+    await configureNodes(true, values);
+    _nodes = List.unmodifiable(values);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kNodes, values);
+    notifyListeners();
+  }
+
   bool _liquidDexEnabled = false;
-  bool get liquidDexEnabled => _liquidDexEnabled;
+  bool get liquidDexEnabled => _developer && _liquidDexEnabled;
 
   bool _pegEnabled = false;
-  bool get pegEnabled => _pegEnabled;
+  bool get pegEnabled => _developer && _pegEnabled;
 
   bool _loansEnabled = false;
-  bool get loansEnabled => _loansEnabled;
+  bool get loansEnabled => _developer && _loansEnabled;
 
   /// "Use Payjoin" on Bitcoin Receive (Settings › Advanced). Off in a fresh
   /// install: it only shows the control — making a link still asks the app
@@ -358,7 +437,12 @@ class AppState extends ChangeNotifier {
         prefs.getString(_kLiquidExplorer) ?? _kLiquidExplorerDefault;
     // One-time migration: earlier builds saved mainnet explorer URLs. This build
     // is testnet-locked, so rewrite the stale defaults to their testnet paths.
-    if (_btcExplorerUrl == 'https://mempool.space') {
+    if (const {
+      'https://mempool.space',
+      'https://mempool.space/',
+      'https://mempool.space/testnet',
+      'https://mempool.space/testnet/',
+    }.contains(_btcExplorerUrl)) {
       _btcExplorerUrl = _kBtcExplorerDefault;
       await prefs.setString(_kBtcExplorer, _btcExplorerUrl);
     }
@@ -366,12 +450,16 @@ class AppState extends ChangeNotifier {
       _liquidExplorerUrl = _kLiquidExplorerDefault;
       await prefs.setString(_kLiquidExplorer, _liquidExplorerUrl);
     }
+    _filters = prefs.getBool(_kFilters) ?? false;
     _autoSync = prefs.getBool(_kAutoSync) ?? true;
     _reduceEffects = prefs.getBool(_kReduceEffects) ?? false;
     _firstRunSeen = prefs.getBool(_kFirstRunSeen) ?? false;
     _fiatCurrency = prefs.getString(_kFiatCurrency) ?? 'USD';
     _bitcoinUnit = prefs.getString(_kBitcoinUnit) ?? 'btc';
     _balancesHidden = prefs.getBool(_kBalancesHidden) ?? false;
+    _developer = prefs.getBool(_kDeveloper) ?? false;
+    final saved = prefs.getStringList(_kNodes);
+    if (_developer && saved != null && saved.length == 3) _nodes = saved;
     _liquidDexEnabled = prefs.getBool(_kLiquidDexEnabled) ?? false;
     _pegEnabled = prefs.getBool(_kPegEnabled) ?? false;
     _loansEnabled = prefs.getBool(_kLoansEnabled) ?? false;
@@ -441,6 +529,8 @@ class AppState extends ChangeNotifier {
     bool bitcoin = true,
   }) {
     if (_activeWalletId != id) {
+      _syncState = SyncState.idle;
+      _syncDetail = null;
       cachedDashboard = null;
       cachedTransactions = null;
       _payjoinsUnderWay = const {};

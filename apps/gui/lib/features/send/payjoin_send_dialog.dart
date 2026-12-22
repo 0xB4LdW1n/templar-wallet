@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:templar_wallet/services/external_links.dart';
 
 import '../../app/app_state.dart';
 import '../../bridge/wallet_bridge.dart';
@@ -1274,7 +1274,7 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
         if (txid != null) ...[
           const SizedBox(height: AppSpacing.xs),
           Text(
-            'Broadcast to the Bitcoin ${app?.bitcoinNetworkName ?? 'testnet'}',
+            'Broadcast to the Bitcoin ${app?.bitcoinNetworkName ?? 'testnet4'}',
             textAlign: TextAlign.center,
             style: AppTypography.caption.copyWith(color: s.inkFaint),
           ),
@@ -1348,7 +1348,7 @@ class _PayjoinSendDialogState extends State<PayjoinSendDialog> {
         ),
         const SizedBox(height: AppSpacing.xs),
         Text(
-          'Broadcast to the Bitcoin ${app?.bitcoinNetworkName ?? 'testnet'}',
+          'Broadcast to the Bitcoin ${app?.bitcoinNetworkName ?? 'testnet4'}',
           textAlign: TextAlign.center,
           style: AppTypography.caption.copyWith(color: s.inkFaint),
         ),

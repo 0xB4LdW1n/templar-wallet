@@ -39,9 +39,9 @@ check_exports() {
 build_linux() {
   local bundle=apps/gui/build/linux/x64/release/bundle
   local name=TemplarWallet-linux-x64
-  cargo build --locked --release -p wallet-ffi
+  cargo build --locked --release -p wallet-ffi --features block-filters
   check_exports nm target/release/libwallet_ffi.so
-  (cd apps/gui && flutter pub get --enforce-lockfile && flutter build linux --release)
+  (cd apps/gui && flutter pub get --enforce-lockfile && flutter build linux --release --dart-define=TEMPLAR_BLOCK_FILTERS=true)
 
   # The Dart loader looks for <exe dir>/lib/libwallet_ffi.so.
   cp target/release/libwallet_ffi.so "$bundle/lib/"

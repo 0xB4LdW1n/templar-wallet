@@ -77,7 +77,7 @@ class DashboardData {
     required this.recentActivity,
     required this.syncState,
     this.liquidNetwork = 'liquid-testnet',
-    this.bitcoinNetwork = 'bitcoin-testnet',
+    this.bitcoinNetwork = 'bitcoin-testnet4',
   });
 
   final String walletId;
@@ -92,7 +92,7 @@ class DashboardData {
 
   bool get isLiquidRegtest => liquidNetwork == 'liquid-regtest';
 
-  /// `bitcoin-testnet` | `bitcoin-regtest` — where the Bitcoin side lives.
+  /// `bitcoin-testnet4` | `bitcoin-regtest` — where the Bitcoin side lives.
   final String bitcoinNetwork;
 
   bool get isBitcoinRegtest => bitcoinNetwork == 'bitcoin-regtest';

@@ -43,8 +43,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Local order book'), findsOneWidget);
-    expect(find.text('3 open routes'), findsOneWidget);
-    expect(find.text('Testnet'), findsOneWidget);
+    expect(find.text('1 open route'), findsOneWidget);
+    expect(find.text('Liquid testnet · Bitcoin testnet4'), findsOneWidget);
     expect(find.text('New offer'), findsOneWidget);
     expect(find.text('Maker posts; taker completes'), findsOneWidget);
     expect(find.text('Two-wallet test'), findsOneWidget);
@@ -74,9 +74,9 @@ void main() {
 
     final title = tester.widget<Text>(find.text('LiquiDEX').first);
     expect(title.style?.fontSize, AppTypography.pageTitle.fontSize);
-    expect(find.text('Markets · 3'), findsOneWidget);
+    expect(find.text('Markets · 1'), findsOneWidget);
     // Venues are sentence-case quiet tags, never shouted.
-    expect(find.text('HTLC demo'), findsNWidgets(2));
+    expect(find.text('HTLC demo'), findsNothing);
     expect(find.text('HTLC DEMO'), findsNothing);
     // Exactly one filled accent control: "New offer".
     expect(find.byType(PrimaryButton), findsOneWidget);

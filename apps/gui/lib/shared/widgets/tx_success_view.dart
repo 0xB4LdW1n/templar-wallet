@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:templar_wallet/services/external_links.dart';
 
 import '../../app/app_state.dart';
 import '../../features/send/models/tx_preview.dart';
@@ -79,7 +79,7 @@ class _TxSuccessDialog extends StatelessWidget {
         _isLiquid ? app?.liquidExplorerBase : app?.btcExplorerBase;
     final network = _isLiquid
         ? 'Liquid ${app?.liquidNetworkName ?? 'testnet'}'
-        : 'Bitcoin ${app?.bitcoinNetworkName ?? 'testnet'}';
+        : 'Bitcoin ${app?.bitcoinNetworkName ?? 'testnet4'}';
 
     final body = Column(
       mainAxisSize: MainAxisSize.min,

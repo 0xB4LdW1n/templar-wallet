@@ -4,7 +4,15 @@ All notable changes to Templar Wallet. Versions follow
 [Semantic Versioning](https://semver.org); while the version starts with 0,
 any release may change anything.
 
-## [Unreleased]
+## [0.1.2-testnet4.1]
+
+Testnet4 preview for test wallets. Compact block filters are available on all four platforms. The optional Tor helper is bundled on macOS.
+
+### Changed
+
+- Show the Bitcoin Testnet4 network and use its mempool.space explorer.
+  Keep custom explorers, Liquid testnet and lab regtest separate. Existing
+  Testnet3 swaps are read-only. This requires the matching Testnet4 engine.
 
 ### Repository
 

@@ -14,6 +14,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'tor_transport.dart';
 
 import '../features/protocol/models/protocol_portfolio.dart';
 import '../features/protocol/models/protocol_records.dart';
@@ -85,7 +86,7 @@ class ProtocolPortfolioSnapshot {
 
 class ProtocolPortfolioService extends ChangeNotifier {
   ProtocolPortfolioService._({http.Client? client, ProtocolStore? store})
-    : _client = client ?? http.Client(),
+    : _injected = client,
       _store = store ?? ProtocolStore.instance;
 
   static final ProtocolPortfolioService instance = ProtocolPortfolioService._();
@@ -97,7 +98,19 @@ class ProtocolPortfolioService extends ChangeNotifier {
     ProtocolStore? store,
   }) => ProtocolPortfolioService._(client: client, store: store);
 
-  final http.Client _client;
+  final http.Client? _injected;
+  int _generation = -1;
+  http.Client? _pool;
+  http.Client get _client {
+    if (_injected != null) return _injected;
+    if (_generation != WalletTransport.generation) {
+      _pool?.close();
+      _pool = null;
+      _generation = WalletTransport.generation;
+    }
+    return _pool ??= http.Client();
+  }
+
   final ProtocolStore _store;
   final Map<String, ProtocolPortfolioSnapshot> _snapshots = {};
   final Map<String, Future<ProtocolPortfolio>> _inFlight = {};

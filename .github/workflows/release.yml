@@ -131,7 +131,24 @@ jobs:
         working-directory: apps/gui
         run: |
           flutter pub get --enforce-lockfile
-          flutter build macos --release
+          flutter build macos --release --dart-define=TEMPLAR_TOR=true
+      - name: Check out matching Testnet4 helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: 0xB4LdW1n/templarlib
+          ref: 642e653f5910b42101f96b0844db0d16bc4b82fc
+          path: engine
+          persist-credentials: false
+      - name: Bundle and verify the universal Tor helper
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: |
+          export ENGINE="$GITHUB_WORKSPACE/engine"
+          cd "$ENGINE"
+          cargo build --locked --manifest-path experiments/network/Cargo.toml --target-dir target --example tor_check
+          cargo build --locked --manifest-path experiments/network/Cargo.toml --target-dir target --target x86_64-apple-darwin --example tor_check
+          cd "$GITHUB_WORKSPACE"
+          bash scripts/package_testnet4_macos.sh "$RUNNER_TEMP/Templar Wallet Testnet4.app"
       - name: Check both architectures are inside
         run: |
           app=apps/gui/build/macos/Build/Products/Release/templar_wallet.app
@@ -150,7 +167,7 @@ jobs:
         timeout-minutes: 20
         run: |
           for attempt in 1 2 3; do
-            ./scripts/make_dmg.sh && break
+            ./scripts/make_dmg.sh "$RUNNER_TEMP/Templar Wallet Testnet4.app" && break
             if (( attempt == 3 )); then exit 1; fi
             echo "::warning::make_dmg.sh failed (attempt $attempt of 3), retrying"
             hdiutil detach "/Volumes/Templar Wallet" -force 2>/dev/null || true
@@ -418,14 +435,14 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
       - name: Rust engine
-        run: cargo build --locked --release -p wallet-ffi
+        run: cargo build --locked --release -p wallet-ffi --features block-filters
       - name: Build the app
         working-directory: apps/gui
         run: |
           # A failing native command stops the step (pwsh otherwise carries on).
           $PSNativeCommandUseErrorActionPreference = $true
           flutter pub get --enforce-lockfile
-          flutter build windows --release
+          flutter build windows --release --dart-define=TEMPLAR_BLOCK_FILTERS=true
       - name: Bundle and zip
         run: |
           $bundle = (Resolve-Path 'apps/gui/build/windows/x64/runner/Release').Path

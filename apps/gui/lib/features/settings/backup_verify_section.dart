@@ -1,11 +1,6 @@
-// Settings → Security → Recovery phrase backup.
-//
-// The user types the phrase off their paper and the engine derives public keys
-// from it and compares them with this wallet's own. See `handlers/backup.rs`
-// for why re-entry replaced the old random-word quiz; the short version is that
-// a quiz cannot catch a transposed word, cannot catch a phrase belonging to a
-// different wallet, and cannot run at all for hardware or air-gap wallets —
-// which is exactly where an unverified backup is unrecoverable.
+// Software wallets check three random positions after the password gate.
+// Wallets without a stored phrase still require the full public-key check.
+// The two checks have separate reminder dates.
 
 import 'dart:io' show Platform;
 
@@ -31,29 +26,34 @@ class BackupVerifiedStore {
   BackupVerifiedStore._();
   static final instance = BackupVerifiedStore._();
 
-  String _key(String walletId) => 'backup_verified_$walletId';
+  String _key(String walletId, bool sample) =>
+      sample ? 'backup_sample_$walletId' : 'backup_verified_$walletId';
 
-  Future<DateTime?> lastVerified(String walletId) async {
+  Future<DateTime?> lastVerified(String walletId, {bool sample = false}) async {
     final prefs = await SharedPreferences.getInstance();
-    final ms = prefs.getInt(_key(walletId));
+    final ms = prefs.getInt(_key(walletId, sample));
     return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
   }
 
-  Future<void> markVerified(String walletId) async {
+  Future<void> markVerified(String walletId, {bool sample = false}) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_key(walletId), DateTime.now().millisecondsSinceEpoch);
+    await prefs.setInt(
+      _key(walletId, sample),
+      DateTime.now().millisecondsSinceEpoch,
+    );
   }
 }
 
-class BackupVerifyCard extends StatefulWidget {
-  const BackupVerifyCard({super.key, required this.walletId});
+class RecoveryPhraseRow extends StatefulWidget {
+  const RecoveryPhraseRow({super.key, required this.walletId, this.reveal});
+  final Future<bool> Function()? reveal;
   final String walletId;
 
   @override
-  State<BackupVerifyCard> createState() => _BackupVerifyCardState();
+  State<RecoveryPhraseRow> createState() => _RecoveryPhraseRowState();
 }
 
-class _BackupVerifyCardState extends State<BackupVerifyCard> {
+class _RecoveryPhraseRowState extends State<RecoveryPhraseRow> {
   DateTime? _lastVerified;
 
   @override
@@ -63,23 +63,34 @@ class _BackupVerifyCardState extends State<BackupVerifyCard> {
   }
 
   @override
-  void didUpdateWidget(covariant BackupVerifyCard old) {
+  void didUpdateWidget(covariant RecoveryPhraseRow old) {
     super.didUpdateWidget(old);
     if (old.walletId != widget.walletId) _load();
   }
 
   Future<void> _load() async {
-    final at = await BackupVerifiedStore.instance.lastVerified(widget.walletId);
-    if (mounted) setState(() => _lastVerified = at);
+    final id = widget.walletId;
+    final at = await BackupVerifiedStore.instance.lastVerified(
+      id,
+      sample: widget.reveal != null,
+    );
+    if (mounted && id == widget.walletId) setState(() => _lastVerified = at);
   }
 
   Future<void> _verify() async {
-    final ok = await showAppDialog<bool>(
-      context,
-      builder: (_) => _ReEntryDialog(walletId: widget.walletId),
-    );
-    if (ok == true) {
-      await BackupVerifiedStore.instance.markVerified(widget.walletId);
+    final reveal = widget.reveal;
+    final id = widget.walletId;
+    final ok = reveal != null
+        ? await reveal()
+        : await showAppDialog<bool>(
+            context,
+            builder: (_) => _ReEntryDialog(walletId: id),
+          );
+    if (ok == true && mounted && id == widget.walletId) {
+      await BackupVerifiedStore.instance.markVerified(
+        id,
+        sample: reveal != null,
+      );
       if (mounted) await _load();
     }
   }
@@ -120,7 +131,11 @@ class _BackupVerifyCardState extends State<BackupVerifyCard> {
         ? s.warning
         : s.success;
     final String state;
-    if (phone) {
+    if (widget.reveal != null) {
+      state = last == null
+          ? 'Check 3 random words'
+          : '3 words checked ${_ago(last)}';
+    } else if (phone) {
       // About thirty characters fit a phone row's subtitle.
       state = last == null
           ? 'Never verified'
@@ -138,30 +153,13 @@ class _BackupVerifyCardState extends State<BackupVerifyCard> {
           : 'Backup verified ${_ago(last)}';
     }
 
-    return SettingsGroup(
-      label: 'Backup check',
-      note:
-          'Type your written phrase back in and Templar checks that it really '
-          'restores this wallet. Nothing is revealed — the words you type are '
-          'turned into public keys and compared with this wallet\'s own, so a '
-          'wrong or out-of-order word simply fails.',
-      children: [
-        SettingsRow(
-          icon: icon,
-          title: 'Recovery phrase backup',
-          subtitle: state,
-          dot: dot,
-          chevron: phone,
-          onTap: phone ? _verify : null,
-          trailing: phone
-              ? null
-              : SecondaryButton(
-                  label: 'Verify backup',
-                  icon: Icons.fact_check_outlined,
-                  onPressed: _verify,
-                ),
-        ),
-      ],
+    return SettingsRow(
+      icon: widget.reveal == null ? icon : Icons.visibility_outlined,
+      title: widget.reveal == null ? 'Check written phrase' : 'View and verify',
+      subtitle: state,
+      dot: dot,
+      chevron: true,
+      onTap: _verify,
     );
   }
 }

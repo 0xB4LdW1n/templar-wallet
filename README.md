@@ -3,7 +3,7 @@
 > [!WARNING]
 > **Alpha software, testnet only.** Templar Wallet is still in alpha: expect
 > bugs, rough edges and breaking changes between releases. Everything runs on
-> Bitcoin testnet and Liquid testnet (plus a local Liquid regtest for
+> Bitcoin Testnet4 and Liquid testnet (plus a local Liquid regtest for
 > development) and mainnet is refused by design — use free test coins only,
 > and never import a recovery phrase that holds real funds.
 
@@ -70,7 +70,7 @@ Windows warn on first launch. How to get past that, per platform:
    on the device.
 3. **Create a wallet** with Liquid enabled. Write the recovery phrase down.
 4. Open **Receive** and fund the wallet from a faucet:
-   [Bitcoin testnet](https://coinfaucet.eu/en/btc-testnet/),
+   Bitcoin Testnet4 (verify the faucet serves Testnet4), or
    [Liquid testnet](https://liquidtestnet.com/faucet).
    Press **Sync**.
 5. Send a few sats back to yourself, look at the coins in **UTXOs**, freeze

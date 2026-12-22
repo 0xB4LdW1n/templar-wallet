@@ -13,6 +13,7 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
+import 'tor_transport.dart';
 
 import '../bridge/wallet_bridge.dart';
 
@@ -50,9 +51,20 @@ class HwiReleaseInfo {
 }
 
 class HwiInstaller {
-  HwiInstaller({http.Client? client}) : _client = client ?? http.Client();
+  HwiInstaller({http.Client? client}) : _injected = client;
 
-  final http.Client _client;
+  final http.Client? _injected;
+  int _generation = -1;
+  http.Client? _pool;
+  http.Client get _client {
+    if (_injected != null) return _injected;
+    if (_generation != WalletTransport.generation) {
+      _pool?.close();
+      _pool = null;
+      _generation = WalletTransport.generation;
+    }
+    return _pool ??= http.Client();
+  }
 
   static const _releaseApi =
       'https://api.github.com/repos/bitcoin-core/HWI/releases/latest';

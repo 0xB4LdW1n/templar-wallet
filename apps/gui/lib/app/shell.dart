@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'app_state.dart';
+import '../features/wallet_picker/entry_controls.dart' show TorButton;
+import '../services/tor_transport.dart';
 import 'back_handler.dart';
 import 'routes.dart';
 import 'shell_entry.dart';
@@ -1504,15 +1506,63 @@ class _ChromeIconButton extends StatelessWidget {
 Future<void> syncActiveWallet(AppState appState, WalletBridge bridge) async {
   final walletId = appState.activeWalletId;
   if (walletId == null) return;
-  appState.setSyncState(SyncState.syncing);
+  bool filtersEnabled() =>
+      appState.activeWalletBitcoin &&
+      appState.blockFilters &&
+      !appState.isBitcoinRegtest;
+  final filters = filtersEnabled();
+  if (filters && appState.syncState == SyncState.syncing) return;
+  final readProgress = appState.filterProgress;
+  appState.setSyncState(
+    SyncState.syncing,
+    detail: filters ? 'Finding peers…' : null,
+  );
+  Timer? timer;
+  if (filters && readProgress != null) {
+    var busy = false;
+    timer = Timer.periodic(const Duration(seconds: 2), (t) async {
+      if (busy) return;
+      busy = true;
+      try {
+        final h = await readProgress();
+        if (!t.isActive ||
+            appState.syncState != SyncState.syncing ||
+            appState.activeWalletId != walletId ||
+            h.length != 3 ||
+            !appState.blockFilters) {
+          return;
+        }
+        final status = h[2] > 0
+            ? 'Filters ${h[2]}'
+            : h[1] > 0
+            ? 'Filter headers ${h[1]}'
+            : h[0] > 0
+            ? 'Headers ${h[0]}'
+            : 'Finding peers…';
+        if (appState.syncDetail != status) {
+          appState.setSyncState(SyncState.syncing, detail: status);
+        }
+      } catch (_) {
+        // A route change may temporarily suspend progress reads.
+      } finally {
+        busy = false;
+      }
+    });
+  }
   final sw = Stopwatch()..start();
   try {
     final outcomes = await bridge.syncWallet(walletId);
+    if (walletId != appState.activeWalletId || filters != filtersEnabled()) {
+      return;
+    }
     sw.stop();
     debugPrint('[sync] done in ${sw.elapsedMilliseconds}ms — $outcomes');
     await applyWalletSync(appState, bridge, walletId, outcomes);
   } catch (e) {
     sw.stop();
+    if (walletId != appState.activeWalletId || filters != filtersEnabled()) {
+      return;
+    }
     debugPrint('[sync] failed after ${sw.elapsedMilliseconds}ms: $e');
     appState.setSyncState(SyncState.error);
     // Screens reload on syncVersion changes; bump even on failure so a
@@ -1520,6 +1570,8 @@ Future<void> syncActiveWallet(AppState appState, WalletBridge bridge) async {
     // syncing) still gets a chance to render the cached/offline data
     // instead of staying on the shimmer.
     appState.bumpSync();
+  } finally {
+    timer?.cancel();
   }
 }
 
@@ -1566,7 +1618,10 @@ void scheduleAutoSync(BuildContext context, WalletBridge bridge) {
   bool compact = false,
 }) => switch (state) {
   SyncState.synced => (s.success, 'Synced'),
-  SyncState.syncing => (s.inkSecondary, 'Syncing…'),
+  SyncState.syncing => (
+    s.inkSecondary,
+    compact ? 'Syncing…' : (detail ?? 'Syncing…'),
+  ),
   SyncState.warning => (
     s.warning,
     compact ? 'Partial' : (detail ?? 'Partial sync'),
@@ -1673,6 +1728,7 @@ class _SidebarFooterState extends State<_SidebarFooter> {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xs),
+                if (torAvailable) const TorButton(compact: true),
                 syncButton,
                 const SizedBox(height: AppSpacing.xs),
                 themeButton,
@@ -1704,6 +1760,7 @@ class _SidebarFooterState extends State<_SidebarFooter> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (torAvailable) const TorButton(compact: true),
               syncButton,
               const SizedBox(width: AppSpacing.xs),
               themeButton,

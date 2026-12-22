@@ -68,6 +68,39 @@ pub unsafe extern "C" fn wallet_set_data_dir(path: *const c_char) -> i32 {
     }
 }
 
+// Keep a read lease for an entire call, including network work outside
+// the engine mutex. Writers drain the previous mode before activating the next.
+#[cfg(feature = "block-filters")]
+static READY: std::sync::RwLock<bool> = std::sync::RwLock::new(!cfg!(feature = "tor-session"));
+
+/// 0 suspends calls, 1 selects direct, 2 requires authenticated Tor.
+/// # Safety
+/// In mode 2 token must be a NUL-terminated string valid for this call.
+#[cfg(feature = "tor-session")]
+#[no_mangle]
+pub unsafe extern "C" fn wallet_set_route(mode: u8, port: u16, token: *const c_char) -> i32 {
+    let _drain = templarlib::filters::drain();
+    let Ok(mut ready) = READY.write() else {
+        return 1;
+    };
+    *ready = false;
+    match mode {
+        0 => return 0,
+        1 => templarlib::clear_tor(),
+        2 if !token.is_null() => {
+            let Ok(key) = CStr::from_ptr(token).to_str() else {
+                return 1;
+            };
+            if !templarlib::install_tor(port, key) {
+                return 1;
+            }
+        }
+        _ => return 1,
+    }
+    *ready = true;
+    0
+}
+
 /// Call a wallet method.
 ///
 /// # Safety
@@ -75,6 +108,14 @@ pub unsafe extern "C" fn wallet_set_data_dir(path: *const c_char) -> i32 {
 /// The returned pointer must be freed with `wallet_free_string`.
 #[no_mangle]
 pub unsafe extern "C" fn wallet_call(method: *const c_char, params: *const c_char) -> *mut c_char {
+    #[cfg(feature = "block-filters")]
+    let Ok(lease) = READY.read() else {
+        return error_cstring("Network unavailable");
+    };
+    #[cfg(feature = "block-filters")]
+    if !*lease {
+        return error_cstring("Network mode is changing");
+    }
     let method_str = match CStr::from_ptr(method).to_str() {
         Ok(s) => s,
         Err(_) => return error_cstring("invalid method string"),
@@ -96,15 +137,51 @@ pub unsafe extern "C" fn wallet_call(method: *const c_char, params: *const c_cha
     // app. Catch it and surface it as a normal error; recover a poisoned lock
     // (the state may be mid-mutation, but every handler validates before it
     // persists, so continuing beats killing the process).
-    let response = std::panic::catch_unwind(|| ENGINE.call(method_str, &params_val))
-        .unwrap_or_else(|panic| {
-            let msg = panic
-                .downcast_ref::<&str>()
-                .map(|s| s.to_string())
-                .or_else(|| panic.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "unknown panic".to_string());
-            serde_json::json!({ "err": format!("internal error ({method_str}): {msg}") })
-        });
+    let response = std::panic::catch_unwind(|| {
+        #[cfg(feature = "block-filters")]
+        if method_str == "set_bitcoin_sync" {
+            // Drain the previous sync before acknowledging a privacy change.
+            drop(lease);
+            let _drain = templarlib::filters::drain();
+            let Ok(guard) = READY.write() else {
+                return serde_json::json!({"err":"Network unavailable"});
+            };
+            if !*guard {
+                return serde_json::json!({"err":"Network mode is changing"});
+            }
+            return match params_val["method"].as_str() {
+                Some(method @ ("electrum" | "filters")) => {
+                    templarlib::filters::select(method == "filters");
+                    serde_json::json!({"ok":true})
+                }
+                _ => serde_json::json!({"err":"Invalid Bitcoin sync method"}),
+            };
+        }
+        #[cfg(feature = "block-filters")]
+        if method_str == "bitcoin_sync_progress" {
+            return serde_json::json!({"ok":templarlib::filters::progress()});
+        }
+        #[cfg(feature = "block-filters")]
+        if method_str == "set_developer_nodes" {
+            return match ENGINE.configure_nodes(&params_val) {
+                Ok(()) => serde_json::json!({"ok":true}),
+                Err(e) => serde_json::json!({"err":e}),
+            };
+        }
+        #[cfg(feature = "block-filters")]
+        if matches!(method_str, "lock_vault" | "close_wallet") {
+            templarlib::filters::cancel();
+        }
+        ENGINE.call(method_str, &params_val)
+    })
+    .unwrap_or_else(|panic| {
+        let msg = panic
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".to_string());
+        serde_json::json!({ "err": format!("internal error ({method_str}): {msg}") })
+    });
 
     let mut response = response;
     let mut params_val = params_val;

@@ -111,7 +111,7 @@ if (( BUILD_SO )); then
   # The USB hardware stack (hidapi, serialport, Jade, Ledger) does not build or
   # run on Android: --no-default-features leaves it out; QR air-gap stays.
   echo "== cargo ndk ($MODE): ${ABIS[*]} → $JNI"
-  CARGO_ARGS=(build -p wallet-ffi --no-default-features)
+  CARGO_ARGS=(build -p wallet-ffi --no-default-features --features block-filters)
   # CI builds exactly what Cargo.lock says; a stale lockfile fails there
   # instead of being rewritten.
   if [[ -n "${CI:-}" ]]; then CARGO_ARGS+=(--locked); fi
@@ -158,7 +158,7 @@ PUB_ARGS=(pub get)
 # In CI pubspec.lock decides every package version, as in the desktop builds.
 if [[ -n "${CI:-}" ]]; then PUB_ARGS+=(--enforce-lockfile); fi
 (cd "$APP" && flutter "${PUB_ARGS[@]}" >/dev/null \
-  && flutter build apk "--$MODE" --split-per-abi --target-platform android-arm64,android-x64)
+  && flutter build apk "--$MODE" --dart-define=TEMPLAR_BLOCK_FILTERS=true --split-per-abi --target-platform android-arm64,android-x64)
 OUT_DIR="$APP/build/app/outputs/flutter-apk"
 for abi in "${ABIS[@]}"; do
   apk="$OUT_DIR/app-$abi-$MODE.apk"

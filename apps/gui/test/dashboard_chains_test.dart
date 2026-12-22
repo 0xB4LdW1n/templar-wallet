@@ -290,7 +290,7 @@ void main() {
     _desktopWindow(t);
     SharedPreferences.setMockInitialValues({
       'balance_visit_v1_$_wallet': jsonEncode({
-        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet'): 2900000,
+        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet4'): 2900000,
         BalanceVisitStore.key('liquid', 'liquid-testnet'): 1000000,
       }),
     });
@@ -303,7 +303,7 @@ void main() {
     expect(_rich('since your last visit'), findsNothing);
 
     final kept = await BalanceVisitStore.instance.load(_wallet);
-    expect(kept[BalanceVisitStore.key('bitcoin', 'bitcoin-testnet')], 3000000);
+    expect(kept[BalanceVisitStore.key('bitcoin', 'bitcoin-testnet4')], 3000000);
   });
 
   testWidgets('with both chains moved, each row says its part of the whole', (
@@ -312,7 +312,7 @@ void main() {
     _desktopWindow(t);
     SharedPreferences.setMockInitialValues({
       'balance_visit_v1_$_wallet': jsonEncode({
-        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet'): 2900000,
+        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet4'): 2900000,
         BalanceVisitStore.key('liquid', 'liquid-testnet'): 1200000,
       }),
     });
@@ -337,7 +337,7 @@ void main() {
     _desktopWindow(t);
     SharedPreferences.setMockInitialValues({
       'balance_visit_v1_$_wallet': jsonEncode({
-        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet'): 3000000,
+        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet4'): 3000000,
       }),
     });
     final bridge = _Bridge(_data(btc: _btc(3000000), lbtc: _lbtc(1000000)));
@@ -406,7 +406,7 @@ void main() {
     addTearDown(t.view.reset);
     SharedPreferences.setMockInitialValues({
       'balance_visit_v1_$_wallet': jsonEncode({
-        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet'): 2900000,
+        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet4'): 2900000,
       }),
     });
     await _open(t, _Bridge(_data(btc: _btc(3000000), lbtc: _lbtc(1000000))));

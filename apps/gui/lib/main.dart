@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show Platform, stderr;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -15,6 +15,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'app/app_state.dart';
+import 'features/wallet_picker/tor_check.dart';
 import 'app/router.dart';
 import 'bridge/bridge_provider.dart';
 import 'bridge/ffi_wallet_bridge.dart';
@@ -41,6 +42,10 @@ void main() {
       // wallet does not ask a font CDN for anything: if a style ever names a
       // weight that is not bundled, it falls back locally instead.
       GoogleFonts.config.allowRuntimeFetching = false;
+      if (torAvailable) {
+        runApp(const TorGate());
+        await TorSession.instance.initialize();
+      }
       if (Platform.isAndroid) {
         // Draw under the status and navigation bars — what Android 15 enforces
         // anyway, opted into here for every version. Screens keep their content
@@ -97,6 +102,30 @@ void main() {
       }
       final appState = AppState();
       await appState.loadPrefs();
+      if (filtersAvailable && bridgeLoadError == null) {
+        appState.applyNodes = FfiWalletBridge.setDeveloperNodes;
+        try {
+          appState.applyBitcoinSync = FfiWalletBridge.setBitcoinSync;
+          appState.filterProgress = FfiWalletBridge.filterProgress;
+          await FfiWalletBridge.setBitcoinSync(appState.blockFilters);
+          await appState.configureNodes(appState.developerMode, appState.nodes);
+        } on FormatException {
+          // A saved endpoint may be invalid after an upgrade. Never contact
+          // a different server silently, or leave startup waiting forever.
+          runApp(
+            const MaterialApp(
+              home: Scaffold(
+                body: Center(
+                  child: Text(
+                    'Could not apply network settings. Wallet access is blocked.',
+                  ),
+                ),
+              ),
+            ),
+          );
+          return;
+        }
+      }
       // Which Liquid network the engine is on (testnet or a local regtest).
       // Best-effort: a failed read leaves the shell without its regtest strip,
       // and the settings screen reports the real error when opened.
@@ -116,12 +145,12 @@ void main() {
       }
       // Warm up BTC price in background
       PriceService.instance.fetch();
-      runApp(
-        ChangeNotifierProvider.value(
-          value: appState,
-          child: const TemplarWalletApp(),
-        ),
+      final wallet = ChangeNotifierProvider.value(
+        value: appState,
+        child: const TemplarWalletApp(),
       );
+      runApp(torAvailable ? TorGate(wallet: wallet) : wallet);
+      if (torAvailable) stderr.writeln('Templar: wallet initialized');
     },
     (error, stack) {
       CrashLog.instance.error(error, stack);
@@ -249,6 +278,7 @@ class _TemplarWalletAppState extends State<TemplarWalletApp> {
     if (_linksArmed) return;
     _linksArmed = true;
     ProtocolLinkService.instance.arm((uri) {
+      if (!mounted || !context.read<AppState>().loansEnabled) return;
       appRouter.go(
         '${AppRoutes.protocol}?link=${Uri.encodeQueryComponent(uri.toString())}',
       );
