@@ -136,7 +136,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: 0xB4LdW1n/templarlib
-          ref: 642e653f5910b42101f96b0844db0d16bc4b82fc
+          ref: 8a89865682c963d6f08a7c02227f4061cb312e98
           path: engine
           persist-credentials: false
       - name: Bundle and verify the universal Tor helper

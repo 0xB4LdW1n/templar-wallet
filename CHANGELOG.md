@@ -4,7 +4,7 @@ All notable changes to Templar Wallet. Versions follow
 [Semantic Versioning](https://semver.org); while the version starts with 0,
 any release may change anything.
 
-## [0.1.2-testnet4.1]
+## [0.1.2]
 
 Testnet4 preview for test wallets. Compact block filters are available on all four platforms. The optional Tor helper is bundled on macOS.
 
