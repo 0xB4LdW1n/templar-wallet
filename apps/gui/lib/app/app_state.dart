@@ -42,6 +42,12 @@ class AppState extends ChangeNotifier {
   String? _activeWalletName;
   String? get activeWalletName => _activeWalletName;
 
+  void applyWalletAppearance(String name, int? accent) {
+    _activeWalletName = name;
+    cachedDashboard = null;
+    setAccent(accent == null ? null : Color(accent));
+  }
+
   String? _activeWalletType;
   String? get activeWalletType => _activeWalletType;
 
@@ -151,8 +157,8 @@ class AppState extends ChangeNotifier {
   /// `active.bitcoin.network`.
   bool get isBitcoinRegtest => _testServer?.active.bitcoin.isRegtest ?? false;
 
-  /// `testnet` | `regtest`, for wording.
-  String get bitcoinNetworkName => isBitcoinRegtest ? 'regtest' : 'testnet';
+  String get bitcoinNetworkName =>
+      _testServer?.active.bitcoin.shortName ?? 'testnet4';
   String get liquidNetworkName => _liquidNetwork?.shortName ?? 'testnet';
 
   /// The Liquid chain in words: "Liquid testnet", "Liquid regtest", or the
@@ -165,7 +171,11 @@ class AppState extends ChangeNotifier {
 
   /// Explorer bases for links, or null when the chain is a regtest no public
   /// explorer knows.
-  String? get btcExplorerBase => isBitcoinRegtest ? null : _btcExplorerUrl;
+  String? get btcExplorerBase => switch (bitcoinNetworkName) {
+    'testnet4' => _btcExplorerUrl,
+    'testnet' => 'https://mempool.space/testnet',
+    _ => null,
+  };
   String? get liquidExplorerBase => isLiquidRegtest ? null : _liquidExplorerUrl;
 
   SyncState _syncState = SyncState.idle;
@@ -198,7 +208,7 @@ class AppState extends ChangeNotifier {
   static const _kPayjoinReceiveEnabled =
       'pref_advanced_payjoin_receive_enabled';
   static const _kPayjoinEnabled = 'pref_payjoin_enabled';
-  static const _kBtcExplorerDefault = 'https://mempool.space/testnet';
+  static const _kBtcExplorerDefault = 'https://mempool.space/testnet4';
   static const _kLiquidExplorerDefault =
       'https://blockstream.info/liquidtestnet';
 
@@ -235,7 +245,18 @@ class AppState extends ChangeNotifier {
 
   /// 'en' or 'it'
 
-  bool _autoSync = true;
+  bool _startTor = false;
+  bool get startTor => _startTor;
+  Future<void> setStartTor(bool enabled) async {
+    _startTor = enabled;
+    notifyListeners();
+    await (await SharedPreferences.getInstance()).setBool(
+      'pref_start_tor',
+      enabled,
+    );
+  }
+
+  bool _autoSync = false;
   bool get autoSync => _autoSync;
 
   /// "Reduce effects" — disables GPU-expensive visuals (frosted blur) for
@@ -358,7 +379,12 @@ class AppState extends ChangeNotifier {
         prefs.getString(_kLiquidExplorer) ?? _kLiquidExplorerDefault;
     // One-time migration: earlier builds saved mainnet explorer URLs. This build
     // is testnet-locked, so rewrite the stale defaults to their testnet paths.
-    if (_btcExplorerUrl == 'https://mempool.space') {
+    if (const {
+      'https://mempool.space',
+      'https://mempool.space/',
+      'https://mempool.space/testnet',
+      'https://mempool.space/testnet/',
+    }.contains(_btcExplorerUrl)) {
       _btcExplorerUrl = _kBtcExplorerDefault;
       await prefs.setString(_kBtcExplorer, _btcExplorerUrl);
     }
@@ -366,7 +392,8 @@ class AppState extends ChangeNotifier {
       _liquidExplorerUrl = _kLiquidExplorerDefault;
       await prefs.setString(_kLiquidExplorer, _liquidExplorerUrl);
     }
-    _autoSync = prefs.getBool(_kAutoSync) ?? true;
+    _startTor = prefs.getBool('pref_start_tor') ?? false;
+    _autoSync = prefs.getBool(_kAutoSync) ?? false;
     _reduceEffects = prefs.getBool(_kReduceEffects) ?? false;
     _firstRunSeen = prefs.getBool(_kFirstRunSeen) ?? false;
     _fiatCurrency = prefs.getString(_kFiatCurrency) ?? 'USD';

@@ -1,6 +1,8 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
+#include <fstream>
+#include <filesystem>
 
 #include <app_links/app_links_plugin_c_api.h>
 
@@ -15,6 +17,17 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     return EXIT_SUCCESS;
   }
 
+  wchar_t root[MAX_PATH];
+  DWORD length = GetEnvironmentVariableW(L"APPDATA", root, MAX_PATH);
+  if (length && length < MAX_PATH) {
+    std::ifstream input(std::filesystem::path(root) / ".templar-wallet" / "endpoints");
+    std::string line;
+    for (auto key : {"TEMPLAR_ELECTRUM_URL", "TEMPLAR_LIQUID_ELECTRUM_URL", "TEMPLAR_PAYJOIN_OHTTP_RELAYS"}) {
+      if (!std::getline(input, line)) break;
+      if (!line.empty() && !GetEnvironmentVariableA(key, nullptr, 0))
+        SetEnvironmentVariableA(key, line.c_str());
+    }
+  }
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {

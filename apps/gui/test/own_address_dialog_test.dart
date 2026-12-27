@@ -30,6 +30,9 @@ class _Bridge implements WalletBridge {
     bool fresh = false,
   }) async {
     askedFresh = askedFresh || fresh;
+    if (fresh) {
+      return const AddressInfo(address: 'tb1qfresh', index: 8, asset: 'BTC');
+    }
     return const AddressInfo(address: _unused, index: 7, asset: 'BTC');
   }
 
@@ -94,6 +97,18 @@ void main() {
       'address_label_hues_v1': json.encode({_savings: 3}),
     });
     AddressLabelStore.instance.debugReset();
+  });
+
+  testWidgets('refresh derives a new address without selecting it', (t) async {
+    final bridge = _Bridge();
+    final picked = _open(t, bridge);
+    await picked();
+    await t.tap(find.byTooltip('New address'));
+    await t.pumpAndSettle();
+    expect(bridge.askedFresh, isTrue);
+    await t.tap(find.text('#8'));
+    await t.pumpAndSettle();
+    expect(await picked(), 'tb1qfresh');
   });
 
   testWidgets('one window lists the unused address and the used ones, the '

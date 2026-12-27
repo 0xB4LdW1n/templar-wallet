@@ -30,34 +30,17 @@ the workspace `Cargo.toml` is, unless it says otherwise.
 
 The wallet engine lives in its own repository,
 [templarlib](https://github.com/0xB4LdW1n/templarlib).
-`apps/tui/Cargo.toml` and `crates/wallet-ffi/Cargo.toml` name it by git tag
-(`tag = "vX.Y.Z"`) and `Cargo.lock` pins that tag's commit, so the first
-build fetches it from GitHub like any other dependency. CI, the release
-workflow and the helper scripts build the same way.
+Both clients pin the same Testnet4 revision in `apps/tui/Cargo.toml` and
+`crates/wallet-ffi/Cargo.toml`. Cargo applies the local
+[core patch](../../vendor/templar-core/README.md) to both. Keep these
+manifests, the patched core and `Cargo.lock` together when upgrading.
+A local override of templarlib alone can pull in a second copy of the
+core with independent routing state. Check `cargo tree -p wallet-ffi`
+for a single core before testing Tor.
 
-**Building against a local templarlib.** To try engine changes in the
-wallet before they are tagged, clone templarlib next to the wallet and
-override the git source with a Cargo patch:
-
-```bash
-cargo build --config 'patch."https://github.com/0xB4LdW1n/templarlib".templarlib.path="../templarlib/crates/templarlib"'
-```
-
-or put the same table in an untracked `.cargo/config.toml`:
-
-```toml
-[patch."https://github.com/0xB4LdW1n/templarlib"]
-templarlib = { path = "../templarlib/crates/templarlib" }
-```
-
-While the patch is active Cargo rewrites `Cargo.lock` (the `source` lines
-of `templarlib` and `templar-core` disappear), so `--locked` builds fail.
-Never commit that `Cargo.lock` or the config file; drop the patch and
-`git restore Cargo.lock` when done.
-
-**Bumping the engine.** Tag the new version in templarlib, change
-`tag = "vX.Y.Z"` in both manifests, run `cargo update -p templarlib`, and
-commit the manifests and `Cargo.lock` together.
+On macOS, run `./scripts/build_debug_desktop_android.sh` to build the
+macOS debug app and the ARM64 phone APK on the Desktop. The debug app
+uses the existing vault. Close other copies before launching it.
 
 ## Toolchains
 

@@ -3,6 +3,7 @@
 #
 #   ./scripts/build_android.sh              # debug APKs (sideload / adb install)
 #   ./scripts/build_android.sh --release    # release APKs
+#   ./scripts/build_android.sh --phone-only # ARM64 phone only, skip emulator
 #   ./scripts/build_android.sh --so-only    # just refresh jniLibs
 #   ./scripts/build_android.sh --apk-only   # APKs from the jniLibs already built
 #
@@ -29,6 +30,7 @@ NDK_VER="28.2.13676358"
 # What gets installed when cargo-ndk is missing; any 4.x builds this.
 CARGO_NDK_VER="4.1.2"
 MIN_SDK=24
+PLATFORMS=android-arm64,android-x64
 ABIS=(arm64-v8a x86_64)
 RUST_TARGETS=(aarch64-linux-android x86_64-linux-android)
 
@@ -37,6 +39,11 @@ for a in "$@"; do
   case "$a" in
     --release) MODE=release ;;
     --debug) MODE=debug ;;
+    --phone-only)
+      ABIS=(arm64-v8a)
+      RUST_TARGETS=(aarch64-linux-android)
+      PLATFORMS=android-arm64
+      ;;
     --so-only) BUILD_APK=0 ;;
     --apk-only) BUILD_SO=0 ;;
     *) echo "unknown arg: $a" >&2; exit 2 ;;
@@ -158,7 +165,7 @@ PUB_ARGS=(pub get)
 # In CI pubspec.lock decides every package version, as in the desktop builds.
 if [[ -n "${CI:-}" ]]; then PUB_ARGS+=(--enforce-lockfile); fi
 (cd "$APP" && flutter "${PUB_ARGS[@]}" >/dev/null \
-  && flutter build apk "--$MODE" --split-per-abi --target-platform android-arm64,android-x64)
+  && flutter build apk "--$MODE" --split-per-abi --target-platform "$PLATFORMS")
 OUT_DIR="$APP/build/app/outputs/flutter-apk"
 for abi in "${ABIS[@]}"; do
   apk="$OUT_DIR/app-$abi-$MODE.apk"
@@ -166,4 +173,6 @@ for abi in "${ABIS[@]}"; do
   printf '== APK %-10s %5s  %s\n' "$abi" "$(du -h "$apk" | cut -f1)" "$apk"
 done
 echo "   phone:    adb install -r \"$OUT_DIR/app-arm64-v8a-$MODE.apk\""
-echo "   emulator: adb install -r \"$OUT_DIR/app-<abi of the AVD>-$MODE.apk\""
+if [[ "${#ABIS[@]}" -gt 1 ]]; then
+  echo "   emulator: adb install -r \"$OUT_DIR/app-<abi of the AVD>-$MODE.apk\""
+fi

@@ -1,10 +1,7 @@
 // Per-wallet co-signer labels, kept on this device.
 //
-// Same home as the wallet's own name override and accent colour
-// ([WalletCustomizationStore]): SharedPreferences, not the encrypted registry.
-// That is a deliberate limit — labels are local, so they do not travel to
-// another machine, are not in a backup, and are not part of anything the
-// wallet exports. Nothing about spending depends on them.
+// The optional metadata export carries these labels separately from the
+// wallet backup. Nothing about spending depends on them.
 
 import 'dart:convert';
 

@@ -3,6 +3,13 @@ import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
+    let keys = ["TEMPLAR_ELECTRUM_URL", "TEMPLAR_LIQUID_ELECTRUM_URL", "TEMPLAR_PAYJOIN_OHTTP_RELAYS"]
+    if let home = ProcessInfo.processInfo.environment["HOME"],
+       let text = try? String(contentsOfFile: home + "/.templar-wallet/endpoints", encoding: .utf8) {
+      for (key, value) in zip(keys, text.components(separatedBy: "\n")) where !value.isEmpty {
+        setenv(key, value, 0)
+      }
+    }
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
     self.contentViewController = flutterViewController

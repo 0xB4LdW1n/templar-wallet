@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../test_coins/test_coins.dart';
 import '../test_coins/test_coins_card.dart';
 import '../../app/routes.dart';
+import '../../app/shell.dart' show syncActiveWallet;
 import '../../app/app_state.dart';
 import '../../bridge/bridge_provider.dart';
 import '../../bridge/wallet_bridge.dart';
@@ -389,20 +390,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 onRepair: _canRepair ? _repairWallet : null,
                 repairing: _repairing,
               )
-            : _DashboardContent(
-                data: _data!,
-                lastVisit: _visitWallet == _data!.walletId
-                    ? _seenBalances
-                    : null,
-                paymentsSince: _paymentsSince,
-                walletInfo: _walletInfo,
-                history: _history,
-                historyFailed: _historyFailed,
-                hiddenAssets: _hiddenAssets,
-                issuedAssets: _issuedAssets,
-                showHidden: _showHidden,
-                onToggleShowHidden: () =>
-                    setState(() => _showHidden = !_showHidden),
+            : ChangeNotifierProvider(
+                key: ValueKey(_data!.walletId),
+                create: (_) => ShareSelection(),
+                child: RefreshIndicator(
+                  notificationPredicate: (n) =>
+                      Theme.of(context).platform == TargetPlatform.android &&
+                      n.depth == 0,
+                  onRefresh: () async {
+                    final state = context.read<AppState>();
+                    if (state.syncState != SyncState.syncing) {
+                      await syncActiveWallet(state, _bridge);
+                    }
+                  },
+                  child: _DashboardContent(
+                    data: _data!,
+                    lastVisit: _visitWallet == _data!.walletId
+                        ? _seenBalances
+                        : null,
+                    paymentsSince: _paymentsSince,
+                    walletInfo: _walletInfo,
+                    history: _history,
+                    historyFailed: _historyFailed,
+                    hiddenAssets: _hiddenAssets,
+                    issuedAssets: _issuedAssets,
+                    showHidden: _showHidden,
+                    onToggleShowHidden: () =>
+                        setState(() => _showHidden = !_showHidden),
+                  ),
+                ),
               ),
       ),
     );
@@ -508,6 +524,7 @@ class _PageColumn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.all(AppSpacing.pagePadding(context)),
       children: [
         Align(
@@ -1241,6 +1258,11 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
 
   _ChartRange _range = _ChartRange.d30;
   _ChainFilter _chain = _ChainFilter.all;
+  static _ChainFilter _filter(String? pinned) => switch (pinned) {
+    _kBitcoin => _ChainFilter.btc,
+    _kLiquid => _ChainFilter.liquid,
+    _ => _ChainFilter.all,
+  };
 
   List<PricePoint> _prices = const [];
   bool _pricesLoaded = false;
@@ -1386,10 +1408,10 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
   }
 
   void _selectChain(_ChainFilter c) {
-    if (c == _chain) return;
-    setState(() {
-      _chain = c;
-      _hover = null;
+    context.read<ShareSelection>().pin(switch (c) {
+      _ChainFilter.all => null,
+      _ChainFilter.btc => _kBitcoin,
+      _ChainFilter.liquid => _kLiquid,
     });
   }
 
@@ -1523,13 +1545,24 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
     final watchOnly = context.select<AppState, bool>(
       (st) => st.isActiveWalletWatchOnly,
     );
+    final chain = context.select<ShareSelection, _ChainFilter>(
+      (s) => _filter(s.pinned),
+    );
+    if (chain != _chain) {
+      _hover = null;
+      _chain = chain;
+    }
     final history = widget.history;
     final bothChains =
         history != null && history.hasBitcoin && history.hasLiquid;
-    // The chain switch is one choice for the whole hero: it filters the
-    // figure, its other denomination and the chart together. It only exists
-    // on a wallet with both chains, so anything else reads as "all".
-    final chain = bothChains ? _chain : _ChainFilter.all;
+    final incoming = widget.data.recentActivity.where(
+      (t) =>
+          !t.isConfirmed &&
+          t.direction == 'incoming' &&
+          (chain == _ChainFilter.all ||
+              t.chain == (chain == _ChainFilter.btc ? _kBitcoin : _kLiquid)) &&
+          (t.ticker == 'BTC' || t.ticker == 'LBTC' || t.ticker == 'L-BTC'),
+    );
     int satsOf((int, int) held) => switch (chain) {
       _ChainFilter.all => held.$1 + held.$2,
       _ChainFilter.btc => held.$1,
@@ -1617,6 +1650,30 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
                   delta: _delta(points),
                   period: _range.period,
                 ),
+                if (!hidden && incoming.isNotEmpty)
+                  Text.rich(
+                    TextSpan(
+                      style: AppTypography.label.copyWith(
+                        color: s.inkSecondary,
+                      ),
+                      children: [
+                        TextSpan(
+                          text: 'Incoming · ',
+                          style: TextStyle(color: s.success),
+                        ),
+                        TextSpan(
+                          text: _activityAmount(incoming.first),
+                          style: AppTypography.numericSmall.copyWith(
+                            color: s.inkSecondary,
+                          ),
+                        ),
+                        TextSpan(
+                          text:
+                              ' · Pending${incoming.length > 1 ? ' · ${incoming.length - 1} more' : ''}',
+                        ),
+                      ],
+                    ),
+                  ),
                 if (!hidden && since != null)
                   Padding(
                     padding: const EdgeInsets.only(top: AppSpacing.xs),
@@ -2602,6 +2659,15 @@ Widget _tokenRow(
 
 /// One transaction: which way it went, what it was, how settled it is, and
 /// how much.
+/// The engine's amount with the direction's sign: "+" for incoming,
+/// a true minus for outgoing. A self-transfer keeps its own string.
+String _activityAmount(RecentActivityItem tx) {
+  final raw = tx.amount.trim();
+  if (tx.direction == 'self') return raw;
+  final bare = raw.replaceFirst(RegExp(r'^[+\-−]'), '');
+  return tx.direction == 'incoming' ? '+$bare' : '−$bare';
+}
+
 class _ActivityRow extends StatelessWidget {
   const _ActivityRow({required this.tx, this.gutter = kListPad});
 
@@ -2611,15 +2677,6 @@ class _ActivityRow extends StatelessWidget {
   /// "tb1q…4x2p" as the engine gives it, or the txid cut the same way.
   static String _short(String s) =>
       s.length <= 14 ? s : '${s.substring(0, 6)}…${s.substring(s.length - 4)}';
-
-  /// The engine's amount with the direction's sign: "+" for incoming,
-  /// a true minus for outgoing. A self-transfer keeps its own string.
-  String get _signed {
-    final raw = tx.amount.trim();
-    if (tx.direction == 'self') return raw;
-    final bare = raw.replaceFirst(RegExp(r'^[+\-−]'), '');
-    return tx.direction == 'incoming' ? '+$bare' : '−$bare';
-  }
 
   /// The fiat value of a BTC/LBTC amount, read off the engine's own string;
   /// null for a token (no price) or anything that does not parse.
@@ -2670,7 +2727,7 @@ class _ActivityRow extends StatelessWidget {
           (isSelf
               ? 'Internal transfer'
               : isIn
-              ? 'Received'
+              ? (tx.isConfirmed ? 'Received' : 'Incoming')
               : 'Sent'),
       subtitle: Text.rich(
         TextSpan(
@@ -2691,7 +2748,7 @@ class _ActivityRow extends StatelessWidget {
       trailing: AnimatedBuilder(
         animation: PriceService.instance,
         builder: (_, _) => ListAmount(
-          value: masked ? kMaskedAmount : _signed,
+          value: masked ? kMaskedAmount : _activityAmount(tx),
           unit: masked ? null : _fiat,
           valueColor: isIn ? s.success : s.ink,
           maxWidth: 160,
@@ -2712,8 +2769,7 @@ class _ActivityRow extends StatelessWidget {
 //
 // The ring and the ledger share one selection ([ShareSelection]). The pointer
 // on a slice or on a chain's row previews that chain — the other one drains —
-// and a tap pins it: the activity narrows to it. The selection stays in this
-// card; the hero's chain switch is the chart's own.
+// and a tap pins it: the activity narrows to it. The balance chart follows the pin.
 //
 // Four things here are alive, each a fact (design.md, "Motion"): a chain with
 // a payment still unconfirmed breathes and says how many; a balance that
@@ -2761,9 +2817,6 @@ class _Chain {
   String get coin => id == _kLiquid ? 'LBTC' : 'BTC';
   bool get synced => native.status == 'synced';
 
-  /// Has a slice of the ring, so it can be the selected one.
-  bool get hasSlice => native.amount > 0;
-
   /// Holds nothing and expects nothing: the row offers Receive.
   bool get empty => synced && native.amount <= 0 && pending == 0;
 }
@@ -2796,7 +2849,7 @@ class _Chains extends StatefulWidget {
 }
 
 class _ChainsState extends State<_Chains> {
-  final ShareSelection _selection = ShareSelection();
+  late final _selection = context.read<ShareSelection>();
   late final Listenable _live = Listenable.merge([
     _selection,
     PriceService.instance,
@@ -2836,12 +2889,6 @@ class _ChainsState extends State<_Chains> {
       _arrived = arrived;
       _arrivalSerial++;
     }
-  }
-
-  @override
-  void dispose() {
-    _selection.dispose();
-    super.dispose();
   }
 
   List<_Chain> get _chains {
@@ -2891,10 +2938,9 @@ class _ChainsState extends State<_Chains> {
 
   bool _isHidden(AssetGroup g) => widget.hiddenAssets.contains(g.main.assetId);
 
-  /// A selected chain, as long as the ring still draws it: a chain that was
-  /// emptied while it was pinned must not keep the ledger narrowed to it.
+  /// Empty chains remain selectable from the balance chart.
   static String? _drawn(String? id, List<_Chain> chains) =>
-      chains.any((c) => c.id == id && c.hasSlice) ? id : null;
+      chains.any((c) => c.id == id) ? id : null;
 
   /// The latest transactions, what is still pending first: an engine may
   /// not date a transaction before its block does.
@@ -3071,6 +3117,7 @@ class _ChainsState extends State<_Chains> {
       size: size,
       masked: look.masked,
       selection: _selection,
+      retainedIds: {for (final c in chains) c.id},
       liveIds: {
         for (final c in chains)
           if (c.pending > 0) c.id,
@@ -3243,13 +3290,13 @@ class _ChainsState extends State<_Chains> {
     String? tag,
     VoidCallback? onTap,
   }) {
-    final canSelect = selectable && c.hasSlice;
+    final canSelect = selectable;
     return _DataRow(
       leading: AssetLogo(ticker: c.coin, size: 24),
       title: title ?? c.title,
       tag: tag,
       gutter: gutter,
-      selected: c.hasSlice && _selection.pinned == c.id,
+      selected: _selection.pinned == c.id,
       onTap: canSelect ? () => _selection.toggle(c.id) : onTap,
       onHover: canSelect
           ? (inside) =>
@@ -3366,7 +3413,7 @@ class _ChainsState extends State<_Chains> {
             c,
             look,
             gutter: kListPad,
-            selectable: false,
+            selectable: both,
             title: c.id == _kLiquid ? 'Liquid Bitcoin' : 'Bitcoin',
             tag: c.coin,
             onTap: c.id == _kLiquid ? () => context.go(AppRoutes.liquid) : null,
@@ -3538,11 +3585,11 @@ class _ListHead extends StatelessWidget {
   }
 }
 
-/// The network the dashboard states: `TESTNET`, or `REGTEST` when Bitcoin
+/// The network the dashboard states: `TESTNET4`, or `REGTEST` when Bitcoin
 /// runs on a joined test server's regtest (Liquid is then on its regtest too).
 String networkBadgeLabel(BuildContext context) {
   final st = maybeAppState(context);
   final regtest =
       (st?.isBitcoinRegtest ?? false) || (st?.isLiquidRegtest ?? false);
-  return regtest ? 'REGTEST' : 'TESTNET';
+  return regtest ? 'REGTEST' : 'TESTNET4';
 }

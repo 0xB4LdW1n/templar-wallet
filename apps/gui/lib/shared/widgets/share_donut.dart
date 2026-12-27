@@ -141,6 +141,7 @@ class ShareDonut extends StatefulWidget {
     this.showLegend = true,
     this.masked = false,
     this.selection,
+    this.retainedIds = const {},
     this.liveIds = const {},
     this.arrivedIds = const {},
     this.arrivalSerial = 0,
@@ -172,6 +173,7 @@ class ShareDonut extends StatefulWidget {
   /// The selection to share with rows drawn outside the ring; null keeps one
   /// of the ring's own.
   final ShareSelection? selection;
+  final Set<String> retainedIds;
 
   /// Parts that wait on the network (a payment not yet confirmed): their
   /// slice breathes. Still under reduced motion.
@@ -238,6 +240,7 @@ class _ShareDonutState extends State<ShareDonut> with TickerProviderStateMixin {
   void didUpdateWidget(covariant ShareDonut old) {
     super.didUpdateWidget(old);
     _sel._retain({
+      ...widget.retainedIds,
       for (final s in widget.slices) s.id,
       for (final u in widget.unpriced) u.id,
     });

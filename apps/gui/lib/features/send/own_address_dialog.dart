@@ -76,7 +76,7 @@ class _OwnAddressDialogState extends State<_OwnAddressDialog> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool fresh = false}) async {
     setState(() {
       _loading = true;
       _error = null;
@@ -85,6 +85,7 @@ class _OwnAddressDialogState extends State<_OwnAddressDialog> {
       final unused = await widget.bridge.generateReceiveAddress(
         widget.walletId,
         widget.asset,
+        fresh: fresh,
       );
       final previous = await widget.bridge.listPreviousAddresses(
         widget.walletId,
@@ -130,7 +131,13 @@ class _OwnAddressDialogState extends State<_OwnAddressDialog> {
           ? null
           : AddressTag(label: label, hue: addressHueOf(s, a.address)),
       subtitle: label == null ? '#${a.index}' : '#${a.index} · $short',
-      trailing: a.receivedSats > 0
+      trailing: a == _unused
+          ? IconButton(
+              tooltip: 'New address',
+              icon: const Icon(Icons.refresh),
+              onPressed: _loading ? null : () => _load(fresh: true),
+            )
+          : a.receivedSats > 0
           ? ListAmount(value: figure.value, unit: figure.unit, maxWidth: 128)
           : null,
       onTap: () => Navigator.of(context).pop(a.address),

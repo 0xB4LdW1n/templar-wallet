@@ -129,6 +129,27 @@ class AddressLabelStore extends ChangeNotifier {
     await prefs.setString(_hueKey, jsonEncode(hues));
   }
 
+  /// Merge validated marks from a wallet export in one preferences update.
+  Future<void> merge(Map<String, (String, int?)> marks) async {
+    if (marks.isEmpty) return;
+    await load();
+    final labels = {..._labels!};
+    final hues = {..._hues!};
+    for (final e in marks.entries) {
+      final (label, hue) = e.value;
+      if (label.isNotEmpty) labels[e.key] = label;
+      if (hue != null) hues[e.key] = hue;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setString(_key, jsonEncode(labels)) ||
+        !await prefs.setString(_hueKey, jsonEncode(hues))) {
+      throw StateError('Could not write address labels');
+    }
+    _labels = labels;
+    _hues = hues;
+    notifyListeners();
+  }
+
   /// Forgets what was read, so the next [load] reads again. Tests only.
   @visibleForTesting
   void debugReset() {

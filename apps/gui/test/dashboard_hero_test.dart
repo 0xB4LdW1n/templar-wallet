@@ -27,7 +27,7 @@ import 'package:templar_wallet/shared/widgets/value_chart.dart';
 import 'package:templar_wallet/theme/app_layout.dart';
 
 const _wallet = 'w1';
-final _btcKey = BalanceVisitStore.key('bitcoin', 'bitcoin-testnet');
+final _btcKey = BalanceVisitStore.key('bitcoin', 'bitcoin-testnet4');
 final _lbtcKey = BalanceVisitStore.key('liquid', 'liquid-testnet');
 
 AssetBalance _asset(String ticker, int sats) => AssetBalance(

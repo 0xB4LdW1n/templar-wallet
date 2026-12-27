@@ -536,18 +536,22 @@ class BitcoinEndpoint {
     required this.source,
   });
 
-  /// `bitcoin-testnet` | `bitcoin-regtest`.
+  /// `bitcoin-testnet4` | `bitcoin-regtest`, or legacy `bitcoin-testnet`.
   final String network;
   final String electrumUrl;
   final String source;
 
   bool get isRegtest => network == 'bitcoin-regtest';
 
-  /// `testnet` | `regtest`.
-  String get shortName => isRegtest ? 'regtest' : 'testnet';
+  String get shortName => switch (network) {
+    'bitcoin-testnet4' => 'testnet4',
+    'bitcoin-regtest' => 'regtest',
+    'bitcoin-testnet' => 'testnet',
+    _ => 'unknown',
+  };
 
   factory BitcoinEndpoint.fromJson(Map<String, dynamic> j) => BitcoinEndpoint(
-    network: j['network'] as String? ?? 'bitcoin-testnet',
+    network: j['network'] as String? ?? 'bitcoin-testnet4',
     electrumUrl: j['electrum_url'] as String? ?? '',
     source: j['source'] as String? ?? 'default',
   );

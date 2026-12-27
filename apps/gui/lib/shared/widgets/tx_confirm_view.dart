@@ -83,7 +83,7 @@ class _TxConfirmDialog extends StatelessWidget {
           child: TagChip(
             label: isLiquid
                 ? 'Liquid ${app?.liquidNetworkName ?? 'testnet'}'
-                : 'Bitcoin ${app?.bitcoinNetworkName ?? 'testnet'}',
+                : 'Bitcoin ${app?.bitcoinNetworkName ?? 'testnet4'}',
             color: isLiquid ? s.liquid : s.bitcoin,
           ),
         ),

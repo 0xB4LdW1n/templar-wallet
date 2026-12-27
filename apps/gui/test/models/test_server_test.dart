@@ -124,7 +124,7 @@ void main() {
       'applied': null,
       'active': _active(
         liquid: 'liquid-testnet',
-        bitcoin: 'bitcoin-testnet',
+        bitcoin: 'bitcoin-testnet4',
         source: 'default',
         origin: 'https://book.lab.example.org',
       ),
@@ -159,7 +159,7 @@ void main() {
     final info = TestServerInfo.fromJson(const {});
     expect(info.configured, isFalse);
     expect(info.active.liquidNetwork, 'liquid-testnet');
-    expect(info.active.bitcoin.network, 'bitcoin-testnet');
+    expect(info.active.bitcoin.network, 'bitcoin-testnet4');
     expect(info.active.orderbook.origin.source, 'default');
   });
 

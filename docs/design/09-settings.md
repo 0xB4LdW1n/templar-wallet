@@ -53,11 +53,11 @@ Fields / controls:
 - Bitcoin node URL
 - Liquid node URL
 - Auto sync settings
-- Tor toggle placeholder
+- Tor connection status and startup preference
 
 Important note:
 
-- Tor is coming soon and does not need implementation yet
+- Tor mode blocks unsupported connections and requires confirmation to return to direct access
 
 ## Security
 

@@ -428,10 +428,10 @@ Desktop metrics; the phone's follow below.
 
 ## Flows
 
-- A step exists only where there is a real choice to make. A default almost
-  nobody changes is a row on the page, not a screen of its own: Send is
-  Compose (recipient, fee and coins on one page, coins chosen automatically
-  until the user asks) and then Review.
+- Send starts with Bitcoin or Liquid, then asks for recipients and amounts.
+  Add recipient spans the column. The next step groups fees and coin
+  selection, followed by Review. Going back keeps the draft on that network.
+  Choosing another network clears the draft.
 - One question per step, in one column that keeps its width and position
   from the first step to the last.
 - The last step says what is about to happen in the user's terms — amounts,
@@ -481,8 +481,8 @@ Desktop metrics; the phone's follow below.
   legend row or a chain's row previews that chain — the middle of the ring
   names it with its share, everything of the other chain drains — and a
   tap pins it, which narrows the activity to it ("Latest on Liquid"). The
-  selection stays in the card; the chart's chain switch is the chart's
-  own. A wallet with one chain has nothing to split: its ledger is the
+  balance figure, chart and chain switch follow that pin. Choosing a
+  chain above the chart also pins it below. All clears the pin. A wallet with one chain has nothing to split: its ledger is the
   card. A phone shows the ring alone over its assets list and its activity
   list, which are its legend. What is alive in it is under "Motion".
   Liquid's own split is the same ring over its assets, and the page's
@@ -586,6 +586,10 @@ Desktop metrics; the phone's follow below.
   engine's reading of the transaction it built (`ConsolidationFlow`), and
   not at all when that reading leaves an amount or the fee unknown. A
   frozen coin is never among its inputs.
+- **Welcome** pairs the create and restore actions with startup preferences.
+  The connection editor is optional. Its node and relay overrides take
+  effect at the next launch. The Tor controls separate the current connection
+  from the preference to connect before startup requests.
 - **The ring and the register** (the entry screen). One card of two
   halves, alone on the page. The right half is the register: a row a
   wallet — a 40 px circle in the wallet's own colour round the glyph of
@@ -609,7 +613,7 @@ Desktop metrics; the phone's follow below.
   as keycaps at the foot. The card keeps one height: past six wallets the
   register scrolls inside it and a search field stands above. The foot's
   left corner is the network switch (Testnet / Regtest, the testnet dot);
-  the top bar carries Tor (a placeholder until the engine has a transport)
+  the top bar carries the built-in Tor connection control
   and the theme, then a hairline, then the storage lock. On a phone there
   is no second half: "Wallets" and the count, Restore and New wallet as
   two halves, then the rows of one card, each with the same circle, its

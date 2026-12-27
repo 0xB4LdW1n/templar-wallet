@@ -126,8 +126,8 @@ See [`../guides/PROTOCOL_CONNECTOR.md`](../guides/PROTOCOL_CONNECTOR.md#url-sche
 
 ## Notes & caveats
 
-- **Testnet only** — Bitcoin testnet + Liquid testnet; no mainnet.
-- **Network endpoints**: Electrum `ssl://electrum.blockstream.info:60002`
+- **Testnet only** — Bitcoin Testnet4 + Liquid testnet; no mainnet.
+- **Network endpoints**: Electrum `ssl://blackie.c3-soft.com:57010`
   (Bitcoin) and `elements-testnet.blockstream.info:50002` (Liquid); outbound
   TLS access required at runtime.
 - **QR camera scanning** (`mobile_scanner`) has no Linux desktop

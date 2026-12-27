@@ -365,9 +365,9 @@ class QuietTag extends StatelessWidget {
 /// The network the wallet is on: a 6 px dot in the testnet hue and the word.
 /// Stated once, on the Dashboard.
 class TestnetBadge extends StatelessWidget {
-  const TestnetBadge({super.key, this.label = 'TESTNET'});
+  const TestnetBadge({super.key, this.label = 'TESTNET4'});
 
-  /// The network's name: `TESTNET`, or `REGTEST` beside a test server.
+  /// The network's name: `TESTNET4`, or `REGTEST` beside a test server.
   final String label;
 
   @override

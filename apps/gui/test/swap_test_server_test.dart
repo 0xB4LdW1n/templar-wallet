@@ -50,7 +50,7 @@ TestServerInfo _server({
     },
     'liquid': {'network': joined ? 'liquid-regtest' : 'liquid-testnet'},
     'bitcoin': {
-      'network': joined ? 'bitcoin-regtest' : 'bitcoin-testnet',
+      'network': joined ? 'bitcoin-regtest' : 'bitcoin-testnet4',
       'electrum_url': 'tcp://127.0.0.1:19060',
       'source': joined ? 'profile' : 'default',
     },
@@ -186,7 +186,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Testnet'), findsOneWidget);
+      expect(find.text('Liquid testnet · Bitcoin testnet4'), findsOneWidget);
       expect(find.text('book.lab.example.org'), findsOneWidget);
       expect(find.byTooltip('Order book admin'), findsNothing);
       expect(find.text('Book admin'), findsNothing);

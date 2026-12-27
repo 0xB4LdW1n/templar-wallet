@@ -42,6 +42,12 @@ class UtxoLabelStore {
 
   Future<Map<String, String>> getAllLabels() async => _load();
 
+  Future<void> merge(Map<String, String> labels) async {
+    if (labels.isEmpty) return;
+    (await _load()).addAll(labels);
+    await _save();
+  }
+
   Future<void> setLabel(String outpoint, String label) async {
     final map = await _load();
     if (label.isEmpty) {

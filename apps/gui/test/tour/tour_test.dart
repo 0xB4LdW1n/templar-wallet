@@ -235,8 +235,15 @@ Future<void> _scroll(WidgetTester tester, double dy) async {
 void main() {
   testWidgets('tour', (tester) async {
     Directory(_out).createSync(recursive: true);
+    final previousShadows = debugDisableShadows;
     debugDisableShadows = false;
-    addTearDown(() => debugDisableShadows = true);
+    addTearDown(() => debugDisableShadows = previousShadows);
+    for (final channel in ['messages', 'events']) {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        MethodChannel('com.llfbandit.app_links/$channel'),
+        (_) async => null,
+      );
+    }
     AppLayout.debugMobileOverride = _phone ? true : null;
     addTearDown(() => AppLayout.debugMobileOverride = null);
 
@@ -420,7 +427,7 @@ void main() {
     if (_want('dashboard')) {
       await _shot(tester, 'dashboard', settle: 1500);
       // The chain switch narrows the whole hero: figure, label and chart.
-      if (await _tapText(tester, 'BTC', ms: 900)) {
+      if (await _tapText(tester, _phone ? 'BTC' : 'Bitcoin', ms: 900)) {
         await _shot(tester, 'dashboard-btc');
         await _tapText(tester, 'All', ms: 900);
       }
@@ -450,14 +457,14 @@ void main() {
         await prefs.setString(
           'balance_visit_v1_wallet-1',
           json.encode({
-            key('bitcoin', 'bitcoin-testnet'): 734567,
+            key('bitcoin', 'bitcoin-testnet4'): 734567,
             key('liquid', 'liquid-testnet'): 500000,
           }),
         );
         await prefs.setString(
           'balance_visit_txids_v1_wallet-1',
           json.encode({
-            key('bitcoin', 'bitcoin-testnet'): ['1234567890abcdef' * 4],
+            key('bitcoin', 'bitcoin-testnet4'): ['1234567890abcdef' * 4],
             key('liquid', 'liquid-testnet'): [
               'fedcba0987654321' * 4,
               '775407c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d70a4a7d',
@@ -638,6 +645,8 @@ void main() {
 
     if (_want('send')) {
       await _go(tester, AppRoutes.send, ms: 1600);
+      await _shot(tester, 'send-0-network');
+      await _tapText(tester, 'Bitcoin', ms: 800);
       await _shot(tester, 'send-1-compose');
       // "Use my own address": one window, the addresses under their labels.
       if (await _tapTooltip(tester, 'Use my own address', ms: 1500) ||
@@ -652,6 +661,8 @@ void main() {
       );
       await _type(tester, '0.00000000', '0.0025');
       await _shot(tester, 'send-2-compose-filled');
+      await _reveal(tester, 'Continue');
+      await _tapText(tester, 'Continue', ms: 800);
       // The coin picker opens inline in the Coins card.
       if (await _reveal(tester, 'Choose coins') &&
           await _tapText(tester, 'Choose coins', ms: 1600)) {
@@ -1320,6 +1331,7 @@ void main() {
       }
     }
 
+    debugDisableShadows = previousShadows;
     debugPrint('TOUR DONE — $_seq shots in $_out');
     // Unmount so no timer outlives the test.
     await tester.pumpWidget(const SizedBox.shrink());

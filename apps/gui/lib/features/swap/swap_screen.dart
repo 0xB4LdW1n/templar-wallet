@@ -66,6 +66,9 @@ class _SwapScreenState extends State<SwapScreen> {
   /// their filter, settlement choice, rows and words are not drawn at all.
   bool get _crossChain => crossChainAvailable(context.read<AppState>());
 
+  // Testnet3 swaps remain visible as read-only history after the switch.
+  bool get _showSwapHistory => !context.read<AppState>().isLiquidRegtest;
+
   List<MarketOffer> get _visibleMarkets => _markets.where((offer) {
     if (!_crossChain && (offer.isCrossChain || offer.isAtomic)) return false;
     return switch (_crossChain ? _filter : _MarketFilter.all) {
@@ -141,7 +144,7 @@ class _SwapScreenState extends State<SwapScreen> {
       _offersError = null;
       _atomicError = null;
     });
-    final crossChain = _crossChain;
+    final crossChain = _showSwapHistory;
     // Apart, so a stale cross-chain record (a coordinator's 404) can never
     // hide this wallet's LiquiDEX offers, nor the other way round.
     Future<void> offers() async {
@@ -471,7 +474,13 @@ class _SwapScreenState extends State<SwapScreen> {
         ? sentence(liquidNet)
         : 'Liquid $liquidNet · Bitcoin $bitcoinNet';
     final admin = orderBookAdminUri(st);
-    final openRoutes = _markets.where((offer) => offer.available).length;
+    final openRoutes = _markets
+        .where(
+          (offer) =>
+              offer.available &&
+              (_crossChain || !(offer.isCrossChain || offer.isAtomic)),
+        )
+        .length;
     // Only a reported live state earns the green dot; connecting and empty
     // say so in words, an offline book in the danger ink.
     final (status, Color? dot) = _loading
@@ -959,17 +968,15 @@ class _SwapScreenState extends State<SwapScreen> {
             note(_offersError!, s.inkSecondary),
           ],
           // Cross-chain swaps: Liquid testnet only, read on their own.
-          if (_crossChain && (_myAtomic.isNotEmpty || _atomicError != null))
-            ...[
-              const SizedBox(height: AppSpacing.lg),
-              const ListSectionLabel(label: 'Cross-chain swaps'),
-              if (_myAtomic.isNotEmpty)
-                ListCard(
-                  children: [for (final w in _myAtomic) _atomicSwapRow(w)],
-                )
-              else
-                note(_atomicError!, s.inkSecondary),
-            ],
+          if (_showSwapHistory &&
+              (_myAtomic.isNotEmpty || _atomicError != null)) ...[
+            const SizedBox(height: AppSpacing.lg),
+            const ListSectionLabel(label: 'Cross-chain swaps'),
+            if (_myAtomic.isNotEmpty)
+              ListCard(children: [for (final w in _myAtomic) _atomicSwapRow(w)])
+            else
+              note(_atomicError!, s.inkSecondary),
+          ],
         ],
       ],
     );
@@ -1522,7 +1529,7 @@ class _SwapRowState extends State<_SwapRow> {
 
 /// Cross-chain (BTC ↔ Liquid HTLC) swaps exist only on Liquid testnet.
 bool crossChainAvailable(AppState st) =>
-    !st.isLiquidRegtest && !st.isBitcoinRegtest;
+    !st.isLiquidRegtest && st.bitcoinNetworkName == 'testnet';
 
 /// A LiquiDEX leg as shown: its ticker, with the short asset id beside a
 /// name the wallet did not give (`TMPL · 80d249a8`).

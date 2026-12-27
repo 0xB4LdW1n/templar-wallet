@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../app/app_state.dart';
+import 'metadata_group.dart';
+import 'startup_controls.dart';
 import '../../app/app_version.dart';
 import '../../app/routes.dart';
 import '../../bridge/bridge_provider.dart';
@@ -13,6 +15,7 @@ import '../send/models/payjoin.dart';
 import '../vault/lock_action.dart';
 import '../vault/vault_setup_sheet.dart';
 import '../../services/auto_lock.dart';
+import '../../services/startup.dart';
 import '../../services/biometric_unlock_service.dart';
 import '../../services/price_service.dart';
 import '../../services/protocol_store.dart';
@@ -41,7 +44,7 @@ import '../../theme/app_motion.dart';
 import '../../theme/app_scheme.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:templar_wallet/services/wallet_links.dart';
 
 /// A settings section. Each is a route of its own (see [AppRoutes]): on a
 /// phone that is what makes a section a sub-page, with the shell's back
@@ -510,7 +513,7 @@ class _SettingsHomeState extends State<_SettingsHome> {
                 title: 'Templar Wallet',
                 subtitle:
                     'v$kAppVersion · '
-                    '${st.isBitcoinRegtest || st.isLiquidRegtest ? 'Regtest' : 'Testnet'}',
+                    '${st.isBitcoinRegtest || st.isLiquidRegtest ? 'Regtest' : 'Bitcoin Testnet4 · Liquid testnet'}',
                 chevron: true,
                 onTap: () => context.go(SettingsSection.about.route),
               ),
@@ -900,6 +903,14 @@ class _NetworkSectionState extends State<_NetworkSection> {
 
   void _saveExplorers() {
     final state = context.read<AppState>();
+    if ([_btcExplorer, _liquidExplorer].any(
+      (c) => c.text.trim().isEmpty || !NodePreferences.valid(c.text.trim()),
+    )) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Use HTTPS URLs for both explorers')),
+      );
+      return;
+    }
     state.setBtcExplorerUrl(_btcExplorer.text.trim());
     state.setLiquidExplorerUrl(_liquidExplorer.text.trim());
     setState(() => _editing = _ExplorerEdit.none);
@@ -1011,6 +1022,21 @@ class _NetworkSectionState extends State<_NetworkSection> {
         const TestServerCard(),
         const SettingsGap(),
         _NodesGroup(state: state),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: GhostButton(
+            label: 'Edit nodes and Payjoin relays',
+            icon: Icons.edit_outlined,
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => ChangeNotifierProvider.value(
+                value: state,
+                child: const ConnectionEditor(),
+              ),
+            ),
+          ),
+        ),
+
         const SettingsGap(),
         SettingsGroup(
           label: 'Block explorers',
@@ -1024,7 +1050,7 @@ class _NetworkSectionState extends State<_NetworkSection> {
               which: _ExplorerEdit.bitcoin,
               title: 'Bitcoin explorer',
               value: state.btcExplorerUrl,
-              hint: 'https://mempool.space/testnet',
+              hint: 'https://mempool.space/testnet4',
               ctrl: _btcExplorer,
             ),
             _explorerRow(
@@ -1040,6 +1066,8 @@ class _NetworkSectionState extends State<_NetworkSection> {
         const SettingsGap(),
         SettingsGroup(
           label: 'Privacy',
+          note:
+              'Tor routes wallet connections through the built-in client. External links and unsupported connections are blocked while active.',
           children: [
             ListRow(
               key: const Key('settings-payjoin'),
@@ -1085,12 +1113,7 @@ class _NetworkSectionState extends State<_NetworkSection> {
                 mono: true,
                 wrap: true,
               ),
-            const ListRow(
-              icon: Icons.shield_outlined,
-              title: 'Tor',
-              subtitle: 'Not yet implemented',
-              trailing: QuietTag(label: 'Coming soon'),
-            ),
+            const TorStartupRow(),
           ],
         ),
       ],
@@ -1759,6 +1782,8 @@ class _SecuritySectionState extends State<_SecuritySection> {
         if (walletId != null) ...[
           BackupVerifyCard(walletId: walletId),
           const SettingsGap(),
+          MetadataGroup(walletId: walletId),
+          const SettingsGap(),
         ],
         // Seed tools — software wallets only; HW/air-gap keep keys off-device.
         if (walletId != null && _hasSeed) ...[
@@ -1876,10 +1901,9 @@ class _AppearanceSectionState extends State<_AppearanceSection> {
       final updated = _custom!.copyWith(nameOverride: name);
       await WalletCustomizationStore.instance.save(updated);
       if (mounted) {
-        context.read<AppState>().setActiveWallet(
-          walletId,
-          name: name,
-          type: context.read<AppState>().activeWalletType,
+        context.read<AppState>().applyWalletAppearance(
+          name,
+          updated.accentColor,
         );
         setState(() {
           _custom = updated;

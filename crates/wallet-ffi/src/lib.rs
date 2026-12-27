@@ -18,6 +18,8 @@ use zeroize::Zeroize;
 use once_cell::sync::{Lazy, OnceCell};
 use templarlib::TemplarLib;
 
+mod network;
+
 static ENGINE: Lazy<TemplarLib> = Lazy::new(|| match data_dir_override() {
     Some(path) => TemplarLib::with_data_dir(path),
     None => TemplarLib::new(),
@@ -96,15 +98,19 @@ pub unsafe extern "C" fn wallet_call(method: *const c_char, params: *const c_cha
     // app. Catch it and surface it as a normal error; recover a poisoned lock
     // (the state may be mid-mutation, but every handler validates before it
     // persists, so continuing beats killing the process).
-    let response = std::panic::catch_unwind(|| ENGINE.call(method_str, &params_val))
-        .unwrap_or_else(|panic| {
-            let msg = panic
-                .downcast_ref::<&str>()
-                .map(|s| s.to_string())
-                .or_else(|| panic.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "unknown panic".to_string());
-            serde_json::json!({ "err": format!("internal error ({method_str}): {msg}") })
-        });
+    let response = std::panic::catch_unwind(|| {
+        network::dispatch(method_str, &params_val, || {
+            ENGINE.call(method_str, &params_val)
+        })
+    })
+    .unwrap_or_else(|panic| {
+        let msg = panic
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".to_string());
+        serde_json::json!({ "err": format!("internal error ({method_str}): {msg}") })
+    });
 
     let mut response = response;
     let mut params_val = params_val;

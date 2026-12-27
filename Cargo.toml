@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "vendor/templar-core",
     "apps/tui",
     "crates/wallet-ffi",
 ]
@@ -30,3 +31,7 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.poly1305]
 opt-level = 3
+
+# Same Testnet4 revision with the embedded Tor bridge for wallet-ffi.
+[patch."https://github.com/0xB4LdW1n/templarlib"]
+templar-core = { path = "vendor/templar-core" }

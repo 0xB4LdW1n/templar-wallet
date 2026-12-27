@@ -114,7 +114,7 @@ class NewWalletDraft {
   String get networksLabel => liquidActive ? 'Bitcoin + Liquid' : 'Bitcoin only';
 
   String get networkLabel => switch (network) {
-        WalletNetwork.testnet => 'Testnet',
+        WalletNetwork.testnet => 'Testnet4',
         WalletNetwork.mainnet => 'Mainnet',
         WalletNetwork.regtest => 'Regtest',
       };

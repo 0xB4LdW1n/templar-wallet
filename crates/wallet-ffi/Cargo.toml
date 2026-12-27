@@ -11,13 +11,20 @@ name = "wallet_ffi"
 crate-type = ["cdylib"]
 
 [dependencies]
+templar-core = { path = "../../vendor/templar-core", default-features = false }
+tor-rtcompat = { version = "=0.49.0", default-features = false, features = ["tokio", "rustls"] }
+arti-client = { version = "=0.49.0", default-features = false, features = ["tokio", "rustls", "compression", "onion-service-client", "static-sqlite"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "time", "net", "sync", "io-util", "macros"] }
+base64 = "0.22"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
 # The reusable engine owns all wallet workflows. This crate only adapts its
 # JSON API to the C ABI consumed by Flutter.
-# Pinned by tag; Cargo.lock records the exact commit. To build against a local
+# Pinned to Testnet4 by revision. Cargo.lock records the exact commit. To build against a local
 # checkout of the library instead, see docs/build/README.md ("The engine").
 # `protocol` (the Templar Protocol connector methods) is always on: the app
 # offers Loans on every platform. `hardware` is this crate's own switch.
-templarlib = { git = "https://github.com/0xB4LdW1n/templarlib", tag = "v0.6.0", default-features = false, features = ["protocol", "payjoin"] }
+templarlib = { git = "https://github.com/0xB4LdW1n/templarlib", rev = "8a89865682c963d6f08a7c02227f4061cb312e98", default-features = false, features = ["protocol", "payjoin"] }
 serde_json = "1.0"
 once_cell = "1.20"
 # Wipes response buffers that carried seed/xprv material before they are freed.
@@ -29,3 +36,6 @@ default = ["hardware"]
 # route stays in the JSON contract but answers `HW_UNSUPPORTED`, and
 # `hwi_status` reports `hardware_supported: false` so the UI hides the flow.
 hardware = ["templarlib/hardware"]
+
+[dev-dependencies]
+tempfile = "3"

@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../../bridge/bridge_provider.dart';
 import '../../services/biometric_unlock_service.dart';
+import '../../services/tor_session.dart';
+import '../settings/tor_controls.dart';
 import '../../shared/widgets/app_logo.dart';
 import '../../shared/widgets/buttons.dart';
 import '../../shared/widgets/app_dialog.dart';
@@ -168,6 +170,17 @@ class _VaultUnlockScreenState extends State<VaultUnlockScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const VaultBrandLine(),
+                    ListenableBuilder(
+                      listenable: TorSession.instance,
+                      builder: (_, _) =>
+                          TorSession.instance.failed || TorSession.instance.busy
+                          ? TextButton.icon(
+                              onPressed: () => showTorControls(context),
+                              icon: const Icon(Icons.shield_outlined),
+                              label: Text('Tor · ${TorSession.instance.label}'),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
                     SizedBox(height: phone ? AppSpacing.xl : AppSpacing.xxxl),
                     Text(
                       'Unlock wallet storage',

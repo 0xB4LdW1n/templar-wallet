@@ -1,17 +1,3 @@
-// Send opens on Compose — one page with the recipient, the fee and the coins —
-// and Review is the only step after it. What used to be the Type step's
-// second card, "Cosign a transaction", is a link on Compose that still reaches
-// the co-sign view.
-//
-// Review must stay unreachable until the form would have passed every check
-// the old six-step wizard made on its way there: an address and an amount
-// above zero.
-//
-// "Verify a PSBT" was once a third type and is gone. The guard is that it
-// stays gone: it inspected a transaction while withholding every action,
-// which is the load-and-inspect half of the co-sign screen with buttons
-// removed.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -70,9 +56,8 @@ Future<void> _pump(WidgetTester t, String walletType) async {
   await t.pump(const Duration(milliseconds: 400));
 }
 
-PrimaryButton _reviewButton(WidgetTester t) => t.widget<PrimaryButton>(
-  find.widgetWithText(PrimaryButton, 'Review'),
-);
+PrimaryButton _continueButton(WidgetTester t) =>
+    t.widget<PrimaryButton>(find.widgetWithText(PrimaryButton, 'Continue'));
 
 Finder _field(String hint) =>
     find.ancestor(of: find.text(hint), matching: find.byType(TextField));
@@ -80,16 +65,29 @@ Finder _field(String hint) =>
 void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
 
-  testWidgets('Send opens on Compose, with no type step', (t) async {
+  testWidgets('Send steps from network to recipients then fees and back', (
+    t,
+  ) async {
     await _pump(t, 'Standard');
-
+    expect(find.text('Recipient'), findsNothing);
+    await t.tap(find.text('Bitcoin'));
+    await t.pumpAndSettle();
     expect(find.text('Recipient'), findsOneWidget);
+    expect(find.text('Fee'), findsNothing);
+    await t.enterText(
+      _field('Paste, scan or type'),
+      'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx',
+    );
+    await t.enterText(_field('0.00000000'), '0.0025');
+    await t.pump();
+    await t.tap(find.text('Continue'));
+    await t.pumpAndSettle();
     expect(find.text('Fee'), findsOneWidget);
     expect(find.text('Coins'), findsOneWidget);
-    expect(find.widgetWithText(PrimaryButton, 'Review'), findsOneWidget);
-    expect(find.text('Standard transaction'), findsNothing);
-    expect(find.text('Create a partial transaction'), findsNothing);
-    expect(find.text('Continue'), findsNothing);
+    expect(find.text('Review'), findsOneWidget);
+    await t.tap(find.text('Back'));
+    await t.pumpAndSettle();
+    expect(find.text('0.0025'), findsOneWidget);
   });
 
   testWidgets('"Cosign a transaction" still reaches the cosign view', (
@@ -109,7 +107,7 @@ void main() {
       await t.pump();
       await t.pump(const Duration(milliseconds: 400));
       expect(find.byType(CosignView), findsNothing);
-      expect(find.widgetWithText(PrimaryButton, 'Review'), findsOneWidget);
+      expect(find.text('Choose a network'), findsOneWidget);
     }
   });
 
@@ -117,7 +115,9 @@ void main() {
     t,
   ) async {
     await _pump(t, 'Standard');
-    expect(_reviewButton(t).onPressed, isNull);
+    await t.tap(find.text('Bitcoin'));
+    await t.pumpAndSettle();
+    expect(_continueButton(t).onPressed, isNull);
     expect(find.text('Add an address'), findsOneWidget);
 
     await t.enterText(
@@ -125,23 +125,23 @@ void main() {
       'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx',
     );
     await t.pump();
-    expect(_reviewButton(t).onPressed, isNull);
+    expect(_continueButton(t).onPressed, isNull);
     expect(find.text('Enter an amount'), findsOneWidget);
 
     // A typed amount that is not one says so under the field.
     await t.enterText(_field('0.00000000'), '0');
     await t.pump();
-    expect(_reviewButton(t).onPressed, isNull);
+    expect(_continueButton(t).onPressed, isNull);
     expect(find.text('Enter an amount above zero'), findsOneWidget);
 
     await t.enterText(find.byType(TextField).at(1), '0.0025');
     await t.pump();
-    expect(_reviewButton(t).onPressed, isNotNull);
+    expect(_continueButton(t).onPressed, isNotNull);
 
     // An emptied address closes it again.
     await t.enterText(find.byType(TextField).first, '');
     await t.pump();
-    expect(_reviewButton(t).onPressed, isNull);
+    expect(_continueButton(t).onPressed, isNull);
   });
 
   testWidgets('no wallet is offered a verify-only mode', (t) async {

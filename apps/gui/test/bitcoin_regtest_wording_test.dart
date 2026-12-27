@@ -50,7 +50,7 @@ AppState _state({required bool lab}) => AppState()
           : null,
       'active': {
         'bitcoin': {
-          'network': lab ? 'bitcoin-regtest' : 'bitcoin-testnet',
+          'network': lab ? 'bitcoin-regtest' : 'bitcoin-testnet4',
           'electrum_url': 'tcp://127.0.0.1:19060',
           'source': lab ? 'profile' : 'default',
         },
@@ -99,8 +99,32 @@ void main() {
 
     final testnet = _state(lab: false);
     expect(testnet.isBitcoinRegtest, isFalse);
-    expect(testnet.btcExplorerBase, testnet.btcExplorerUrl);
+    expect(testnet.bitcoinNetworkName, 'testnet4');
+    expect(testnet.btcExplorerBase, 'https://mempool.space/testnet4');
     expect(testnet.liquidChainLabel, 'Liquid testnet');
+  });
+
+  test('only stale Bitcoin explorer defaults migrate to Testnet4', () async {
+    const custom = 'https://explorer.example/btc';
+    for (final url in [
+      'https://mempool.space',
+      'https://mempool.space/testnet',
+      'https://mempool.space/testnet/',
+      custom,
+    ]) {
+      SharedPreferences.setMockInitialValues({'pref_btc_explorer': url});
+      final app = _state(lab: false);
+      await app.loadPrefs();
+      final expected = url == custom
+          ? custom
+          : 'https://mempool.space/testnet4';
+      expect(app.btcExplorerBase, expected);
+      expect(
+        (await SharedPreferences.getInstance()).getString('pref_btc_explorer'),
+        expected,
+      );
+      expect(app.liquidExplorerBase, 'https://blockstream.info/liquidtestnet');
+    }
   });
 
   testWidgets('a regtest send: no testnet wording, no explorer link', (
@@ -131,7 +155,7 @@ void main() {
         ticker: 'BTC',
       ),
     );
-    expect(find.text('Broadcast to the Bitcoin testnet'), findsOneWidget);
+    expect(find.text('Broadcast to the Bitcoin testnet4'), findsOneWidget);
     expect(find.text('View in explorer'), findsOneWidget);
   });
 
@@ -148,7 +172,7 @@ void main() {
       ),
     );
     expect(find.text('Bitcoin regtest'), findsOneWidget);
-    expect(find.text('Bitcoin testnet'), findsNothing);
+    expect(find.text('Bitcoin testnet4'), findsNothing);
   });
 
   testWidgets('a regtest coin has no explorer link', (tester) async {

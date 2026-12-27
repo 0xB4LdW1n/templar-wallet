@@ -3,7 +3,7 @@
 > [!WARNING]
 > **Alpha software, testnet only.** Templar Wallet is still in alpha: expect
 > bugs, rough edges and breaking changes between releases. Everything runs on
-> Bitcoin testnet and Liquid testnet (plus a local Liquid regtest for
+> Bitcoin Testnet4 and Liquid testnet (plus a local Liquid regtest for
 > development) and mainnet is refused by design — use free test coins only,
 > and never import a recovery phrase that holds real funds.
 
@@ -30,8 +30,8 @@ from a template or a policy builder.
 - **Co-signing** — import a PSBT or PSET by paste, file or camera, read what
   it really does, sign, merge co-signers' copies, broadcast.
 - **Liquid** — confidential assets, issuance / reissuance / burn on testnet,
-  LiquiDEX swaps, and peg-in / peg-out: the real Elements peg on a Templar
-  test server's regtest, or SideSwap's custodial swap on Liquid testnet.
+  LiquiDEX swaps, and Elements peg-in / peg-out on a Templar test server's
+  regtest. The SideSwap peg and BTC–Liquid swaps are disabled on Testnet4.
 - **Templar Protocol** — the wallet is the signing side of Templar Protocol,
   a peer-to-peer lending protocol on Liquid: a site hands over loan
   transactions through `templar://` links, the wallet shows them and signs
@@ -70,7 +70,7 @@ Windows warn on first launch. How to get past that, per platform:
    on the device.
 3. **Create a wallet** with Liquid enabled. Write the recovery phrase down.
 4. Open **Receive** and fund the wallet from a faucet:
-   [Bitcoin testnet](https://coinfaucet.eu/en/btc-testnet/),
+   Bitcoin Testnet4 (verify the faucet serves Testnet4), or
    [Liquid testnet](https://liquidtestnet.com/faucet).
    Press **Sync**.
 5. Send a few sats back to yourself, look at the coins in **UTXOs**, freeze
@@ -84,7 +84,7 @@ Using it with a Templar Protocol site:
 The engine lives in its own repository,
 [templarlib](https://github.com/0xB4LdW1n/templarlib); this repository holds
 the two clients built on it — the Flutter app (`apps/gui`) and the `templar`
-terminal client (`apps/tui`). Cargo fetches the engine at the tag the
+terminal client (`apps/tui`). Cargo fetches the engine at the revision the
 manifests pin, so one clone is enough:
 
 ```bash

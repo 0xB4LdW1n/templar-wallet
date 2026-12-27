@@ -668,7 +668,7 @@ class MockWalletBridge implements WalletBridge {
       return WalletInfo(
         id: walletId,
         name: 'Treasury 2-of-3',
-        network: 'Testnet',
+        network: 'Testnet4',
         masterFingerprint: '73c5da0a',
         derivationPath: "m/48'/1'/0'/2'",
         scriptType: 'P2WSH 2-of-3 Multisig',
@@ -684,7 +684,7 @@ class MockWalletBridge implements WalletBridge {
     return WalletInfo(
       id: walletId,
       name: 'Primary',
-      network: 'Testnet',
+      network: 'Testnet4',
       masterFingerprint: 'deadbeef',
       derivationPath: "m/84'/1'/0'",
       scriptType: 'P2WPKH (Native SegWit)',
@@ -1923,7 +1923,7 @@ class MockWalletBridge implements WalletBridge {
     final pegIn = order['direction'] == 'in';
     final chain = _onLab
         ? (pegIn ? 'Bitcoin regtest' : 'Liquid regtest')
-        : (pegIn ? 'Bitcoin testnet' : 'Liquid testnet');
+        : (pegIn ? 'Bitcoin testnet4' : 'Liquid testnet');
     // The mock wallet holds about 0.5 BTC (none at all while
     // [mockPegWalletEmpty]): a larger deposit cannot be built.
     final has = mockPegWalletEmpty ? 0 : 50000000;
@@ -3605,8 +3605,8 @@ class MockWalletBridge implements WalletBridge {
                 source: 'profile',
               )
             : const BitcoinEndpoint(
-                network: 'bitcoin-testnet',
-                electrumUrl: 'ssl://electrum.blockstream.info:60002',
+                network: 'bitcoin-testnet4',
+                electrumUrl: 'ssl://blackie.c3-soft.com:57010',
                 source: 'default',
               ),
         protocol: _onLab && lab!.protocolUrl != null

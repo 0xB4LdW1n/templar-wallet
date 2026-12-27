@@ -70,6 +70,10 @@ Future<void> _pump(WidgetTester t, AppState app) async {
   addTearDown(t.view.reset);
   await t.pumpWidget(_host(app));
   await _wait(t, 700);
+  if (find.text('A payjoin is under way').evaluate().isEmpty) {
+    await t.tap(find.text('Bitcoin'));
+    await _wait(t, 400);
+  }
 }
 
 /// Pump [ms] of fake time in small steps (the screens run timers and a
@@ -92,6 +96,8 @@ Future<void> _typeLink(WidgetTester t, String link) async {
 }
 
 Future<void> _review(WidgetTester t) async {
+  await t.tap(find.widgetWithText(PrimaryButton, 'Continue'));
+  await _wait(t, 400);
   await t.tap(find.widgetWithText(PrimaryButton, 'Review'));
   await _wait(t, 800);
 }

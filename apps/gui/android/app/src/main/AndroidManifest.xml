@@ -18,7 +18,7 @@
          be copied by Auto Backup or device-to-device transfer. -->
     <application
         android:label="Templar Wallet"
-        android:name="${applicationName}"
+        android:name=".WalletApplication"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false">
         <activity

@@ -254,12 +254,12 @@ class _StepProgress extends StatelessWidget {
             child: AnimatedContainer(
               duration: duration,
               curve: AppMotion.settle,
-              height: 3,
+              height: 5,
               decoration: BoxDecoration(
                 color: here
                     ? s.accent
                     : reached
-                    ? s.ink
+                    ? s.accent.withValues(alpha: .55)
                     : s.edgeStrong,
                 borderRadius: BorderRadius.circular(AppSpacing.radiusXs),
               ),
@@ -327,9 +327,15 @@ class _SelectableOptionCardState extends State<SelectableOptionCard> {
       curve: AppMotion.settle,
       padding: const EdgeInsets.all(AppSpacing.cardPaddingSmall),
       decoration: BoxDecoration(
-        color: fill,
+        color: isSelected ? Color.alphaBlend(s.accentSoft, fill) : fill,
         borderRadius: radius,
-        border: Border.all(color: isSelected || lit ? s.edgeStrong : s.edge),
+        border: Border.all(
+          color: isSelected
+              ? s.accentGlyph
+              : lit
+              ? s.edgeStrong
+              : s.edge,
+        ),
         boxShadow: s.panelShadow,
       ),
       foregroundDecoration: _focus && enabled
@@ -341,7 +347,11 @@ class _SelectableOptionCardState extends State<SelectableOptionCard> {
       child: Row(
         children: [
           if (icon != null) ...[
-            Icon(icon, size: AppSpacing.icon, color: s.inkSecondary),
+            Icon(
+              icon,
+              size: AppSpacing.icon,
+              color: isSelected ? s.accentGlyph : s.inkSecondary,
+            ),
             const SizedBox(width: AppSpacing.md),
           ],
           Expanded(

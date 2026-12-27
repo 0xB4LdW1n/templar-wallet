@@ -6,6 +6,35 @@ any release may change anything.
 
 ## [Unreleased]
 
+### Bitcoin Testnet4
+
+- Desktop and Android use the same Testnet4 engine and embedded Tor client.
+  Liquid stays on Liquid testnet. Existing Bitcoin Testnet3 databases and
+  Payjoin sessions stay separate. Sync to discover Testnet4 activity.
+- Old BTC–Liquid swaps are read-only. The existing swap coordinator and
+  SideSwap peg cannot verify Testnet4 support. Liquid-only swaps remain available.
+
+### Wallet setup and everyday use
+
+- Dashboard shares the selected chain across the balance, chart, ring and
+  recent activity. Pending incoming amounts appear beside the balance.
+  Pull down on Android to sync.
+- Send now guides you through network, recipients, fees and coins, then
+  review. The address picker can generate another unused address.
+- Settings → Security → Wallet metadata exports a plaintext JSON file.
+  Restore the same wallet and sync before importing. The file carries
+  names, colours, cosigner labels, known addresses with marks, and labels
+  and freezes for current coins. Unmatched entries are skipped. Existing
+  freezes stay in place. Keep this file private and back up keys separately.
+- Welcome and Settings → Network offer startup preferences and custom
+  connections. Auto-sync defaults to off. The built-in Tor client can start
+  before the first wallet request or be enabled for one session. Tor mode
+  blocks external browsers, plaintext services, Elements RPC and external
+  signing tools that cannot use this route. Returning to direct access
+  requires an explicit choice during the session. Electrum servers
+  use TLS and Payjoin relays use HTTPS. Restart the app to change servers
+  or relays. Explicit environment variables take precedence.
+
 ### Repository
 
 - **Engine templarlib v0.6.0, on bdk_wallet 3.** Both manifests take the

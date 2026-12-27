@@ -8,6 +8,25 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
+// Apply the saved endpoints once, before Flutter loads the wallet engine.
+class WalletApplication : android.app.Application() {
+    override fun onCreate() {
+        super.onCreate()
+        val keys = listOf("TEMPLAR_ELECTRUM_URL", "TEMPLAR_LIQUID_ELECTRUM_URL", "TEMPLAR_PAYJOIN_OHTTP_RELAYS")
+        val file = java.io.File(filesDir, ".templar-wallet/endpoints")
+        if (!file.isFile) return
+        try {
+            keys.zip(file.readLines()).forEach { (key, value) ->
+                if (value.isNotEmpty()) android.system.Os.setenv(key, value, false)
+            }
+        } catch (_: java.io.IOException) {
+            android.util.Log.w("Templar", "Could not read network preferences")
+        } catch (_: android.system.ErrnoException) {
+            android.util.Log.w("Templar", "Could not apply network preferences")
+        }
+    }
+}
+
 // A FragmentActivity rather than the plain FlutterActivity: androidx.biometric's
 // BiometricPrompt, which biometric_storage drives for the fingerprint vault
 // unlock, can only be hosted by one. Otherwise identical.

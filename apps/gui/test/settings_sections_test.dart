@@ -86,7 +86,7 @@ void main() {
     );
     expect(
       t.getTopLeft(payjoin).dy,
-      lessThan(t.getTopLeft(find.text('Tor')).dy),
+      lessThan(t.getTopLeft(find.text('Start Tor on launch')).dy),
     );
     expect(find.text('Payjoin relays · from built-in default'), findsOne);
     expect(find.textContaining('https://pj.bobspacebkk.com'), findsOne);
@@ -103,7 +103,7 @@ void main() {
     );
     await t.pump(const Duration(milliseconds: 300));
     expect(app.payjoinEnabled, isFalse);
-    expect(find.textContaining('Payjoin relay'), findsNothing);
+    expect(find.textContaining('Payjoin relays · from'), findsNothing);
     // Receiving uses the directory whatever this switch says.
     expect(find.text('Payjoin directory · from built-in default'), findsOne);
     expect(

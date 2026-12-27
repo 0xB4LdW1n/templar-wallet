@@ -43,6 +43,6 @@ void main() {
   });
 
   testWidgets('and testnet off it', (tester) async {
-    expect(await _labels(tester, lab: false), 'Testnet TESTNET');
+    expect(await _labels(tester, lab: false), 'Testnet4 TESTNET4');
   });
 }

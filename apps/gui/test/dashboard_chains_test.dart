@@ -105,13 +105,29 @@ class _Bridge extends MockWalletBridge {
   _Bridge(this.data);
 
   DashboardData data;
+  int syncs = 0;
+  bool withHistory = false;
+  @override
+  Future<Map<String, String>> syncWallet(String walletId) async {
+    syncs++;
+    return {'btc': 'ok', 'liquid': 'ok'};
+  }
 
   @override
   Future<DashboardData> getWalletSummary(String walletId) async => data;
 
   @override
-  Future<BalanceHistory> getBalanceHistory(String walletId) =>
-      Future.error(StateError('no history in this test'));
+  Future<BalanceHistory> getBalanceHistory(String walletId) => withHistory
+      ? Future.value(
+          const BalanceHistory(
+            points: [],
+            btcSats: 3000000,
+            lbtcSats: 1000000,
+            hasBitcoin: true,
+            hasLiquid: true,
+          ),
+        )
+      : Future.error(StateError('no history in this test'));
 
   @override
   Future<WalletInfo> getWalletInfo(String walletId) =>
@@ -161,6 +177,37 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     // No price: every figure is the coin's own, the same on every run.
     PriceService.instance.debugSetPrice(0);
+  });
+
+  testWidgets('balance and ring select each other', (t) async {
+    _desktopWindow(t);
+    await _open(
+      t,
+      _Bridge(_data(btc: _btc(3000000), lbtc: _lbtc(1000000)))
+        ..withHistory = true,
+    );
+    await t.tap(find.text('Bitcoin').first);
+    await t.pumpAndSettle();
+    expect(find.text('Latest on Bitcoin'), findsOneWidget);
+    await t.tap(find.text('Liquid').last);
+    await t.pumpAndSettle();
+    expect(find.text('Liquid balance'), findsOneWidget);
+    await t.tap(find.text('All').first);
+    await t.pumpAndSettle();
+    expect(find.text('Latest'), findsOneWidget);
+  });
+
+  testWidgets('Android pull refreshes the active wallet once', (t) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    _desktopWindow(t);
+    final bridge = _Bridge(_data(btc: _btc(3000000)));
+    final state = await _open(t, bridge);
+    state.setActiveWallet(_wallet);
+    await t.pumpAndSettle();
+    await t.drag(find.byType(ListView).first, const Offset(0, 800));
+    await t.pumpAndSettle();
+    debugDefaultTargetPlatformOverride = null;
+    expect(bridge.syncs, 1);
   });
 
   testWidgets('one card: the ring splits the chains, the ledger lists them', (
@@ -278,6 +325,7 @@ void main() {
     );
 
     expect(_rich('1 pending'), findsOneWidget);
+    expect(_rich('Incoming · +0.00100000'), findsOneWidget);
     final pending = t.getTopLeft(find.text('On its way'));
     final settled = t.getTopLeft(find.text('Rent'));
     expect(pending.dy, lessThan(settled.dy));
@@ -290,7 +338,7 @@ void main() {
     _desktopWindow(t);
     SharedPreferences.setMockInitialValues({
       'balance_visit_v1_$_wallet': jsonEncode({
-        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet'): 2900000,
+        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet4'): 2900000,
         BalanceVisitStore.key('liquid', 'liquid-testnet'): 1000000,
       }),
     });
@@ -303,7 +351,7 @@ void main() {
     expect(_rich('since your last visit'), findsNothing);
 
     final kept = await BalanceVisitStore.instance.load(_wallet);
-    expect(kept[BalanceVisitStore.key('bitcoin', 'bitcoin-testnet')], 3000000);
+    expect(kept[BalanceVisitStore.key('bitcoin', 'bitcoin-testnet4')], 3000000);
   });
 
   testWidgets('with both chains moved, each row says its part of the whole', (
@@ -312,7 +360,7 @@ void main() {
     _desktopWindow(t);
     SharedPreferences.setMockInitialValues({
       'balance_visit_v1_$_wallet': jsonEncode({
-        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet'): 2900000,
+        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet4'): 2900000,
         BalanceVisitStore.key('liquid', 'liquid-testnet'): 1200000,
       }),
     });
@@ -337,7 +385,7 @@ void main() {
     _desktopWindow(t);
     SharedPreferences.setMockInitialValues({
       'balance_visit_v1_$_wallet': jsonEncode({
-        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet'): 3000000,
+        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet4'): 3000000,
       }),
     });
     final bridge = _Bridge(_data(btc: _btc(3000000), lbtc: _lbtc(1000000)));
@@ -406,7 +454,7 @@ void main() {
     addTearDown(t.view.reset);
     SharedPreferences.setMockInitialValues({
       'balance_visit_v1_$_wallet': jsonEncode({
-        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet'): 2900000,
+        BalanceVisitStore.key('bitcoin', 'bitcoin-testnet4'): 2900000,
       }),
     });
     await _open(t, _Bridge(_data(btc: _btc(3000000), lbtc: _lbtc(1000000))));

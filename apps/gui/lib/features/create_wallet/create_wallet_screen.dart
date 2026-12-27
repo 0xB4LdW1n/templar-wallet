@@ -503,5 +503,5 @@ String activeNetworkLabel(BuildContext context) {
   final st = maybeAppState(context);
   final regtest =
       (st?.isBitcoinRegtest ?? false) || (st?.isLiquidRegtest ?? false);
-  return regtest ? 'Regtest' : 'Testnet';
+  return regtest ? 'Regtest' : 'Testnet4';
 }

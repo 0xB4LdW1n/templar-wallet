@@ -546,7 +546,7 @@ class _NetworkChoice extends StatelessWidget {
     final lab = st?.testServerName;
     final cards = <Widget>[
       _NetworkCard(
-        label: 'Testnet',
+        label: 'Testnet4',
         detail: regtest
             ? 'Public test networks; switch back in Settings › Network'
             : 'Coins have no value; mistakes cost nothing',
@@ -691,7 +691,7 @@ class _CoinsStep extends StatelessWidget {
             title: 'Bitcoin',
             description:
                 'This wallet holds bitcoin on the Bitcoin '
-                '${maybeAppState(context)?.bitcoinNetworkName ?? 'testnet'} '
+                '${maybeAppState(context)?.bitcoinNetworkName ?? 'testnet4'} '
                 'chain',
             isSelected: true,
             icon: Icons.currency_bitcoin,

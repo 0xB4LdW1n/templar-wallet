@@ -14,6 +14,8 @@ import 'package:flutter/services.dart'
 import 'package:google_fonts/google_fonts.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'services/tor_session.dart';
+import 'features/settings/tor_controls.dart';
 import 'app/app_state.dart';
 import 'app/router.dart';
 import 'bridge/bridge_provider.dart';
@@ -37,6 +39,7 @@ void main() {
   runZonedGuarded(
     () async {
       WidgetsFlutterBinding.ensureInitialized();
+      TorSession.instance.suspend();
       // Every weight the interface uses is vendored in assets/fonts/. A
       // wallet does not ask a font CDN for anything: if a style ever names a
       // weight that is not bundled, it falls back locally instead.
@@ -97,6 +100,15 @@ void main() {
       }
       final appState = AppState();
       await appState.loadPrefs();
+      if (bridgeLoadError == null && !isMockBridge) {
+        final network = TorSession.instance;
+        if (appState.startTor) runApp(const TorGate());
+        await network.select(appState.startTor);
+        if (!network.usable) {
+          if (!appState.startTor) runApp(const TorGate());
+          await network.firstConnection.future;
+        }
+      }
       // Which Liquid network the engine is on (testnet or a local regtest).
       // Best-effort: a failed read leaves the shell without its regtest strip,
       // and the settings screen reports the real error when opened.

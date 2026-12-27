@@ -28,6 +28,7 @@ import '../features/send/models/tx_preview.dart';
 import '../features/protocol/models/protocol_proof.dart';
 import '../features/psbt/models/psbt_inspection.dart';
 import '../features/psbt/models/pset_inspection.dart';
+import '../services/tor_transport.dart';
 import 'wallet_bridge.dart';
 
 // ── Native function typedefs ──────────────────────────────────────────────────
@@ -145,6 +146,14 @@ class FfiWalletBridge implements WalletBridge {
 
   // Runs the FFI call in a background isolate so the main thread never blocks.
   // Both isolates share the same Rust STATE Mutex — calls are serialized there.
+  static Future<Map<String, dynamic>> network(
+    Map<String, dynamic> params,
+  ) async {
+    final result = await _callBg('wallet_network', jsonEncode(params));
+    if (result['ok'] is! Map) throw StateError('Network unavailable');
+    return result['ok'] as Map<String, dynamic>;
+  }
+
   static Future<Map<String, dynamic>> _callBg(
     String method,
     String paramsJson,
@@ -173,6 +182,11 @@ class FfiWalletBridge implements WalletBridge {
   });
 
   Future<dynamic> _ok(String method, Map<String, dynamic> params) async {
+    if (WalletTransport.suspended &&
+        method != 'lock_vault' &&
+        method != 'vault_status') {
+      throw StateError('Network suspended. Check Tor connection.');
+    }
     final result = await _callBg(method, jsonEncode(params));
     if (result.containsKey('err')) {
       throw Exception('wallet-ffi: ${result['err']}');
@@ -1480,7 +1494,7 @@ class FfiWalletBridge implements WalletBridge {
       recentActivity: activity,
       syncState: j['sync_state'] as String? ?? 'synced',
       liquidNetwork: j['liquid_network'] as String? ?? 'liquid-testnet',
-      bitcoinNetwork: j['bitcoin_network'] as String? ?? 'bitcoin-testnet',
+      bitcoinNetwork: j['bitcoin_network'] as String? ?? 'bitcoin-testnet4',
     );
   }
 
@@ -1587,7 +1601,7 @@ class FfiWalletBridge implements WalletBridge {
     return WalletInfo(
       id: j['id'] as String,
       name: j['name'] as String,
-      network: j['network'] as String? ?? 'Testnet',
+      network: j['network'] as String? ?? 'Testnet4',
       masterFingerprint: j['master_fingerprint'] as String? ?? '',
       derivationPath: j['derivation_path'] as String? ?? '',
       scriptType: j['script_type'] as String? ?? '',

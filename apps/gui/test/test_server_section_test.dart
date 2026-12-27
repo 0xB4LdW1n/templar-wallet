@@ -92,7 +92,7 @@ class _LabBridge implements WalletBridge {
             backendSource: _onLab ? 'profile' : 'default',
           ),
           bitcoin: BitcoinEndpoint(
-            network: _onLab ? 'bitcoin-regtest' : 'bitcoin-testnet',
+            network: _onLab ? 'bitcoin-regtest' : 'bitcoin-testnet4',
             electrumUrl: 'tcp://127.0.0.1:19060',
             source: _onLab ? 'profile' : 'default',
           ),

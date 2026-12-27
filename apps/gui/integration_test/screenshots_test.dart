@@ -197,13 +197,16 @@ void main() {
     }
 
     if (_want('send')) {
-      // Two steps: Compose (recipient, fee, coins on one page) and Review.
       await _go(tester, AppRoutes.send, ms: 1600);
+      await _shot(tester, 'send', 'send-0-network');
+      await _tapText(tester, 'Bitcoin', ms: 800);
       await _shot(tester, 'send', 'send-1-compose');
       await _type(tester, 'Paste, scan or type',
           'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx');
       await _type(tester, '0.00000000', '0.0025');
       await _shot(tester, 'send', 'send-2-compose-filled');
+      await _reveal(tester, 'Continue');
+      await _tapText(tester, 'Continue', ms: 800);
       await _reveal(tester, 'Review');
       await _tapText(tester, 'Review', ms: 2500);
       await _shot(tester, 'send', 'send-3-review');

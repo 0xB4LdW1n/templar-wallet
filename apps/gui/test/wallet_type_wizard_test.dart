@@ -102,7 +102,7 @@ void main() {
     expect(newWalletDraft.structure, WalletStructure.multisig);
     // The network is stated here, under the coins — not asked as a step.
     expect(find.text('Network'), findsOneWidget);
-    expect(find.text('Testnet'), findsOneWidget);
+    expect(find.text('Testnet4'), findsOneWidget);
     expect(find.text('Mainnet'), findsOneWidget);
   });
 

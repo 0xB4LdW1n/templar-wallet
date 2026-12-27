@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
+import '../../services/tor_session.dart';
+import '../settings/tor_controls.dart';
 import '../../app/app_state.dart';
 import '../../theme/app_motion.dart';
 import '../../theme/app_scheme.dart';
@@ -164,29 +166,27 @@ class ThemeToggleButton extends StatelessWidget {
   }
 }
 
-/// Tor, the Tor Project's glyph in the control's ink. A placeholder: the
-/// engine has no Tor transport yet, so a tap only says so.
 class TorButton extends StatelessWidget {
   const TorButton({super.key});
 
   static const String _glyph = 'assets/images/tor.svg';
 
   @override
-  Widget build(BuildContext context) => _EntryControl(
-    tooltip: 'Tor (coming soon)',
-    onPressed: () => ScaffoldMessenger.maybeOf(context)
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(
-          content: Text('Connecting through Tor is not available yet.'),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: TorSession.instance,
+    builder: (_, _) => _EntryControl(
+      tooltip: 'Tor · ${TorSession.instance.label}',
+      onPressed: () => showTorControls(context),
+      builder: (ink) => SvgPicture.asset(
+        _glyph,
+        width: AppSpacing.navIcon,
+        height: AppSpacing.navIcon,
+        colorFilter: ColorFilter.mode(
+          TorSession.instance.active ? Colors.green : ink,
+          BlendMode.srcIn,
         ),
+        excludeFromSemantics: true,
       ),
-    builder: (ink) => SvgPicture.asset(
-      _glyph,
-      width: AppSpacing.navIcon,
-      height: AppSpacing.navIcon,
-      colorFilter: ColorFilter.mode(ink, BlendMode.srcIn),
-      excludeFromSemantics: true,
     ),
   );
 }
@@ -209,7 +209,7 @@ class NetworkButton extends StatelessWidget {
     final info = st.liquidNetwork;
     final regtest = st.isBitcoinRegtest || st.isLiquidRegtest;
     final locked = info?.envLocked ?? false;
-    final label = regtest ? 'Regtest' : 'Testnet';
+    final label = regtest ? 'Regtest' : 'Testnet4';
 
     Future<void> pick(String target) async {
       final now = info;
@@ -244,7 +244,7 @@ class NetworkButton extends StatelessWidget {
       style: MenuStyle(backgroundColor: WidgetStatePropertyAll(s.panel)),
       menuChildren: [
         for (final (target, name, note) in const [
-          ('testnet', 'Testnet', 'The public test networks'),
+          ('testnet', 'Testnet', 'Bitcoin Testnet4 · Liquid testnet'),
           ('regtest', 'Regtest', 'A test server or a local regtest'),
         ])
           MenuItemButton(

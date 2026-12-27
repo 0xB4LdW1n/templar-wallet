@@ -32,7 +32,7 @@ import '../../shared/widgets/asset_logo.dart';
 import '../../shared/widgets/banners.dart';
 import '../../shared/widgets/buttons.dart';
 import '../../shared/widgets/cards.dart';
-import '../../shared/widgets/chain_switch.dart';
+
 import '../../shared/widgets/code_box.dart';
 import '../../shared/widgets/app_dialog.dart';
 import '../../shared/widgets/hybrid_kit.dart';
@@ -56,14 +56,7 @@ import '../../theme/app_typography.dart';
 /// PSBT someone else started and add this wallet's signature to it.
 enum _TxKind { standard, cosign }
 
-/// The two moments of a standard send: everything that describes the
-/// transaction on one page, then the built transaction to check and sign.
-///
-/// They replace a six-step wizard (Type, Network, Inputs, Outputs, Fee,
-/// Review) whose middle steps were mostly one default choice each. The
-/// checks those steps made before Review are all in [_SendScreenState
-/// ._canReview]; the bridge calls and their order are unchanged.
-enum _Stage { compose, review }
+enum _Stage { network, recipients, fees, review }
 
 /// One recipient being edited on Compose.
 class _OutputDraft {
@@ -151,16 +144,16 @@ class _SendScreenState extends State<SendScreen> {
   late final WalletBridge _bridge = widget.bridge ?? walletBridge;
 
   late _TxKind _kind = widget.startInCosign ? _TxKind.cosign : _TxKind.standard;
-  _Stage _stage = _Stage.compose;
+  _Stage _stage = _Stage.network;
 
   /// Cosign was opened from Compose's link (not the deep link), so back
   /// returns to Compose instead of leaving the screen.
   bool _cosignFromCompose = false;
 
-  /// Android back and the phone header's arrow: Review → Compose → leave.
+  /// System back follows the same steps as the on-screen arrow.
   late final BackHandlerCallback _systemBack = _handleSystemBack;
 
-  // Network (the chain switch)
+  // Network
   List<AssetBalance> _assets = [];
   AssetBalance? _selectedAsset;
   bool _loadingAssets = true;
@@ -180,6 +173,7 @@ class _SendScreenState extends State<SendScreen> {
 
   // Review
   TxPreview? _preview;
+  int _previewGeneration = 0;
   bool _previewing = false;
   bool _sending = false;
 
@@ -617,9 +611,11 @@ class _SendScreenState extends State<SendScreen> {
     _buildPreview();
   }
 
-  void _backToCompose() {
+  void _previousStep() {
     setState(() {
-      _stage = _Stage.compose;
+      _previewGeneration++;
+      _previewing = false;
+      _stage = _Stage.values[_stage.index - 1];
       _error = null;
     });
   }
@@ -634,10 +630,7 @@ class _SendScreenState extends State<SendScreen> {
     _cosignFromCompose = false;
   });
 
-  /// The system back (and the phone header's arrow): Review steps back to
-  /// Compose, exactly as the on-screen Back; a cosign opened from Compose
-  /// returns to it. Consumed but ignored mid-send, when the on-screen Back is
-  /// disabled too. On Compose the shell takes over and leaves the screen.
+  /// The shell takes over at the network step. Never leave mid-send.
   bool _handleSystemBack() {
     // A departing Send stays mounted for the page transition; its handler
     // must not swallow a press meant for the page that replaced it.
@@ -647,14 +640,14 @@ class _SendScreenState extends State<SendScreen> {
       _leaveCosign();
       return true;
     }
-    if (_stage == _Stage.compose) return false;
-    if (!_sending) _backToCompose();
+    if (_stage == _Stage.network) return false;
+    if (!_sending) _previousStep();
     return true;
   }
 
   void _resetWizard() {
     setState(() {
-      _stage = _Stage.compose;
+      _stage = _Stage.network;
       _manualInputs = false;
       for (final o in _outputs) {
         o.dispose();
@@ -673,6 +666,7 @@ class _SendScreenState extends State<SendScreen> {
   // ── preview + send ──────────────────────────────────────────────────────────
 
   Future<void> _buildPreview() async {
+    final generation = ++_previewGeneration;
     final specs = _outputSpecs;
     final asset = _selectedAsset;
     if (specs == null || asset == null) return;
@@ -696,14 +690,14 @@ class _SendScreenState extends State<SendScreen> {
         // if the receiver joins (Review's Payjoin row).
         payjoinUri: _payjoinRow?.link,
       );
-      if (mounted) {
+      if (mounted && generation == _previewGeneration) {
         setState(() {
           _preview = preview;
           _previewing = false;
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && generation == _previewGeneration) {
         setState(() {
           _previewing = false;
           _error = e.toString();
@@ -1624,7 +1618,7 @@ class _SendScreenState extends State<SendScreen> {
     final phone = AppLayout.isPhone(context);
     final cosign = _kind == _TxKind.cosign;
     final pad = AppSpacing.pagePadding(context);
-    final footer = cosign ? null : _footer(phone);
+    final footer = cosign || _stage == _Stage.network ? null : _footer(phone);
     // Phone: the primary is pinned under the scrolling column so it stays
     // reachable with the keyboard up; desktop keeps it at the column's foot.
     final pinFooter = phone && footer != null;
@@ -1652,7 +1646,7 @@ class _SendScreenState extends State<SendScreen> {
         key: ValueKey(_stage),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_stage == _Stage.compose)
+          if (_stage != _Stage.review)
             ..._composeChildren(phone, watchOnly)
           else
             ..._reviewChildren(phone),
@@ -1676,7 +1670,11 @@ class _SendScreenState extends State<SendScreen> {
       ];
     }
 
-    final page = ListView(padding: EdgeInsets.all(pad), children: children);
+    final page = ListView(
+      key: ValueKey((_stage, cosign)),
+      padding: EdgeInsets.all(pad),
+      children: children,
+    );
 
     return Scaffold(
       body: PageBackground.flat(
@@ -1784,83 +1782,86 @@ class _SendScreenState extends State<SendScreen> {
 
   List<Widget> _composeChildren(bool phone, bool watchOnly) {
     final s = AppScheme.of(context);
-    final btc = _assets.where((a) => a.ticker == 'BTC').firstOrNull;
-    final lbtc = _assets.where((a) => a.ticker == 'LBTC').firstOrNull;
-    // The chain switch replaces the old Network step. A wallet with one
-    // chain has nothing to choose, so it gets no switch at all.
-    final Widget? chainSwitch = btc != null && lbtc != null
-        ? ChainSwitch<String>(
-            selected: _isBtc ? 'BTC' : 'LBTC',
-            bitcoin: 'BTC',
-            liquid: 'LBTC',
-            expand: phone,
-            onChanged: (v) => _selectNetwork(v == 'BTC' ? btc : lbtc),
-          )
-        : null;
-    final cosignLink = GhostButton(
-      label: _cosignTitle,
-      icon: Icons.draw_outlined,
-      onPressed: _startCosign,
-    );
-    // A multisig wallet cannot finish a transaction alone: what it builds
-    // here is the first half of a round trip with its co-signers.
-    final multisigNote = _isMultisigWallet
-        ? 'Builds a partial transaction for your co-signers'
-        : null;
-
+    final network = _stage == _Stage.network;
+    final recipients = _stage == _Stage.recipients;
     return [
-      if (phone) ...[
-        // The shell's header already names the page; the phone column opens
-        // on its controls instead of a second "Send".
-        if (chainSwitch != null) ...[
-          chainSwitch,
-          const SizedBox(height: AppSpacing.sm),
-        ],
-        Align(alignment: Alignment.centerLeft, child: cosignLink),
-        if (multisigNote != null)
-          Text(
-            multisigNote,
-            style: AppTypography.caption.copyWith(color: s.inkSecondary),
-          ),
-        const SizedBox(height: AppSpacing.lg),
-      ] else
-        PageHeader(
-          title: 'Send',
-          subtitle: multisigNote,
-          actions: [cosignLink, ?chainSwitch],
-        ),
-      if (watchOnly) _watchOnlyBanner(),
-      for (final p in _openPayjoins) _payjoinBanner(p),
-      if (_loadingAssets)
-        const Padding(
-          padding: EdgeInsets.all(AppSpacing.xxl),
-          child: Center(child: CircularProgressIndicator()),
-        )
-      else if (_selectedAsset == null)
-        FormCard(
-          child: Text(
-            'This wallet holds nothing that can be sent from here',
-            style: AppTypography.body.copyWith(color: s.inkSecondary),
-          ),
-        )
-      else ...[
-        for (var i = 0; i < _outputs.length; i++) ...[
-          _recipientCard(i, phone),
-          const SizedBox(height: AppSpacing.sm),
-        ],
+      if (!network && !phone)
         Align(
           alignment: Alignment.centerLeft,
           child: GhostButton(
-            label: 'Add recipient',
-            icon: Icons.add_outlined,
-            onPressed: () => setState(() => _outputs.add(_OutputDraft())),
+            label: 'Back',
+            icon: Icons.arrow_back,
+            onPressed: _previousStep,
           ),
+        ),
+      PageHeader(
+        title: network
+            ? 'Choose a network'
+            : recipients
+            ? 'Recipients'
+            : 'Fees and coins',
+        subtitle:
+            'Step ${_stage.index + 1} of 4 · ${network
+                ? 'Send'
+                : _isBtc
+                ? 'Bitcoin'
+                : 'Liquid'}',
+      ),
+      if (watchOnly) _watchOnlyBanner(),
+      if (network) ...[
+        for (final p in _openPayjoins) _payjoinBanner(p),
+        if (_isMultisigWallet)
+          Text(
+            'Builds a partial transaction for your co-signers',
+            style: AppTypography.caption.copyWith(color: s.inkSecondary),
+          ),
+        if (_loadingAssets)
+          const Center(child: CircularProgressIndicator())
+        else if (_selectedAsset == null)
+          const Text('This wallet holds nothing that can be sent from here')
+        else
+          for (final ticker in ['BTC', 'LBTC'])
+            if (_assets.where((a) => a.ticker == ticker).firstOrNull
+                case final asset?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                child: FormCard(
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: ListTile(
+                      leading: AssetLogo(ticker: ticker, size: 32),
+                      title: Text(ticker == 'BTC' ? 'Bitcoin' : 'Liquid'),
+                      subtitle: Text(asset.displayAmount),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _selectNetwork(asset),
+                    ),
+                  ),
+                ),
+              ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: GhostButton(
+            label: _cosignTitle,
+            icon: Icons.draw_outlined,
+            onPressed: _startCosign,
+          ),
+        ),
+      ] else if (recipients) ...[
+        for (var i = 0; i < _outputs.length; i++) ...[
+          _recipientCard(i, phone),
+          const SizedBox(height: AppSpacing.md),
+        ],
+        PrimaryButton(
+          label: 'Add recipient',
+          isFullWidth: true,
+          icon: Icons.person_add_alt_1_outlined,
+          onPressed: () => setState(() => _outputs.add(_OutputDraft())),
         ),
         if (_outputs.length > 1) ...[
           const SizedBox(height: AppSpacing.sm),
           ..._totalLines(phone),
         ],
-        const SizedBox(height: AppSpacing.xl),
+      ] else ...[
         _feeCard(phone),
         const SizedBox(height: AppSpacing.lg),
         _coinsCard(phone),
@@ -1877,6 +1878,8 @@ class _SendScreenState extends State<SendScreen> {
   void _selectNetwork(AssetBalance a) {
     setState(() {
       if (_selectedAsset?.assetId != a.assetId) {
+        _feePreset = 'normal';
+        _customFeeCtrl.clear();
         // Chain changed: coin selection, output assets, and previews no
         // longer apply — start the recipient list fresh.
         _manualInputs = false;
@@ -1892,6 +1895,8 @@ class _SendScreenState extends State<SendScreen> {
           ..add(_OutputDraft());
       }
       _selectedAsset = a;
+      _stage = _Stage.recipients;
+      _error = null;
     });
   }
 
@@ -2414,7 +2419,7 @@ class _SendScreenState extends State<SendScreen> {
   String? get _composeHint {
     if (_loadingAssets || _canReview) return null;
     if (_selectedAsset == null) return null;
-    if (_manualInputs && _selectedUtxos.isEmpty) {
+    if (_stage == _Stage.fees && _manualInputs && _selectedUtxos.isEmpty) {
       return 'Select at least one coin';
     }
     for (var i = 0; i < _outputs.length; i++) {
@@ -2431,13 +2436,20 @@ class _SendScreenState extends State<SendScreen> {
 
   Widget _footer(bool phone) {
     final s = AppScheme.of(context);
-    if (_stage == _Stage.compose) {
-      final hint = _composeHint;
+    if (_stage != _Stage.review) {
+      final recipients = _stage == _Stage.recipients;
+      final hint = recipients && _outputSpecs != null ? null : _composeHint;
       final button = PrimaryButton(
-        label: 'Review',
+        label: recipients ? 'Continue' : 'Review',
         icon: Icons.arrow_forward_outlined,
         isFullWidth: phone,
-        onPressed: _canReview ? _review : null,
+        onPressed: recipients
+            ? (_outputSpecs == null
+                  ? null
+                  : () => setState(() => _stage = _Stage.fees))
+            : _canReview
+            ? _review
+            : null,
       );
       final hintText = hint == null
           ? null
@@ -2501,11 +2513,15 @@ class _SendScreenState extends State<SendScreen> {
           child: GhostButton(
             label: 'Back',
             icon: Icons.arrow_back_outlined,
-            onPressed: _sending ? null : _backToCompose,
+            onPressed: _sending ? null : _previousStep,
           ),
         ),
         const SizedBox(height: AppSpacing.md),
       ],
+      Text(
+        'Step 4 of 4 · ${_isBtc ? 'Bitcoin' : 'Liquid'}',
+        style: AppTypography.caption.copyWith(color: s.inkSecondary),
+      ),
       Text(
         'Review',
         style: AppTypography.pageTitleOf(context).copyWith(color: s.ink),
