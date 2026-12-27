@@ -100,7 +100,7 @@ build_bundle() {
   flutter_version_line
 
   say "Rust engine: cargo build --release -p wallet-ffi"
-  (cd "$src" && "${cargo[@]}" build --release --locked -p wallet-ffi)
+  (cd "$src" && "${cargo[@]}" build --release --locked -p wallet-ffi --features block-filters)
   local so="${CARGO_TARGET_DIR:-$src/target}/release/libwallet_ffi.so"
   [[ -f "$so" ]] || die "cargo finished but $so is missing"
   # Dart looks these up by name; a link that dropped them fails at launch.
@@ -112,7 +112,7 @@ build_bundle() {
   done
 
   say "Flutter app: flutter build linux --release"
-  (cd "$app" && flutter pub get --enforce-lockfile && flutter build linux --release)
+  (cd "$app" && flutter pub get --enforce-lockfile && flutter build linux --release --dart-define=TEMPLAR_BLOCK_FILTERS=true)
   local bundle="$app/build/linux/x64/release/bundle"
   [[ -x "$bundle/templar_wallet" ]] || die "flutter finished but $bundle/templar_wallet is missing"
 

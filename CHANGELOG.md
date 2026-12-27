@@ -4,7 +4,17 @@ All notable changes to Templar Wallet. Versions follow
 [Semantic Versioning](https://semver.org); while the version starts with 0,
 any release may change anything.
 
-## [Unreleased]
+## [0.1.2]
+
+### Sync and settings
+
+- Settings → Network → Bitcoin sync switches between Electrum and compact
+  block filters. Both work with the embedded Tor client. The wallet shows
+  scan progress and saves the choice independently of developer mode.
+- Settings → Advanced → Developer mode reveals regtest, server overrides,
+  LiquiDEX, Peg and Loans. An empty override inherits the startup node.
+- The recovery phrase screen hides the words before checking three positions.
+  The Security section keeps wallet metadata export and import.
 
 ### Bitcoin Testnet4
 

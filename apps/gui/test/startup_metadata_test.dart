@@ -16,6 +16,29 @@ import 'package:templar_wallet/services/wallet_customization_store.dart';
 import 'package:templar_wallet/services/wallet_metadata.dart';
 
 void main() {
+  test('developer overrides inherit the startup nodes when cleared', () {
+    const defaults = NodePreferences(
+      'ssl://btc.example:57010',
+      'ssl://liq.example:50002',
+      '',
+    );
+    final enabled = defaults.resolve({
+      'bitcoin': 'ssl://custom.example:50002',
+      'liquid': '',
+      'developer': 'true',
+    });
+    expect(enabled['bitcoin'], 'ssl://custom.example:50002');
+    expect(enabled['liquid'], defaults.liquid);
+    expect(
+      defaults.resolve({
+        'bitcoin': '',
+        'liquid': '',
+        'developer': 'false',
+      })['bitcoin'],
+      defaults.bitcoin,
+    );
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
   setUp(() => SharedPreferences.setMockInitialValues({}));

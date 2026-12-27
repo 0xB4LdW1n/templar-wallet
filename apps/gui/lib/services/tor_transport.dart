@@ -1,6 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
+// Both capabilities are linked into wallet-ffi, including Android builds.
+const torAvailable = true;
+const filtersAvailable = true;
+
 /// Each network generation owns its own HTTP pools. Retire even idle direct
 /// sockets and in-flight redirects before allowing Tor to become visible.
 class WalletTransport extends HttpOverrides {

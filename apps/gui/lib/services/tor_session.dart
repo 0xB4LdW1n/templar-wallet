@@ -6,6 +6,8 @@ import 'package:path_provider/path_provider.dart';
 import '../bridge/ffi_wallet_bridge.dart';
 import 'tor_transport.dart';
 
+enum TorPhase { direct, connecting, connected, disconnecting, failed }
+
 class TorSession extends ChangeNotifier {
   TorSession._();
   static final instance = TorSession._();
@@ -33,6 +35,7 @@ class TorSession extends ChangeNotifier {
         if (status['mode'] != 'tor' || status['progress'] != 100) {
           throw StateError('Tor unavailable');
         }
+        _updatePeers(status);
         _watch(attempt);
       } catch (_) {
         if (attempt != _attempt) return;
@@ -44,13 +47,29 @@ class TorSession extends ChangeNotifier {
   }
 
   bool get usable => !busy && !failed && (active || WalletTransport.direct);
-  String get label => failed
-      ? 'Connection blocked'
+  bool _targetTor = false;
+  bool get connected => active;
+  List<String> peers = const [];
+  TorPhase get phase => failed
+      ? TorPhase.failed
       : busy
-      ? 'Connecting · $progress%'
-      : active
-      ? 'Connected through Tor'
-      : 'Direct connection';
+      ? (_targetTor ? TorPhase.connecting : TorPhase.disconnecting)
+      : (active ? TorPhase.connected : TorPhase.direct);
+  String get label => switch (phase) {
+    TorPhase.connected => 'Tor connected',
+    TorPhase.direct => 'Tor disconnected',
+    TorPhase.failed => 'Tor unavailable',
+    TorPhase.disconnecting => 'Disconnecting Tor',
+    TorPhase.connecting => 'Connecting to Tor',
+  };
+
+  void _updatePeers(Map<String, dynamic> result) {
+    final next = (result['peers'] as List?)?.cast<String>() ?? const <String>[];
+    if (!listEquals(next, peers)) {
+      peers = List.unmodifiable(next);
+      notifyListeners();
+    }
+  }
 
   void suspend() {
     _monitor?.cancel();
@@ -59,11 +78,13 @@ class TorSession extends ChangeNotifier {
     _transport.retire();
     HttpOverrides.global = _transport;
     active = false;
+    peers = const [];
   }
 
   Future<void> select(bool tor) async {
     final attempt = ++_attempt;
     suspend();
+    _targetTor = tor;
     busy = true;
     progress = 0;
     failed = false;
@@ -93,6 +114,7 @@ class TorSession extends ChangeNotifier {
         }
         if (attempt != _attempt) return;
         _transport = TorTransport(result['port'] as int, token);
+        _updatePeers(result);
         active = true;
         _watch(attempt);
       } else {

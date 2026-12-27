@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show Random;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -16,6 +17,7 @@ import '../../theme/app_scheme.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import 'settings_kit.dart';
+import 'backup_verify_section.dart';
 
 /// The gate in front of every seed reveal: the app password, re-entered.
 ///
@@ -130,8 +132,8 @@ class SeedPhraseCard extends StatelessWidget {
   /// Reveal the recovery phrase. The words are handed straight to the dialog
   /// and never stored on this widget — the shorter a secret lives in the Dart
   /// heap the better, since a Dart String cannot be zeroized.
-  Future<void> _view(BuildContext context) async {
-    if (!await _passGate(context) || !context.mounted) return;
+  Future<bool> _view(BuildContext context) async {
+    if (!await _passGate(context) || !context.mounted) return false;
     final List<String> words;
     try {
       words = await walletBridge.getMnemonic(walletId);
@@ -141,13 +143,17 @@ class SeedPhraseCard extends StatelessWidget {
           context,
         ).showSnackBar(SnackBar(content: Text('Could not load seed: $e')));
       }
-      return;
+      return false;
     }
-    if (!context.mounted) return;
-    await showAppDialog<void>(
-      context,
-      builder: (_) => _SeedWordsDialog(words: words),
-    );
+    if (!context.mounted || words.length < 3) {
+      words.clear();
+      return false;
+    }
+    return await showAppDialog<bool>(
+          context,
+          builder: (_) => _SeedWordsDialog(words: words),
+        ) ??
+        false;
   }
 
   /// Reveal the raw extended private key (xprv) — gated, blurred until asked
@@ -182,13 +188,7 @@ class SeedPhraseCard extends StatelessWidget {
           'Anyone with these words can spend your funds. Only use these '
           'tools in a private place.',
       children: [
-        ListRow(
-          icon: Icons.visibility_outlined,
-          title: 'View',
-          subtitle: 'Shows the words',
-          chevron: true,
-          onTap: () => _view(context),
-        ),
+        RecoveryPhraseRow(walletId: walletId, reveal: () => _view(context)),
         ListRow(
           icon: Icons.key_outlined,
           title: 'Private key',
@@ -325,18 +325,112 @@ class _SeedWordsDialog extends StatefulWidget {
 }
 
 class _SeedWordsDialogState extends State<_SeedWordsDialog> {
+  final _answers = List.generate(3, (_) => TextEditingController());
+  final _positions = <int>[];
+  final _expected = <String>[];
+  bool _wrong = false;
+
+  void _startCheck() {
+    final indices = List.generate(widget.words.length, (i) => i)
+      ..shuffle(Random.secure());
+    setState(() {
+      _positions
+        ..addAll(indices.take(3))
+        ..sort();
+      _expected.addAll(_positions.map((i) => widget.words[i]));
+      widget.words.clear();
+    });
+  }
+
+  void _check() {
+    if (_expected.length == 3 &&
+        _answers.asMap().entries.every(
+          (e) => e.value.text.trim().toLowerCase() == _expected[e.key],
+        )) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    setState(() => _wrong = true);
+  }
+
+  Widget _challenge(bool phone) => AppDialog(
+    title: const Text('Verify your backup'),
+    content: SecureScreen(
+      child: SizedBox(
+        width: phone ? double.infinity : 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Enter these three words from your written backup. Only these positions will be checked.',
+            ),
+            for (var i = 0; i < _positions.length; i++) ...[
+              const SizedBox(height: AppSpacing.md),
+              TextField(
+                controller: _answers[i],
+                decoration: InputDecoration(
+                  labelText: 'Word ${_positions[i] + 1}',
+                ),
+                autofocus: i == 0,
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
+                enableInteractiveSelection: false,
+                obscureText: true,
+                autofillHints: null,
+                textInputAction: i == 2
+                    ? TextInputAction.done
+                    : TextInputAction.next,
+                onSubmitted: i == 2 ? (_) => _check() : null,
+                onChanged: (_) {
+                  if (_wrong) setState(() => _wrong = false);
+                },
+              ),
+            ],
+            if (_wrong) ...[
+              const SizedBox(height: AppSpacing.md),
+              const WarningBanner(
+                message:
+                    'The words do not match. Check their positions and try again.',
+              ),
+            ],
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      GhostButton(
+        label: 'Cancel',
+        onPressed: () => Navigator.of(context).pop(false),
+        isFullWidth: phone,
+      ),
+      PrimaryButton(
+        label: 'Check backup',
+        onPressed: _check,
+        isFullWidth: phone,
+      ),
+    ],
+  );
+
   @override
   void dispose() {
     // Best effort: drop the references the moment the dialog closes so the
     // list stops pinning the words. Dart Strings are immutable and GC-managed,
     // so this shortens their lifetime — it cannot wipe them.
     widget.words.clear();
+    _expected.clear();
+    for (final answer in _answers) {
+      answer.clear();
+      answer.dispose();
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final phone = AppLayout.isPhone(context);
+    if (_positions.isNotEmpty) return _challenge(phone);
     // Phone: two columns; desktop: three. Aligned cells, numbered in their
     // own fixed column, because the one thing this dialog is for is copying
     // a phrase onto paper in order.
@@ -384,7 +478,12 @@ class _SeedWordsDialogState extends State<_SeedWordsDialog> {
       actions: [
         GhostButton(
           label: 'Done',
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => Navigator.of(context).pop(false),
+          isFullWidth: phone,
+        ),
+        PrimaryButton(
+          label: 'Verify from backup',
+          onPressed: _startCheck,
           isFullWidth: phone,
         ),
       ],

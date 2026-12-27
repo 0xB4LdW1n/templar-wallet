@@ -263,6 +263,7 @@ void main() {
       'pref_fiat_currency': 'EUR',
       'pref_first_run_seen': true,
       'pref_theme_mode': _theme,
+      'pref_developer_mode': true,
       'pref_advanced_liquiddex_enabled': true,
       'pref_advanced_peg_enabled': true,
       'pref_advanced_loans_enabled': true,

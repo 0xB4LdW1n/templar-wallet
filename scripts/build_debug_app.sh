@@ -12,6 +12,8 @@ cd "$ROOT/apps/gui"
 flutter pub get >/dev/null
 flutter build macos --debug
 SRC="build/macos/Build/Products/Debug/templar_wallet.app"
+# Check the actual bundled engine before replacing the Desktop copy.
+env -u TEMPLAR_TEST_FILTERS -u TEMPLAR_TEST_PAYJOIN python3 -B "$ROOT/scripts/check_testnet4.py" "$SRC/Contents/Frameworks/libwallet_ffi.dylib"
 DEST="$HOME/Desktop/Templar Wallet Debug.app"
 rm -rf "$DEST"
 cp -R "$SRC" "$DEST"

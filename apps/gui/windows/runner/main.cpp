@@ -22,10 +22,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   if (length && length < MAX_PATH) {
     std::ifstream input(std::filesystem::path(root) / ".templar-wallet" / "endpoints");
     std::string line;
-    for (auto key : {"TEMPLAR_ELECTRUM_URL", "TEMPLAR_LIQUID_ELECTRUM_URL", "TEMPLAR_PAYJOIN_OHTTP_RELAYS"}) {
-      if (!std::getline(input, line)) break;
-      if (!line.empty() && !GetEnvironmentVariableA(key, nullptr, 0))
-        SetEnvironmentVariableA(key, line.c_str());
+    constexpr auto key = "TEMPLAR_PAYJOIN_OHTTP_RELAYS";
+    if (std::getline(input, line) && std::getline(input, line) &&
+        std::getline(input, line) && !line.empty() &&
+        !GetEnvironmentVariableA(key, nullptr, 0)) {
+      SetEnvironmentVariableA(key, line.c_str());
     }
   }
   // Attach to console when present (e.g., 'flutter run') or create a

@@ -1,11 +1,19 @@
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
-/// The native launchers read these three lines before creating Flutter.
+/// Native launchers use the third line for Payjoin. Flutter resolves nodes.
 /// The running engine caches backends, so a change takes effect on restart.
 class NodePreferences {
   const NodePreferences(this.bitcoin, this.liquid, this.relays);
   final String bitcoin, liquid, relays;
+
+  // Blank developer fields inherit startup defaults. Only genuine process
+  // environment overrides should outrank the developer editor in the engine.
+  Map<String, String> resolve(Map<String, String> overrides) => {
+    ...overrides,
+    if ((overrides['bitcoin'] ?? '').isEmpty) 'bitcoin': bitcoin,
+    if ((overrides['liquid'] ?? '').isEmpty) 'liquid': liquid,
+  };
 
   static Future<File> _file() async {
     final root = Platform.isAndroid
@@ -42,6 +50,7 @@ class NodePreferences {
         !u.hasFragment &&
         (node
             ? u.scheme == 'ssl' &&
+                  RegExp(r'^[a-zA-Z0-9.-]+$').hasMatch(u.host) &&
                   u.hasPort &&
                   u.port > 0 &&
                   u.port <= 65535 &&

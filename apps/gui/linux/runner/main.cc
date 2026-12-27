@@ -5,9 +5,8 @@ int main(int argc, char** argv) {
   g_autofree gchar* contents = nullptr;
   if (g_file_get_contents(path, &contents, nullptr, nullptr)) {
     g_auto(GStrv) lines = g_strsplit(contents, "\n", 4);
-    const char* keys[] = {"TEMPLAR_ELECTRUM_URL", "TEMPLAR_LIQUID_ELECTRUM_URL", "TEMPLAR_PAYJOIN_OHTTP_RELAYS"};
-    for (int i = 0; i < 3 && lines[i]; ++i) {
-      if (*lines[i]) g_setenv(keys[i], lines[i], FALSE);
+    if (g_strv_length(lines) >= 3 && *lines[2]) {
+      g_setenv("TEMPLAR_PAYJOIN_OHTTP_RELAYS", lines[2], FALSE);
     }
   }
   g_autoptr(MyApplication) app = my_application_new();

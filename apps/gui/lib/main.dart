@@ -14,8 +14,7 @@ import 'package:flutter/services.dart'
 import 'package:google_fonts/google_fonts.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
-import 'services/tor_session.dart';
-import 'features/settings/tor_controls.dart';
+import 'features/wallet_picker/tor_check.dart';
 import 'app/app_state.dart';
 import 'app/router.dart';
 import 'bridge/bridge_provider.dart';
@@ -29,6 +28,7 @@ import 'services/auto_lock.dart';
 import 'services/biometric_unlock_service.dart';
 import 'services/crash_log.dart';
 import 'services/price_service.dart';
+import 'services/startup.dart';
 import 'services/protocol_link_service.dart';
 import 'theme/app_layout.dart';
 import 'theme/app_theme.dart';
@@ -108,6 +108,30 @@ void main() {
           if (!appState.startTor) runApp(const TorGate());
           await network.firstConnection.future;
         }
+        try {
+          final defaults = await NodePreferences.load();
+          appState.applyNodes = (values) =>
+              FfiWalletBridge.setDeveloperNodes(defaults.resolve(values));
+          appState.applyBitcoinSync = FfiWalletBridge.setBitcoinSync;
+          appState.filterProgress = FfiWalletBridge.filterProgress;
+          await FfiWalletBridge.setBitcoinSync(appState.blockFilters);
+          await appState.configureNodes(appState.developerMode, appState.nodes);
+        } on Exception {
+          // A saved endpoint may be invalid after an upgrade. Never contact
+          // a different server silently, or leave startup waiting forever.
+          runApp(
+            const MaterialApp(
+              home: Scaffold(
+                body: Center(
+                  child: Text(
+                    'Could not apply network settings. Wallet access is blocked.',
+                  ),
+                ),
+              ),
+            ),
+          );
+          return;
+        }
       }
       // Which Liquid network the engine is on (testnet or a local regtest).
       // Best-effort: a failed read leaves the shell without its regtest strip,
@@ -129,9 +153,11 @@ void main() {
       // Warm up BTC price in background
       PriceService.instance.fetch();
       runApp(
-        ChangeNotifierProvider.value(
-          value: appState,
-          child: const TemplarWalletApp(),
+        TorGate(
+          wallet: ChangeNotifierProvider.value(
+            value: appState,
+            child: const TemplarWalletApp(),
+          ),
         ),
       );
     },

@@ -23,7 +23,9 @@ Future<AppState> _state({required bool lab}) async {
   } else {
     await _mock.clearTestServer();
   }
-  return AppState()
+  final state = AppState();
+  await state.setDeveloperMode(lab);
+  return state
     ..setActiveWallet(
       'wallet-1',
       name: 'Primary',

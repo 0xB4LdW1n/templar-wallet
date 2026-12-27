@@ -1,15 +1,14 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+
 import 'package:provider/provider.dart';
 
-import '../../services/tor_session.dart';
-import '../settings/tor_controls.dart';
 import '../../app/app_state.dart';
 import '../../theme/app_motion.dart';
 import '../../theme/app_scheme.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 import '../settings/liquid_network_switch.dart';
+import 'tor_check.dart';
 
 // The controls the entry screens (Welcome, the wallet picker) carry before
 // any wallet is open: the theme switch, the Tor switch and, on the picker,
@@ -167,28 +166,37 @@ class ThemeToggleButton extends StatelessWidget {
 }
 
 class TorButton extends StatelessWidget {
-  const TorButton({super.key});
-
-  static const String _glyph = 'assets/images/tor.svg';
+  const TorButton({super.key, this.compact = false});
+  final bool compact;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: TorSession.instance,
-    builder: (_, _) => _EntryControl(
-      tooltip: 'Tor · ${TorSession.instance.label}',
-      onPressed: () => showTorControls(context),
-      builder: (ink) => SvgPicture.asset(
-        _glyph,
-        width: AppSpacing.navIcon,
-        height: AppSpacing.navIcon,
-        colorFilter: ColorFilter.mode(
-          TorSession.instance.active ? Colors.green : ink,
-          BlendMode.srcIn,
-        ),
-        excludeFromSemantics: true,
-      ),
-    ),
-  );
+  Widget build(BuildContext context) {
+    if (!torAvailable) return const SizedBox.shrink();
+    final session = TorSession.instance;
+    return ListenableBuilder(
+      listenable: session,
+      builder: (context, _) {
+        final glyph = torGlyph(
+          compact ? 18 : AppSpacing.navIcon,
+          torInk(context, session.connected),
+        );
+        if (compact) {
+          return IconButton(
+            tooltip: session.label,
+            icon: glyph,
+            onPressed: () => toggleTor(context),
+            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+            padding: EdgeInsets.zero,
+          );
+        }
+        return _EntryControl(
+          tooltip: session.label,
+          onPressed: () => toggleTor(context),
+          builder: (_) => glyph,
+        );
+      },
+    );
+  }
 }
 
 /// The test network every wallet opens on — Testnet or Regtest — and the

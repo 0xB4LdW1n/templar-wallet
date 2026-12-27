@@ -100,6 +100,12 @@ pub unsafe extern "C" fn wallet_call(method: *const c_char, params: *const c_cha
     // persists, so continuing beats killing the process).
     let response = std::panic::catch_unwind(|| {
         network::dispatch(method_str, &params_val, || {
+            if method_str == "set_developer_nodes" {
+                return match ENGINE.configure_nodes(&params_val) {
+                    Ok(()) => serde_json::json!({"ok":true}),
+                    Err(e) => serde_json::json!({"err":e}),
+                };
+            }
             ENGINE.call(method_str, &params_val)
         })
     })

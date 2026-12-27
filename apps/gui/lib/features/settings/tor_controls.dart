@@ -4,22 +4,8 @@ import '../../services/tor_session.dart';
 Future<void> showTorControls(BuildContext context) =>
     showDialog<void>(context: context, builder: (_) => const _Controls());
 
-class TorGate extends StatelessWidget {
-  const TorGate({super.key});
-  @override
-  Widget build(BuildContext context) => MaterialApp(
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData.dark(),
-    home: const Scaffold(
-      backgroundColor: Color(0xff101113),
-      body: _Controls(startup: true),
-    ),
-  );
-}
-
 class _Controls extends StatelessWidget {
-  const _Controls({this.startup = false});
-  final bool startup;
+  const _Controls();
   @override
   Widget build(BuildContext context) {
     final network = TorSession.instance;
@@ -51,11 +37,10 @@ class _Controls extends StatelessWidget {
           ],
         ),
         actions: [
-          if (!startup)
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Close'),
-            ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
           if (!network.busy && !network.active)
             FilledButton(
               onPressed: () => network.select(true),

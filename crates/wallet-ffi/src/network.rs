@@ -19,7 +19,10 @@ use std::{
     },
 };
 use tokio::{runtime::Runtime, task::JoinHandle};
-type Client = Arc<TorClient<tor_rtcompat::PreferredRuntime>>;
+mod peers;
+use templarlib::filters;
+use tor_rtcompat::{PreferredRuntime, RuntimeSubstExt};
+type Client = Arc<TorClient<peers::Runtime>>;
 
 enum Mode {
     Blocked,
@@ -29,6 +32,7 @@ enum Mode {
 static MODE: RwLock<Mode> = RwLock::new(Mode::Blocked);
 
 struct Session {
+    peers: peers::Peers,
     _runtime: Runtime,
     worker: JoinHandle<()>,
     progress: Arc<AtomicU8>,
@@ -88,8 +92,12 @@ impl Session {
         if !templar_core::route::install_tor_with_relay(port, &token, Some(relay)) {
             return Err(invalid());
         }
+        let peers = peers::Peers::default();
+        let observer = peers.clone();
         let worker = runtime.spawn(async move {
-            let Ok(client) = TorClient::builder()
+            let Ok(base) = PreferredRuntime::current() else { return };
+            let runtime = base.with_tcp_provider(peers::Observer(base.clone(), observer));
+            let Ok(client) = TorClient::with_runtime(runtime)
                 .config(config)
                 .bootstrap_behavior(BootstrapBehavior::Manual)
                 .create_unbootstrapped_async()
@@ -131,6 +139,7 @@ impl Session {
             }
         });
         Ok(Self {
+            peers,
             _runtime: runtime,
             worker,
             progress,
@@ -147,6 +156,7 @@ pub fn dispatch(method: &str, params: &Value, call: impl FnOnce() -> Value) -> V
         match params["mode"].as_str() {
             Some("status") => {}
             Some(mode @ ("direct" | "tor")) => {
+                let _drain = filters::drain();
                 let mut active = MODE.write().unwrap();
                 let mut generation = templar_core::route::BACKGROUND.write().unwrap();
                 *generation += 1;
@@ -167,10 +177,33 @@ pub fn dispatch(method: &str, params: &Value, call: impl FnOnce() -> Value) -> V
         return match &*MODE.read().unwrap() {
             Mode::Direct => json!({"ok":{"mode":"direct"}}),
             Mode::Tor(s) if !s.worker.is_finished() => {
-                json!({"ok":{"mode":"tor","port":s.port,"progress":s.progress.load(Ordering::Acquire)}})
+                json!({"ok":{"mode":"tor","port":s.port,"peers":s.peers.snapshot(),"progress":s.progress.load(Ordering::Acquire)}})
             }
             _ => json!({"err":"Network blocked"}),
         };
+    }
+    if method == "set_bitcoin_sync" {
+        let enabled = match params["method"].as_str() {
+            Some("filters") => true,
+            Some("electrum") => false,
+            _ => return json!({"err":"Invalid Bitcoin sync method"}),
+        };
+        let _drain = filters::drain();
+        let active = MODE.write().unwrap();
+        if matches!(*active, Mode::Blocked) {
+            return json!({"err":"Network suspended"});
+        }
+        filters::select(enabled);
+        return json!({"ok":true});
+    }
+    if method == "bitcoin_sync_progress" {
+        return json!({"ok":filters::progress()});
+    }
+    if matches!(
+        method,
+        "lock_vault" | "close_wallet" | "set_developer_nodes"
+    ) {
+        filters::cancel();
     }
     let active = MODE.read().unwrap();
     // A disconnected device must still be able to lock its vault.
@@ -188,6 +221,41 @@ fn invalid() -> io::Error {
 }
 
 async fn forward(mut socket: TcpStream, client: Client, token: &str) -> io::Result<()> {
+    // Authenticated remote seed resolution for the compact filter client.
+    // Arti asks an exit, never the operating system resolver.
+    let mut tag = [0];
+    if timeout(Duration::from_secs(4), socket.peek(&mut tag)).await?? == 1 && tag[0] == b'R' {
+        let host = timeout(Duration::from_secs(4), async {
+            let mut auth = [0; 65];
+            socket.read_exact(&mut auth).await?;
+            if &auth[1..] != token.as_bytes() {
+                return Err(invalid());
+            }
+            let mut name = vec![0; socket.read_u8().await? as usize];
+            socket.read_exact(&mut name).await?;
+            String::from_utf8(name).map_err(|_| invalid())
+        })
+        .await??;
+        let seed = host
+            .strip_prefix("x49.")
+            .or_else(|| host.strip_prefix("x849."))
+            .unwrap_or(&host);
+        if !matches!(
+            seed,
+            "seed.testnet4.bitcoin.sprovoost.nl" | "seed.testnet4.wiz.biz"
+        ) {
+            return Err(invalid());
+        }
+        let addresses = timeout(Duration::from_secs(10), client.resolve(&host))
+            .await?
+            .map_err(|_| invalid())?;
+        for ip in addresses {
+            if let std::net::IpAddr::V4(addr) = ip {
+                socket.write_all(&addr.octets()).await?;
+            }
+        }
+        return Ok(());
+    }
     let (host, port, socks) =
         timeout(Duration::from_secs(4), handshake(&mut socket, token)).await??;
     if port == 0
@@ -200,11 +268,25 @@ async fn forward(mut socket: TcpStream, client: Client, token: &str) -> io::Resu
     {
         return Err(invalid());
     }
-
-    let mut remote = timeout(
-        Duration::from_secs(25),
-        client.connect((host.as_str(), port)),
-    )
+    let mut remote = timeout(Duration::from_secs(24), async {
+        // An exit may silently drop Testnet4 connections. Leave time for
+        // an independent circuit before the outer deadline expires.
+        let first = if port == 48333 { 10 } else { 24 };
+        match timeout(
+            Duration::from_secs(first),
+            client.connect((host.as_str(), port)),
+        )
+        .await
+        {
+            Ok(Ok(s)) => Ok(s),
+            _ => {
+                client
+                    .isolated_client()
+                    .connect((host.as_str(), port))
+                    .await
+            }
+        }
+    })
     .await?
     .map_err(|_| invalid())?;
     if socks {

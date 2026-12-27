@@ -118,7 +118,7 @@ class _ConnectionEditorState extends State<ConnectionEditor> {
         mainAxisSize: MainAxisSize.min,
         children: [
           const Text(
-            'Restart Templar after changing nodes or relays. Leave overrides blank to use defaults. Environment variables take priority.',
+            'Restart Templar to apply startup defaults. Developer nodes override these defaults. Environment variables take priority.',
           ),
           for (final (i, label) in [
             'Bitcoin Testnet4 Electrum',

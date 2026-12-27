@@ -42,6 +42,21 @@ On macOS, run `./scripts/build_debug_desktop_android.sh` to build the
 macOS debug app and the ARM64 phone APK on the Desktop. The debug app
 uses the existing vault. Close other copies before launching it.
 
+## Testnet4 development builds
+
+Verify the native bridge reports `active.bitcoin.network = bitcoin-testnet4`
+in `get_test_server` before using the build. Finish pending Testnet3 swaps
+on the previous engine first. Root-level Testnet3 state is preserved, but
+Testnet4 cannot refund a Testnet3 transaction.
+
+Run `python3 scripts/check_testnet4.py PATH_TO_WALLET_FFI` on a local build
+to test a temporary encrypted wallet, address persistence across vault
+lock and unlock, and the absence of confidential descriptors in native
+logs. On macOS, use `arch -arm64 /usr/bin/python3` and, with Rosetta,
+`arch -x86_64 /usr/bin/python3` to test both halves of a universal build.
+
+See [Testnet4, embedded Tor and block filters](TorPreview.md).
+
 ## Toolchains
 
 | Tool | Version |

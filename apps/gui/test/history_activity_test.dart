@@ -130,21 +130,9 @@ Future<List<ActivityEntry>> _loans(String walletId, String? name) async => [
   ),
 ];
 
-Widget _screen(WalletBridge bridge) => ChangeNotifierProvider<AppState>(
-  create: (_) {
-    final st = AppState()
-      ..setActiveWallet(
-        'w1',
-        name: 'Wallet',
-        type: 'Software',
-        liquid: true,
-        bitcoin: true,
-      );
-    st.setPegEnabled(true);
-    st.setLiquidDexEnabled(true);
-    st.setLoansEnabled(true);
-    return st;
-  },
+late AppState activityState;
+Widget _screen(WalletBridge bridge) => ChangeNotifierProvider<AppState>.value(
+  value: activityState,
   child: MaterialApp(
     home: HistoryScreen(bridge: bridge, loans: _loans),
   ),
@@ -152,8 +140,20 @@ Widget _screen(WalletBridge bridge) => ChangeNotifierProvider<AppState>(
 
 void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    activityState = AppState()
+      ..setActiveWallet(
+        'w1',
+        name: 'Wallet',
+        type: 'Software',
+        liquid: true,
+        bitcoin: true,
+      );
+    await activityState.setDeveloperMode(true);
+    await activityState.setPegEnabled(true);
+    await activityState.setLiquidDexEnabled(true);
+    await activityState.setLoansEnabled(true);
     ActivitySources.clearCache();
   });
 

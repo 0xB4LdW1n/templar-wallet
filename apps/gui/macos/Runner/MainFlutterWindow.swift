@@ -3,11 +3,11 @@ import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
-    let keys = ["TEMPLAR_ELECTRUM_URL", "TEMPLAR_LIQUID_ELECTRUM_URL", "TEMPLAR_PAYJOIN_OHTTP_RELAYS"]
     if let home = ProcessInfo.processInfo.environment["HOME"],
        let text = try? String(contentsOfFile: home + "/.templar-wallet/endpoints", encoding: .utf8) {
-      for (key, value) in zip(keys, text.components(separatedBy: "\n")) where !value.isEmpty {
-        setenv(key, value, 0)
+      let lines = text.components(separatedBy: "\n")
+      if lines.count >= 3 && !lines[2].isEmpty {
+        setenv("TEMPLAR_PAYJOIN_OHTTP_RELAYS", lines[2], 0)
       }
     }
     let flutterViewController = FlutterViewController()

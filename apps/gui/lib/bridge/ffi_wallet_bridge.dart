@@ -123,6 +123,28 @@ class FfiWalletBridge implements WalletBridge {
     );
   }
 
+  static Future<void> setBitcoinSync(bool filters) async {
+    final result = await _callBg(
+      'set_bitcoin_sync',
+      jsonEncode({'method': filters ? 'filters' : 'electrum'}),
+    );
+    if (result['ok'] != true) {
+      throw const FormatException('Could not change Bitcoin sync');
+    }
+  }
+
+  static Future<List<int>> filterProgress() async {
+    final result = await _callBg('bitcoin_sync_progress', '{}');
+    return (result['ok'] as List?)?.cast<int>() ?? const [];
+  }
+
+  static Future<void> setDeveloperNodes(Map<String, String> nodes) async {
+    final result = await _callBg('set_developer_nodes', jsonEncode(nodes));
+    if (result['ok'] != true) {
+      throw FormatException(result['err']?.toString() ?? 'Invalid endpoints');
+    }
+  }
+
   /// Point the engine at [path] before its first call. Android in practice:
   /// the platform has no XDG data dir and Dart cannot set environment
   /// variables, so main.dart passes `getApplicationSupportDirectory()` here.

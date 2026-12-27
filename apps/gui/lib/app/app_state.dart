@@ -157,6 +157,7 @@ class AppState extends ChangeNotifier {
   /// `active.bitcoin.network`.
   bool get isBitcoinRegtest => _testServer?.active.bitcoin.isRegtest ?? false;
 
+  /// Follow the engine even when loading an older bridge.
   String get bitcoinNetworkName =>
       _testServer?.active.bitcoin.shortName ?? 'testnet4';
   String get liquidNetworkName => _liquidNetwork?.shortName ?? 'testnet';
@@ -202,6 +203,8 @@ class AppState extends ChangeNotifier {
   static const _kFiatCurrency = 'pref_fiat_currency';
   static const _kBitcoinUnit = 'pref_bitcoin_unit';
   static const _kBalancesHidden = 'pref_balances_hidden';
+  static const _kDeveloper = 'pref_developer_mode';
+  static const _kNodes = 'pref_developer_nodes';
   static const _kLiquidDexEnabled = 'pref_advanced_liquiddex_enabled';
   static const _kPegEnabled = 'pref_advanced_peg_enabled';
   static const _kLoansEnabled = 'pref_advanced_loans_enabled';
@@ -245,6 +248,30 @@ class AppState extends ChangeNotifier {
 
   /// 'en' or 'it'
 
+  static const _kFilters = 'pref_testnet4_block_filters';
+  bool _filters = false;
+  bool get blockFilters => _filters;
+  Future<void> Function(bool)? applyBitcoinSync;
+  Future<List<int>> Function()? filterProgress;
+
+  Future<void> setBlockFilters(bool value) async {
+    if (_filters == value) return;
+    final apply = applyBitcoinSync;
+    if (apply == null) throw const FormatException('Bitcoin sync unavailable');
+    final prefs = await SharedPreferences.getInstance();
+    await apply(value);
+    try {
+      if (!await prefs.setBool(_kFilters, value)) {
+        throw const FormatException('Could not save Bitcoin sync settings');
+      }
+    } catch (_) {
+      await apply(_filters);
+      rethrow;
+    }
+    _filters = value;
+    setSyncState(SyncState.idle);
+  }
+
   bool _startTor = false;
   bool get startTor => _startTor;
   Future<void> setStartTor(bool enabled) async {
@@ -274,14 +301,62 @@ class AppState extends ChangeNotifier {
 
   /// Optional wallet modules. They are deliberately off in a fresh install:
   /// enabling one only reveals its UI; it never moves funds or changes keys.
+  bool _developer = false;
+  bool get developerMode => _developer;
+  List<String> _nodes = const ['', '', ''];
+  List<String> get nodes => List.unmodifiable(_nodes);
+  bool get customNodes => _nodes.any((value) => value.isNotEmpty);
+  Future<void> Function(Map<String, String>)? applyNodes;
+
+  Future<void> configureNodes(bool enabled, List<String> values) async {
+    await applyNodes?.call({
+      'developer': enabled.toString(),
+      'bitcoin': enabled ? values[0] : '',
+      'liquid': enabled ? values[1] : '',
+      'orderbook': enabled ? values[2] : '',
+    });
+  }
+
+  Future<void> setDeveloperMode(bool value) async {
+    if (_developer == value) return;
+    if (!value &&
+        (isBitcoinRegtest ||
+            isLiquidRegtest ||
+            testServer?.configured == true)) {
+      throw const FormatException(
+        'Switch to Testnet and leave the test server in Network first.',
+      );
+    }
+    await configureNodes(value, _nodes);
+    final prefs = await SharedPreferences.getInstance();
+    _developer = value;
+    if (!value) {
+      _nodes = const ['', '', ''];
+      await prefs.remove(_kNodes);
+    }
+    await prefs.setBool(_kDeveloper, value);
+    notifyListeners();
+  }
+
+  Future<void> setNodes(List<String> values) async {
+    if (!_developer) {
+      throw const FormatException('Enable developer mode first.');
+    }
+    await configureNodes(true, values);
+    _nodes = List.unmodifiable(values);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_kNodes, values);
+    notifyListeners();
+  }
+
   bool _liquidDexEnabled = false;
-  bool get liquidDexEnabled => _liquidDexEnabled;
+  bool get liquidDexEnabled => _developer && _liquidDexEnabled;
 
   bool _pegEnabled = false;
-  bool get pegEnabled => _pegEnabled;
+  bool get pegEnabled => _developer && _pegEnabled;
 
   bool _loansEnabled = false;
-  bool get loansEnabled => _loansEnabled;
+  bool get loansEnabled => _developer && _loansEnabled;
 
   /// "Use Payjoin" on Bitcoin Receive (Settings › Advanced). Off in a fresh
   /// install: it only shows the control — making a link still asks the app
@@ -392,13 +467,21 @@ class AppState extends ChangeNotifier {
       _liquidExplorerUrl = _kLiquidExplorerDefault;
       await prefs.setString(_kLiquidExplorer, _liquidExplorerUrl);
     }
-    _startTor = prefs.getBool('pref_start_tor') ?? false;
+    _filters = prefs.getBool(_kFilters) ?? false;
+
+    _startTor =
+        prefs.getBool('pref_start_tor') ??
+        prefs.getBool('tor_on_startup') ??
+        false;
     _autoSync = prefs.getBool(_kAutoSync) ?? false;
     _reduceEffects = prefs.getBool(_kReduceEffects) ?? false;
     _firstRunSeen = prefs.getBool(_kFirstRunSeen) ?? false;
     _fiatCurrency = prefs.getString(_kFiatCurrency) ?? 'USD';
     _bitcoinUnit = prefs.getString(_kBitcoinUnit) ?? 'btc';
     _balancesHidden = prefs.getBool(_kBalancesHidden) ?? false;
+    _developer = prefs.getBool(_kDeveloper) ?? false;
+    final saved = prefs.getStringList(_kNodes);
+    if (_developer && saved != null && saved.length == 3) _nodes = saved;
     _liquidDexEnabled = prefs.getBool(_kLiquidDexEnabled) ?? false;
     _pegEnabled = prefs.getBool(_kPegEnabled) ?? false;
     _loansEnabled = prefs.getBool(_kLoansEnabled) ?? false;
@@ -468,6 +551,8 @@ class AppState extends ChangeNotifier {
     bool bitcoin = true,
   }) {
     if (_activeWalletId != id) {
+      _syncState = SyncState.idle;
+      _syncDetail = null;
       cachedDashboard = null;
       cachedTransactions = null;
       _payjoinsUnderWay = const {};
