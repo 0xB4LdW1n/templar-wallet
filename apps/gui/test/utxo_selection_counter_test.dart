@@ -269,21 +269,26 @@ void main() {
     setUp(() => AppLayout.debugMobileOverride = true);
     tearDown(() => AppLayout.debugMobileOverride = null);
 
-    testWidgets('the bar carries the same counter', (t) async {
-      final semantics = t.ensureSemantics();
-      await _open(t, coins, size: const Size(411, 914));
-      await t.tap(find.bySemanticsLabel('Select').first);
-      await t.pumpAndSettle();
-      expect(_counterNotes, findsOneWidget);
-      expect(find.text('1 selected'), findsOneWidget);
-      expect(_sum(t), '0.00090000 BTC');
-      expect(find.textContaining('spending them together'), findsNothing);
-      // A coin of the other address: the same line as on the desktop.
-      await t.tap(find.bySemanticsLabel('Select').last);
-      await t.pumpAndSettle();
-      expect(find.textContaining('sit on 2 addresses'), findsOneWidget);
-      expect(t.takeException(), isNull);
-      semantics.dispose();
-    });
+    testWidgets(
+      'the compact bar keeps the total and the summary explains linked addresses',
+      (t) async {
+        final semantics = t.ensureSemantics();
+        await _open(t, coins, size: const Size(411, 914));
+        await t.tap(find.text('90000 sats'));
+        await t.pumpAndSettle();
+        expect(_counterNotes, findsNothing);
+        expect(find.text('1 selected'), findsOneWidget);
+        expect(_sum(t), '0.00090000 BTC');
+        expect(find.textContaining('spending them together'), findsNothing);
+        // A coin of the other address: the same line as on the desktop.
+        await t.tap(find.text('20000 sats'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('Summary'));
+        await t.pumpAndSettle();
+        expect(find.textContaining('sit on 2 addresses'), findsOneWidget);
+        expect(t.takeException(), isNull);
+        semantics.dispose();
+      },
+    );
   });
 }

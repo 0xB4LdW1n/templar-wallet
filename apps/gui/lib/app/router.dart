@@ -132,6 +132,7 @@ final appRouter = GoRouter(
               ? AppRoutes.dashboard
               : null,
           builder: (_, s) => SendScreen(
+            coins: s.extra is SendCoins ? s.extra as SendCoins : null,
             startInCosign: s.uri.queryParameters['mode'] == 'cosign',
             // A payjoin under way, opened where it stands.
             payjoinId: s.uri.queryParameters['payjoin'],

@@ -37,6 +37,8 @@ Future<void> showUtxoDetails(
   required double share,
   required BanknoteTier tier,
   VoidCallback? onToggleFrozen,
+  VoidCallback? onEditLabel,
+  VoidCallback? onEditAddress,
 }) {
   // Read the explorer bases here, on the caller's tree: the dialog route
   // sits under the root navigator and may not see the same providers.
@@ -61,6 +63,8 @@ Future<void> showUtxoDetails(
       // A coin still in the mempool cannot be picked, so it cannot be
       // frozen either.
       onToggleFrozen: utxo.isPending ? null : onToggleFrozen,
+      onEditLabel: utxo.isPending ? null : onEditLabel,
+      onEditAddress: onEditAddress,
     ),
   );
 }
@@ -73,6 +77,8 @@ class UtxoDetailsDialog extends StatelessWidget {
     required this.tier,
     required this.explorerBase,
     this.onToggleFrozen,
+    this.onEditLabel,
+    this.onEditAddress,
   });
 
   final Utxo utxo;
@@ -81,6 +87,8 @@ class UtxoDetailsDialog extends StatelessWidget {
 
   /// Freezes or unfreezes the coin; null hides the button.
   final VoidCallback? onToggleFrozen;
+  final VoidCallback? onEditLabel;
+  final VoidCallback? onEditAddress;
 
   /// The block explorer for this coin's chain; null on a regtest, which no
   /// public explorer knows (the dialog then offers no link).
@@ -143,6 +151,14 @@ class UtxoDetailsDialog extends StatelessWidget {
     final assetName = utxo.ticker ?? 'BTC';
     final caption = AppTypography.caption.copyWith(color: s.inkSecondary);
 
+    Widget edit(String label, VoidCallback action) => GhostButton(
+      label: label,
+      icon: Icons.label_outline,
+      onPressed: () {
+        Navigator.of(context).pop();
+        action();
+      },
+    );
     final content = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -230,6 +246,14 @@ class UtxoDetailsDialog extends StatelessWidget {
             value: assetId,
             labelWidth: 112,
             divider: true,
+          ),
+        if (onEditLabel != null || onEditAddress != null)
+          Wrap(
+            children: [
+              if (onEditLabel case final action?) edit('Label coin', action),
+              if (onEditAddress case final action?)
+                edit('Label address', action),
+            ],
           ),
       ],
     );

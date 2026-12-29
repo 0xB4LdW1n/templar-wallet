@@ -143,7 +143,7 @@ void main() {
     expect(bridge.calls.single.$1, hasLength(1));
   });
 
-  testWidgets('phone: the checkbox selects, the bar freezes, the row opens '
+  testWidgets('phone: the checkbox selects, the summary freezes, more opens '
       'the sheet', (t) async {
     AppLayout.debugMobileOverride = true;
     addTearDown(() => AppLayout.debugMobileOverride = null);
@@ -155,12 +155,21 @@ void main() {
     await _open(t, bridge);
 
     expect(find.text('Coins'), findsOneWidget);
-    expect(find.text('Notes'), findsNothing);
+    expect(find.text('Notes'), findsOneWidget);
     expect(find.text('Freeze'), findsNothing);
 
-    await t.tap(find.bySemanticsLabel('Select').first);
+    await t.tap(
+      find
+          .descendant(
+            of: find.byType(CoinListCard),
+            matching: find.bySemanticsLabel('Select'),
+          )
+          .first,
+    );
     await t.pumpAndSettle();
     expect(find.textContaining('1 selected'), findsOneWidget);
+    await t.tap(find.text('Summary'));
+    await t.pumpAndSettle();
     expect(find.text('Freeze'), findsOneWidget);
     await t.tap(find.text('Freeze'));
     await t.pumpAndSettle();
@@ -169,7 +178,7 @@ void main() {
 
     await t.pump(const Duration(seconds: 5));
     await t.pumpAndSettle();
-    await t.tap(find.text('40000 sats'));
+    await t.tap(find.byTooltip('Coin details').last);
     await t.pumpAndSettle();
     expect(find.byType(UtxoDetailsDialog), findsOneWidget);
     semantics.dispose();
@@ -257,11 +266,13 @@ void main() {
       expect(find.textContaining('Could not save'), findsNothing);
       expect(await stored(t, _a), 'Cold storage');
 
-      // The same label on the note; its text is the way back into it.
+      // The same label on the note, editable from its details.
       await t.tap(find.text('Notes'));
       await t.pumpAndSettle();
       expect(find.text('Cold storage'), findsOneWidget);
-      await t.tap(find.text('Cold storage'));
+      await t.tap(find.byTooltip('Coin details').first);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Label coin'));
       await t.pumpAndSettle();
       expect(find.text('Edit label'), findsWidgets);
       expect(find.text('Freeze'), findsNothing);
@@ -279,9 +290,11 @@ void main() {
       addTearDown(t.view.reset);
       await _open(t, _FreezeBridge());
 
-      await t.tap(find.byTooltip('Add label').last);
+      await t.tap(find.byTooltip('Coin details').last);
       await t.pumpAndSettle();
-      // The details sheet did not open: the label action is its own target.
+      await t.tap(find.text('Label coin'));
+      await t.pumpAndSettle();
+      // The prompt replaces the details sheet.
       expect(find.byType(UtxoDetailsDialog), findsNothing);
       await t.enterText(find.byType(TextField), 'Rent');
       await t.tap(find.text('Save'));

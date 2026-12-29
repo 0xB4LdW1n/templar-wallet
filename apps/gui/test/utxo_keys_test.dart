@@ -84,8 +84,16 @@ Future<_Bridge> _open(
 
 /// The amount of the coin under the cursor, or null.
 int? _cursor(WidgetTester t) {
-  for (final note in t.widgetList<UtxoBanknote>(find.byType(UtxoBanknote))) {
-    if (note.focusNode?.hasPrimaryFocus ?? false) return note.utxo.amount;
+  for (final amount in [90000, 30000, 20000]) {
+    final note = find.ancestor(
+      of: find.text('$amount sats'),
+      matching: find.byType(InkWell),
+    );
+    if (t
+        .widgetList<InkWell>(note)
+        .any((w) => w.focusNode?.hasPrimaryFocus ?? false)) {
+      return amount;
+    }
   }
   for (final row in t.widgetList<CoinRow>(find.byType(CoinRow))) {
     if (row.focusNode?.hasPrimaryFocus ?? false) return row.utxo.amount;
@@ -108,6 +116,7 @@ void main() {
   testWidgets('the arrows walk the wall: coin by coin, address by address', (
     t,
   ) async {
+    SharedPreferences.setMockInitialValues({utxoViewModePref: "notes"});
     await _open(t);
     expect(_cursor(t), isNull);
 

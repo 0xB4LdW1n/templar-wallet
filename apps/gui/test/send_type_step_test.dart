@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:templar_wallet/app/app_state.dart';
+import 'package:templar_wallet/app/routes.dart';
 import 'package:templar_wallet/bridge/mock_wallet_bridge.dart';
 import 'package:templar_wallet/bridge/wallet_bridge.dart';
 import 'package:templar_wallet/features/dashboard/models/dashboard_data.dart';
@@ -14,7 +16,9 @@ import 'package:templar_wallet/features/send/send_screen.dart';
 import 'package:templar_wallet/features/send/fee_selector.dart';
 import 'package:templar_wallet/features/send/models/tx_preview.dart';
 import 'package:templar_wallet/features/utxos/models/utxo.dart';
+import 'package:templar_wallet/features/utxos/utxo_screen.dart';
 import 'package:templar_wallet/services/utxo_label_store.dart';
+import 'package:templar_wallet/shared/widgets/app_dialog.dart';
 import 'package:templar_wallet/shared/widgets/asset_logo.dart';
 import 'package:templar_wallet/shared/widgets/buttons.dart';
 import 'package:templar_wallet/shared/widgets/segmented_switch.dart';
@@ -160,6 +164,112 @@ Future<_PreviewBridge> _toCoins(WidgetTester t, {bool phone = false}) async {
 void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
 
+  for (final phone in [false, true]) {
+    testWidgets(
+      'summary sends exactly the picked outpoints through Review (phone = $phone)',
+      (t) async {
+        SharedPreferences.setMockInitialValues({});
+        await t.runAsync(() => UtxoLabelStore.instance.getAllLabels());
+        AppLayout.debugMobileOverride = phone;
+        addTearDown(() => AppLayout.debugMobileOverride = null);
+        t.view.physicalSize = phone
+            ? const Size(360, 720)
+            : const Size(1200, 900);
+        t.view.devicePixelRatio = 1;
+        addTearDown(t.view.reset);
+        final bridge = _PreviewBridge();
+        final router = GoRouter(
+          initialLocation: AppRoutes.utxos,
+          routes: [
+            GoRoute(
+              path: AppRoutes.utxos,
+              builder: (_, _) => UtxoScreen(bridge: bridge),
+            ),
+            GoRoute(
+              path: AppRoutes.send,
+              builder: (_, s) =>
+                  SendScreen(bridge: bridge, coins: s.extra as SendCoins),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+        await t.pumpWidget(
+          ChangeNotifierProvider<AppState>(
+            create: (_) =>
+                AppState()
+                  ..setActiveWallet('w1', name: 'Test', type: 'Standard'),
+            child: MaterialApp.router(routerConfig: router),
+          ),
+        );
+        await t.pumpAndSettle();
+        await t.tap(find.text('300000 sats'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('Summary'));
+        await t.pumpAndSettle();
+        expect(find.byType(AppDialog), findsOneWidget);
+        expect(find.byType(AppSheet), phone ? findsOneWidget : findsNothing);
+        await t.tap(find.text('Continue to send'));
+        await t.pumpAndSettle();
+        expect(find.text('1 selected'), findsOneWidget);
+        await t.enterText(
+          _field('Paste, scan or type'),
+          'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx',
+        );
+        await t.enterText(_field('0.00000000'), '0.0025');
+        await t.pump();
+        await t.tap(find.text('Continue'));
+        await t.pumpAndSettle();
+        expect(find.text('1 selected'), findsOneWidget);
+        await t.tap(find.text('Continue'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('Review'));
+        await t.pumpAndSettle();
+        expect(bridge.inputs, ['${'a' * 64}:0']);
+      },
+    );
+  }
+
+  testWidgets('a missing input leaves manual coin control empty', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    await t.runAsync(() => UtxoLabelStore.instance.getAllLabels());
+    t.view.physicalSize = const Size(1024, 800);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final bridge = _PreviewBridge();
+    await t.pumpWidget(
+      ChangeNotifierProvider<AppState>(
+        create: (_) =>
+            AppState()..setActiveWallet('w1', name: 'Test', type: 'Standard'),
+        child: MaterialApp(
+          home: SendScreen(
+            bridge: bridge,
+            coins: SendCoins(
+              walletId: 'w1',
+              liquid: false,
+              outpoints: ['${'a' * 64}:0', '${'c' * 64}:0'],
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('Selected coins unavailable'), findsOneWidget);
+    await t.enterText(
+      _field('Paste, scan or type'),
+      'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx',
+    );
+    await t.enterText(_field('0.00000000'), '0.0025');
+    await t.pump();
+    await t.tap(find.text('Continue'));
+    await t.pumpAndSettle();
+    expect(
+      find.text('The selection has changed. Choose coins again.'),
+      findsOneWidget,
+    );
+    expect(_continueButton(t).onPressed, isNull);
+    expect(bridge.inputs, isNull);
+  });
+
   testWidgets(
     'manual outpoints survive Back and automatic selection clears the restriction',
     (t) async {
@@ -249,6 +359,8 @@ void main() {
         isNull,
       );
     }
+    await t.ensureVisible(find.text('Slow'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Slow'));
     await t.pumpAndSettle();
     expect(rate(), '1');

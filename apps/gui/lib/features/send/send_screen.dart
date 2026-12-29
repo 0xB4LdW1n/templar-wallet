@@ -126,10 +126,24 @@ class _OutputDraft {
   }
 }
 
+/// Route-local coin control. Never put wallet data into a deep link.
+class SendCoins {
+  SendCoins({
+    required this.walletId,
+    required this.liquid,
+    required Iterable<String> outpoints,
+  }) : outpoints = Set.unmodifiable(outpoints);
+
+  final String walletId;
+  final bool liquid;
+  final Set<String> outpoints;
+}
+
 class SendScreen extends StatefulWidget {
   const SendScreen({
     super.key,
     this.startInCosign = false,
+    this.coins,
     this.bridge,
     this.payjoinId,
     this.now,
@@ -137,6 +151,7 @@ class SendScreen extends StatefulWidget {
 
   /// Open directly in co-sign mode (used by the legacy /cosign deep link).
   final bool startInCosign;
+  final SendCoins? coins;
 
   /// Open the payjoin with this id where it stands: the wallet was opened
   /// with one under way.
@@ -177,7 +192,10 @@ class _SendScreenState extends State<SendScreen> {
   List<Utxo> _utxos = [];
   bool _loadingUtxos = false;
   bool _utxoLoadFailed = false;
-  bool _notesView = true;
+  bool _notesView = false;
+  int _coinRequest = 0;
+  SendCoins? _requestedCoins;
+  bool _selectionChanged = false;
 
   // Recipients
   final List<_OutputDraft> _outputs = [_OutputDraft()];
@@ -289,6 +307,23 @@ class _SendScreenState extends State<SendScreen> {
           _selectedAsset ??= _assets.isNotEmpty ? _assets.first : null;
           _loadingAssets = false;
         });
+        final request = widget.coins;
+        if (request != null &&
+            !widget.startInCosign &&
+            widget.payjoinId == null) {
+          final network = _assets
+              .where((a) => a.ticker == (request.liquid ? 'LBTC' : 'BTC'))
+              .firstOrNull;
+          if (network == null || request.walletId != _walletId) {
+            setState(
+              () => _error = 'Selected coins unavailable for this wallet',
+            );
+            return;
+          }
+          _selectNetwork(network);
+          _requestedCoins = request;
+          _chooseCoins();
+        }
       }
     } catch (e) {
       if (mounted) setState(() => _loadingAssets = false);
@@ -309,22 +344,37 @@ class _SendScreenState extends State<SendScreen> {
       _utxoLoadFailed = false;
     });
     final btc = _isBtc;
+    final wallet = _walletId;
+    final request = ++_coinRequest;
+    bool current() =>
+        mounted &&
+        request == _coinRequest &&
+        wallet == _walletId &&
+        btc == _isBtc;
     try {
-      final all = await _bridge.listUtxos(_walletId, btc ? 'BTC' : 'Liquid');
+      final all = await _bridge.listUtxos(wallet, btc ? 'BTC' : 'Liquid');
       await AddressLabelStore.instance.load();
       final labels = await UtxoLabelStore.instance.getAllLabels();
       final prefs = await SharedPreferences.getInstance();
-      if (!mounted || btc != _isBtc) return;
+      if (!current()) return;
+      final wanted = _requestedCoins?.outpoints ?? const <String>{};
+      final available = spendableOf(all).map((u) => u.outpoint).toSet();
+      // Never silently reduce a selection or fall back to automatic inputs.
+      _selectionChanged = !available.containsAll(wanted);
+      _requestedCoins = null;
       setState(() {
-        _notesView = prefs.getString(utxoViewModePref) != 'list';
+        _notesView = prefs.getString(utxoViewModePref) == 'notes';
         _utxos = [
           for (final u in all)
-            u.copyWith(label: labels[u.outpoint], isSelected: false),
+            u.copyWith(
+              label: labels[u.outpoint],
+              isSelected: !_selectionChanged && wanted.contains(u.outpoint),
+            ),
         ];
         _loadingUtxos = false;
       });
     } catch (_) {
-      if (!mounted || btc != _isBtc) return;
+      if (!current()) return;
       setState(() {
         _loadingUtxos = false;
         _utxoLoadFailed = true;
@@ -681,12 +731,22 @@ class _SendScreenState extends State<SendScreen> {
     return true;
   }
 
+  void _clearInputs() {
+    _coinRequest++;
+    _manualInputs = false;
+    _requestedCoins = null;
+    _selectionChanged = false;
+    _utxos = [];
+    _loadingUtxos = false;
+    _utxoLoadFailed = false;
+  }
+
   void _resetWizard() {
     setState(() {
       _stage = _Stage.network;
       _feeCtrl.text = '3';
       _rates = FeeRates.defaults;
-      _manualInputs = false;
+      _clearInputs();
       for (final o in _outputs) {
         o.dispose();
       }
@@ -696,7 +756,6 @@ class _SendScreenState extends State<SendScreen> {
       _preview = null;
       _error = null;
       _failedBroadcast = null;
-      _utxos = [];
       _payjoinWanted = true;
     });
   }
@@ -1879,6 +1938,21 @@ class _SendScreenState extends State<SendScreen> {
           onTap: _startCosign,
         ),
       ] else if (recipients) ...[
+        if (_manualInputs && !_loadingUtxos) ...[
+          if (_selectionChanged || _utxoLoadFailed)
+            const Text(
+              'Selected coins unavailable. Choose inputs again in Coins.',
+            )
+          else if (_selectedUtxos.isNotEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: SelectionFigure(count: SelectionCount(_selectedUtxos)),
+              ),
+            ),
+          const SizedBox(height: AppSpacing.md),
+        ],
         for (var i = 0; i < _outputs.length; i++) ...[
           _recipientCard(i, phone),
           const SizedBox(height: AppSpacing.md),
@@ -1927,9 +2001,7 @@ class _SendScreenState extends State<SendScreen> {
         _feeCtrl.text = '3';
         // Chain changed: coin selection, output assets, and previews no
         // longer apply — start the recipient list fresh.
-        _manualInputs = false;
-        _utxos = [];
-        _loadingUtxos = false;
+        _clearInputs();
         _preview = null;
         for (final o in _outputs) {
           o.dispose();
@@ -2289,6 +2361,8 @@ class _SendScreenState extends State<SendScreen> {
           ),
         ],
       ),
+      if (_selectionChanged)
+        const Text('The selection has changed. Choose coins again.'),
       LinkedAddressesLine(addresses: selection.addresses),
       const SizedBox(height: AppSpacing.lg),
       if (_loadingUtxos)
@@ -2312,9 +2386,10 @@ class _SendScreenState extends State<SendScreen> {
           onToggle: (i) {
             final coin = _utxos[i];
             if (coin.isFrozen || coin.isPending || coin.reserved) return;
-            setState(
-              () => _utxos[i] = coin.copyWith(isSelected: !coin.isSelected),
-            );
+            setState(() {
+              _selectionChanged = false;
+              _utxos[i] = coin.copyWith(isSelected: !coin.isSelected);
+            });
           },
         ),
     ];

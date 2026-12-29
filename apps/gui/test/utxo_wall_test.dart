@@ -97,6 +97,32 @@ Future<void> _open(
   await _settle(t);
 }
 
+// The manual Send picker still uses the shared address trays.
+Future<void> _openTrays(WidgetTester t) async {
+  t.view.physicalSize = const Size(1400, 1000);
+  t.view.devicePixelRatio = 1;
+  addTearDown(t.view.reset);
+  await AddressLabelStore.instance.load();
+  await t.pumpWidget(
+    ChangeNotifierProvider<AppState>(
+      create: (_) => AppState(),
+      child: MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: UtxoPicker(
+              utxos: _coins,
+              initialNotes: true,
+              maxHeight: double.infinity,
+              onToggle: (_) {},
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await _settle(t);
+}
+
 void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
   setUp(() {
@@ -134,11 +160,11 @@ void main() {
     );
   });
 
-  group('the wall', () {
+  group('send picker trays', () {
     testWidgets('every address is a card, and coins on one address share it', (
       t,
     ) async {
-      await _open(t);
+      await _openTrays(t);
       expect(find.byType(AddressTray), findsNWidgets(2));
       // Three settled coins are banknotes; the one arriving is provisional.
       expect(find.byType(UtxoBanknote), findsNWidgets(3));
@@ -154,7 +180,7 @@ void main() {
     });
 
     testWidgets('both notes of an address sit inside its card', (t) async {
-      await _open(t);
+      await _openTrays(t);
       final tray = find.ancestor(
         of: find.text('0.00120000 BTC'),
         matching: find.byType(AddressTray),
@@ -183,14 +209,14 @@ void main() {
       SharedPreferences.setMockInitialValues({
         'address_labels_v1': json.encode({_savings: 'Savings'}),
       });
-      await _open(t);
+      await _openTrays(t);
       expect(find.textContaining('Savings'), findsOneWidget);
       // The address stays beside its name.
       expect(find.textContaining(shortCoinAddress(_savings)), findsOneWidget);
     });
 
     testWidgets('the card labels its address from its head', (t) async {
-      await _open(t);
+      await _openTrays(t);
       final tray = find.ancestor(
         of: find.text('0.00120000 BTC'),
         matching: find.byType(AddressTray),
@@ -224,8 +250,8 @@ void main() {
         'address_labels_v1': json.encode({_savings: 'Savings'}),
         'address_label_hues_v1': json.encode({_savings: 3}),
       });
-      await _open(t);
-      final s = AppScheme.of(t.element(find.byType(UtxoScreen)));
+      await _openTrays(t);
+      final s = AppScheme.of(t.element(find.byType(UtxoPicker)));
       final hue = tagHue(s, 3);
 
       final tray = find.ancestor(
@@ -249,8 +275,8 @@ void main() {
       SharedPreferences.setMockInitialValues({
         'address_labels_v1': json.encode({_savings: 'Savings'}),
       });
-      await _open(t);
-      final s = AppScheme.of(t.element(find.byType(UtxoScreen)));
+      await _openTrays(t);
+      final s = AppScheme.of(t.element(find.byType(UtxoPicker)));
       final grey = tagHue(s, AddressLabelStore.greyHue);
       expect(grey, s.hueSlate);
       for (final tray in t.widgetList<AddressTray>(find.byType(AddressTray))) {
@@ -269,8 +295,8 @@ void main() {
 
     testWidgets('every address is a card of the kit: panel, hairline, no '
         'colour of its own', (t) async {
-      await _open(t);
-      final s = AppScheme.of(t.element(find.byType(UtxoScreen)));
+      await _openTrays(t);
+      final s = AppScheme.of(t.element(find.byType(UtxoPicker)));
       expect(find.byType(AddressCards), findsOneWidget);
       for (final tray in t.widgetList<AddressTray>(find.byType(AddressTray))) {
         final card =
@@ -301,7 +327,7 @@ void main() {
 
     testWidgets('the cards stack: one width, the addresses and the first '
         'notes on one line', (t) async {
-      await _open(t);
+      await _openTrays(t);
       final trays = t
           .widgetList<AddressTray>(find.byType(AddressTray))
           .map(find.byWidget)
@@ -363,7 +389,7 @@ void main() {
     testWidgets('a coin on its way is a grey note with a running edge', (
       t,
     ) async {
-      await _open(t);
+      await _openTrays(t);
       final note = find.byType(ProvisionalNote);
       expect(note, findsOneWidget);
       expect(find.text('Pending'), findsOneWidget);
@@ -413,51 +439,140 @@ void main() {
     setUp(() => AppLayout.debugMobileOverride = true);
     tearDown(() => AppLayout.debugMobileOverride = null);
 
-    testWidgets('the coins are grouped under their address, a card each', (
-      t,
-    ) async {
-      SharedPreferences.setMockInitialValues({
-        'address_labels_v1': json.encode({_savings: 'Savings'}),
-      });
-      await _open(t, size: const Size(411, 2000));
+    testWidgets(
+      'list, address picker and notes share a selection on a small phone',
+      (t) async {
+        SharedPreferences.setMockInitialValues({
+          'address_labels_v1': json.encode({_savings: 'Savings'}),
+        });
+        await _open(t, size: const Size(320, 568));
+        expect(find.byType(NoteWatermark), findsNothing);
+        await t.tap(find.text('30000 sats'));
+        await _settle(t);
+        await t.tap(find.text('All addresses'));
+        await _settle(t);
+        expect(find.text('Choose address'), findsOneWidget);
+        await t.tap(find.text('Savings').last);
+        await _settle(t);
+        expect(find.text('20000 sats'), findsNothing);
+        await t.tap(find.text('Notes'));
+        await _settle(t);
+        expect(find.byType(NoteWatermark), findsNWidgets(2));
+        await t.tap(find.byTooltip('Next address'));
+        await _settle(t);
+        expect(find.text('20000 sats'), findsOneWidget);
+        await t.tap(find.byTooltip('Previous address'));
+        await _settle(t);
+        await t.drag(find.text('90000 sats'), const Offset(-160, 0));
+        await _settle(t);
+        expect(find.text('20000 sats'), findsOneWidget);
+        expect(find.text('1 selected'), findsOneWidget);
+        expect(t.takeException(), isNull);
+      },
+    );
 
-      expect(find.byType(AddressCards), findsOneWidget);
-      expect(find.byType(AddressCoinGroup), findsNWidgets(2));
-      final savings = find.ancestor(
-        of: find.text('Savings'),
-        matching: find.byType(AddressCoinGroup),
-      );
-      // Both coins of the address are rows of its section, under its head.
-      expect(
-        find.descendant(of: savings, matching: find.byType(CoinRow)),
-        findsNWidgets(2),
-      );
-      expect(
-        find.descendant(
-          of: savings,
-          matching: find.text(
-            '${shortCoinAddress(_savings)} · 2 coins · 0.00120000 BTC',
-          ),
-        ),
-        findsOneWidget,
-      );
-      expect(t.takeException(), isNull);
-    });
-
-    testWidgets('the head of a section labels its address', (t) async {
-      await _open(t, size: const Size(411, 2000));
-      await t.tap(find.text(shortCoinAddress(_exchange)));
+    testWidgets('address details open the address label prompt', (t) async {
+      await _open(t, size: const Size(411, 810));
+      await t.tap(find.text('All addresses'));
+      await _settle(t);
+      await t.tap(find.byTooltip('Address details').last);
+      await _settle(t);
+      await t.tap(find.text('Label address'));
       await _settle(t);
       await t.enterText(find.byType(TextField), 'Exchange');
       await t.tap(find.text('Save'));
       await _settle(t);
 
       expect(AddressLabelStore.instance.labelFor(_exchange), 'Exchange');
-      expect(find.text('Exchange'), findsOneWidget);
+      expect(find.text('Exchange'), findsNWidgets(2));
     });
   });
 
   group('the list', () {
+    testWidgets(
+      'address filters, select visible and summary remove preserve other groups',
+      (t) async {
+        await _open(t);
+        await t.tap(find.text(shortCoinAddress(_savings)).first);
+        await _settle(t);
+        expect(find.byType(CoinRow), findsNWidgets(2));
+        await t.tap(find.byTooltip('Select visible coins'));
+        await _settle(t);
+        await t.tap(find.text(shortCoinAddress(_exchange)).first);
+        await _settle(t);
+        await t.tap(find.byTooltip('Select visible coins'));
+        await _settle(t);
+        expect(find.text('3 selected'), findsOneWidget);
+        await t.tap(find.text('Summary'));
+        await _settle(t);
+        expect(find.text('Selection summary'), findsOneWidget);
+        expect(find.byTooltip('Remove coin'), findsNWidgets(3));
+        await t.tap(find.byTooltip('Remove coin').last);
+        await _settle(t);
+        await t.tap(find.text('Back'));
+        await _settle(t);
+        expect(find.text('2 selected'), findsOneWidget);
+        await t.tap(find.text('Summary'));
+        await _settle(t);
+        await t.tap(find.text('Consolidate').last);
+        await _settle(t);
+        expect(find.text('Review & consolidate'), findsOneWidget);
+      },
+    );
+
+    testWidgets('privacy masks stack values, lengths and summary totals', (
+      t,
+    ) async {
+      final app = AppState()
+        ..setActiveWallet('w1', name: 'W', type: 'Software');
+      await _open(t, state: app);
+      await t.tap(find.text('90000 sats'));
+      await _settle(t);
+      await t.tap(find.text('Notes'));
+      await _settle(t);
+      await app.setBalancesHidden(true);
+      await _settle(t);
+      expect(find.text('90000 sats'), findsNothing);
+      expect(find.textContaining('0.00120000 BTC'), findsNothing);
+      final sizes = t
+          .widgetList<NoteWatermark>(find.byType(NoteWatermark))
+          .map(
+            (seal) => t
+                .getSize(
+                  find
+                      .ancestor(
+                        of: find.byWidget(seal),
+                        matching: find.byType(InkWell),
+                      )
+                      .first,
+                )
+                .width,
+          );
+      expect(sizes.toSet(), hasLength(1));
+      await t.tap(find.text('Summary'));
+      await _settle(t);
+      expect(find.text('Selection summary'), findsOneWidget);
+      expect(find.text('90000 sats'), findsNothing);
+      expect(find.textContaining('0.00090000 BTC'), findsNothing);
+    });
+
+    testWidgets('a narrow desktop keeps the summary usable', (t) async {
+      await _open(t, size: const Size(760, 640));
+      await t.tap(find.text('30000 sats'));
+      await _settle(t);
+      await t.tap(find.text('20000 sats'));
+      await _settle(t);
+      await t.tap(find.text('Summary'));
+      await _settle(t);
+      expect(find.text('Continue to send').hitTestable(), findsOneWidget);
+      await t.tap(find.text('Back'));
+      await _settle(t);
+      await t.tap(find.text('Notes'));
+      await _settle(t);
+      expect(find.byType(NoteWatermark), findsNWidgets(2));
+      expect(t.takeException(), isNull);
+    });
+
     testWidgets('names each coin\'s address and sorts coins by it', (t) async {
       SharedPreferences.setMockInitialValues({
         'address_labels_v1': json.encode({_exchange: 'Exchange'}),
@@ -467,8 +582,18 @@ void main() {
       await _settle(t);
 
       // The label over the address, once per coin on it.
-      expect(find.text('Exchange'), findsNWidgets(2));
-      expect(find.text(shortCoinAddress(_savings)), findsNWidgets(2));
+      final table = find.byType(CoinListCard);
+      expect(
+        find.descendant(of: table, matching: find.text('Exchange')),
+        findsNWidgets(2),
+      );
+      expect(
+        find.descendant(
+          of: table,
+          matching: find.text(shortCoinAddress(_savings)),
+        ),
+        findsNWidgets(2),
+      );
 
       // Sorting by address brings a named address's coins together, first.
       await t.tap(find.text('Address'));
