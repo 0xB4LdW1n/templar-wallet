@@ -133,7 +133,7 @@ void main() {
     await t.tap(find.text('List'));
     await t.pumpAndSettle();
 
-    await t.tap(find.byIcon(Icons.info_outline).last);
+    await t.tap(find.byTooltip('Coin details').last);
     await t.pumpAndSettle();
     expect(find.byType(UtxoDetailsDialog), findsOneWidget);
     await t.tap(find.text('Freeze'));
@@ -154,7 +154,7 @@ void main() {
     final bridge = _FreezeBridge();
     await _open(t, bridge);
 
-    expect(find.text('Coins'), findsOneWidget);
+    expect(find.text('UTXO'), findsOneWidget);
     expect(find.text('Notes'), findsOneWidget);
     expect(find.text('Freeze'), findsNothing);
 

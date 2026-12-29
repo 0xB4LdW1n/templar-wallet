@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,19 +15,15 @@ import '../../bridge/bridge_provider.dart';
 import '../../bridge/wallet_bridge.dart';
 import '../../services/address_label_store.dart';
 import '../../services/pending_consolidation_store.dart';
-import '../../services/price_service.dart';
 import '../../services/utxo_label_store.dart';
 import '../../shared/widgets/address_tag.dart';
 import '../../shared/widgets/app_dialog.dart';
 import '../../shared/widgets/buttons.dart';
 import '../../shared/widgets/chain_switch.dart';
 import '../../shared/widgets/code_box.dart';
-import '../../shared/widgets/hybrid_kit.dart';
-import '../../shared/widgets/page_header.dart';
 import '../../shared/widgets/plain_card.dart';
 import '../../shared/widgets/privacy.dart';
 import '../../shared/widgets/psbt_sign_flow.dart';
-import '../../shared/widgets/segmented_switch.dart';
 import '../../shared/widgets/utxo_details.dart';
 import '../../shared/widgets/utxo_views.dart';
 import '../../theme/app_motion.dart';
@@ -43,6 +40,7 @@ import 'selection_counter.dart';
 import 'utxo_wall.dart';
 
 part 'coin_stacks.dart';
+part 'stack_art.dart';
 
 /// How the UTXO set is rendered.
 enum UtxoViewMode { notes, list }
@@ -882,45 +880,71 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
 
   bool _eligible(Utxo u) =>
       !u.isPending && (!_consolidateMode || (!u.isFrozen && !u.reserved));
-  Widget _selectGroup(List<int> visible) {
+
+  bool _btc = false;
+  String? _sum(List<Utxo> coins) {
+    final total = coinSumText(coins);
+    if (total == null || _btc) return total;
+    return _sats(coins.fold<int>(0, (n, u) => n + u.amount));
+  }
+
+  Map<String?, _AddressStyle> _styles(List<AddressGroup> groups) {
+    final s = AppScheme.of(context);
+    return {
+      for (final (i, g) in groups.indexed)
+        g.address: _AddressStyle(
+          _nameOf(g.address, i),
+          _Swatch.resolve(s, g.address, i),
+        ),
+    };
+  }
+
+  Widget _selectGroup(
+    List<int> visible, {
+    String? title = 'Select all',
+    bool global = false,
+  }) {
+    final s = AppScheme.of(context);
     final indices = visible.where((i) => _eligible(_utxos[i])).toList();
     final count = indices.where((i) => _utxos[i].isSelected).length;
     final full = count == indices.length;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Tooltip(
-          message: 'Select visible coins',
-          child: Checkbox(
-            tristate: true,
-            value: count == 0
-                ? false
-                : full
-                ? true
-                : null,
-            onChanged: indices.isEmpty
-                ? null
-                : (_) => setState(() {
-                    for (final i in indices) {
-                      final u = _utxos[i];
-                      if (u.isSelected != full) continue;
-                      _utxos[i] = u.copyWith(isSelected: !full);
-                      if (full) {
-                        _pickOrder.remove(u.outpoint);
-                      } else {
-                        _pickOrder.add(u.outpoint);
-                      }
-                    }
-                  }),
+    return Tooltip(
+      message: global ? 'Select all coins' : 'Select visible coins',
+      child: InkWell(
+        onTap: indices.isEmpty
+            ? null
+            : () => setState(() {
+                for (final i in indices) {
+                  final u = _utxos[i];
+                  if (u.isSelected != full) continue;
+                  _utxos[i] = u.copyWith(isSelected: !full);
+                  if (full) {
+                    _pickOrder.remove(u.outpoint);
+                  } else {
+                    _pickOrder.add(u.outpoint);
+                  }
+                }
+              }),
+        child: SizedBox(
+          height: AppLayout.isPhone(context) ? 44 : 34,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _Check(
+                count == 0
+                    ? false
+                    : full
+                    ? true
+                    : null,
+              ),
+              if (title != null) ...[
+                const SizedBox(width: 8),
+                Text(title, style: _type(14, _sub(s))),
+              ],
+            ],
           ),
         ),
-        Text(
-          coinCountText(visible.length),
-          style: AppTypography.label.copyWith(
-            color: AppScheme.of(context).inkSecondary,
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -942,7 +966,9 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
     final action = await showAppDialog<_SelectionAction>(
       context,
       builder: (_) => _SelectionReview(
+        btc: _btc,
         coins: chosen,
+        styles: _styles(_groups),
         liquid: chain == 'Liquid',
         canSend: canSend,
         remove: (outpoint) {
@@ -988,32 +1014,82 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
     }
   }
 
-  Widget _modes({bool expand = false}) => SegmentedSwitch<UtxoViewMode>(
-    expand: expand,
-    selected: _viewMode,
-    onChanged: _setViewMode,
-    options: const [
-      SegOption(
-        value: UtxoViewMode.list,
-        label: 'List',
-        icon: Icons.list_outlined,
-        tooltip: 'Coins as a sortable table',
+  Widget _modes({bool expand = false}) {
+    final s = AppScheme.of(context);
+    Widget option(UtxoViewMode mode, String icon, String text) {
+      final selected = _viewMode == mode;
+      final button = Material(
+        color: selected
+            ? s.isDark
+                  ? Color(expand ? 0xff34353d : 0xff2b2d35)
+                  : s.panel
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(7),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(7),
+          onTap: () => _setViewMode(mode),
+          child: Container(
+            height: expand ? 40 : 36,
+            alignment: Alignment.center,
+            padding: EdgeInsets.symmetric(horizontal: expand ? 4 : 15),
+            child: Semantics(
+              selected: selected,
+              child: _fit(
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _glyph(
+                      icon,
+                      18,
+                      selected ? const Color(0xffff777b) : _sub(s),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      text,
+                      style: _type(
+                        14,
+                        selected ? _ink(s) : _sub(s),
+                        weight: 500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return expand ? Expanded(child: button) : button;
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: s.isDark
+            ? Color(expand ? 0xff191a1f : 0xff0b0c0f)
+            : s.panelInset,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: s.isDark ? const Color(0xff2c2f37) : s.edge),
       ),
-      SegOption(
-        value: UtxoViewMode.notes,
-        label: 'Notes',
-        icon: Icons.layers_outlined,
-        tooltip: 'Coins as banknotes',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          option(UtxoViewMode.list, 'list', 'List'),
+          option(UtxoViewMode.notes, 'pile', 'Notes'),
+        ],
       ),
-    ],
-  );
+    );
+  }
 
   Widget _addressChoices(
     BuildContext ctx,
     List<AddressGroup> groups, {
     bool dialog = false,
+    bool large = false,
   }) {
     final current = _current(groups);
+    final s = AppScheme.of(ctx);
+    final styles = _styles(groups);
     void pick(String? key) {
       if (dialog) Navigator.of(ctx).pop();
       _pick(key);
@@ -1023,20 +1099,64 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (!dialog)
+          SizedBox(
+            height: 40,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: _heading(s, 'address', 'Addresses', groups.length),
+            ),
+          ),
         if (!_notes)
           Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.md),
-            child: SecondaryButton(
-              label: 'All addresses',
-              icon: current == null ? Icons.check : Icons.list_outlined,
-              onPressed: () => pick(null),
+            padding: const EdgeInsets.only(bottom: 13),
+            child: Material(
+              color: current != null
+                  ? Colors.transparent
+                  : s.isDark
+                  ? const Color(0xff2c2d36)
+                  : s.panelInset,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: BorderSide(
+                  color: s.isDark
+                      ? Color(current == null ? 0xff646773 : 0xff383943)
+                      : s.edge,
+                ),
+              ),
+              child: InkWell(
+                onTap: () => pick(null),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 11,
+                  ),
+                  child: Row(
+                    children: [
+                      _glyph('list', 18, _sub(s)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _line(
+                          'All addresses',
+                          _type(14, _ink(s), weight: 500),
+                        ),
+                      ),
+                      Text('${_utxos.length}', style: _type(14, _sub(s))),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
         for (final g in groups)
           _StackTile(
-            group: g,
-            coins: _utxos,
+            style: styles[g.address]!,
+            address: g.address,
+            amount: _sum([for (final i in g.indices) _utxos[i]]),
+            count: g.indices.length,
+            selected: g.indices.where((i) => _utxos[i].isSelected).length,
             current: current == g,
+            large: large,
             onTap: () => pick(g.address ?? ''),
             onInfo: !dialog || g.address == null
                 ? null
@@ -1091,159 +1211,162 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
   }
 
   Widget _dock(List<AddressGroup> groups) {
-    final g = _current(groups);
+    final current = _current(groups);
     final s = AppScheme.of(context);
+    final style = current == null ? null : _styles(groups)[current.address]!;
+    final sw = style?.sw;
+    Widget arrow(int d) => IconButton(
+      tooltip: d < 0 ? 'Previous address' : 'Next address',
+      onPressed: groups.length < 2 ? null : () => _step(d),
+      style: IconButton.styleFrom(
+        backgroundColor: s.isDark ? const Color(0xff24262d) : s.panelInset,
+        minimumSize: const Size.square(50),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+      ),
+      icon: RotatedBox(
+        quarterTurns: d < 0 ? 0 : 2,
+        child: _glyph('left', 22, _ink(s)),
+      ),
+    );
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+      padding: const EdgeInsets.symmetric(vertical: 9),
       child: Row(
         children: [
-          if (_notes)
-            IconButton(
-              tooltip: 'Previous address',
-              onPressed: groups.length < 2 ? null : () => _step(-1),
-              icon: const Icon(Icons.chevron_left),
-            ),
+          if (_notes) ...[arrow(-1), const SizedBox(width: 8)],
           Expanded(
             child: Material(
-              color: s.panelInset,
-              borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+              color: sw?.wash ?? s.panelInset,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(13),
+                side: BorderSide(color: sw?.edge ?? s.edge),
+              ),
               child: InkWell(
                 onTap: _chooseAddress,
-                borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
                 child: SizedBox(
-                  height: AppLayout.minTouchTarget,
+                  height: 50,
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      _AddressIcon(g?.address),
-                      const SizedBox(width: AppSpacing.sm),
+                      _glyph('address', 20, sw?.accent ?? _ink(s)),
+                      const SizedBox(width: 8),
                       Flexible(
-                        child: Text(
-                          g == null ? 'All addresses' : _nameOf(g.address),
-                          style: AppTypography.buttonOf(
-                            context,
-                          ).copyWith(color: s.ink),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        child: _line(
+                          style?.name ?? 'All addresses',
+                          _type(15, sw?.accent ?? _ink(s), weight: 600),
                         ),
                       ),
-                      const Icon(Icons.expand_less),
+                      const SizedBox(width: 8),
+                      RotatedBox(
+                        quarterTurns: 2,
+                        child: _glyph('down', 18, sw?.accent ?? _ink(s)),
+                      ),
                     ],
                   ),
                 ),
               ),
             ),
           ),
-          if (_notes)
-            IconButton(
-              tooltip: 'Next address',
-              onPressed: groups.length < 2 ? null : () => _step(1),
-              icon: const Icon(Icons.chevron_right),
-            )
-          else if (g != null)
+          if (_notes) ...[
+            const SizedBox(width: 8),
+            arrow(1),
+          ] else if (current != null)
             IconButton(
               tooltip: 'Clear address filter',
               onPressed: () => _pick(null),
-              icon: const Icon(Icons.close),
+              icon: _glyph('close', 18, _sub(s)),
             ),
         ],
       ),
     );
   }
 
-  Widget _activeAddress(AddressGroup g) {
-    final address = g.address;
-    final sum = coinSumText([for (final i in g.indices) _utxos[i]]);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            _AddressIcon(address),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Text(
-                _nameOf(address),
-                style: AppTypography.sectionTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+  double _drag = 0;
+
+  Widget _ledgerHead(List<int> visible) {
+    final s = AppScheme.of(context);
+    Widget sort(String field, String title) => InkWell(
+      onTap: () => _setSort(field),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(title, style: _type(13, _sub(s), weight: 500)),
+          if (_sortBy == field)
+            Icon(
+              _sortAsc ? Icons.arrow_upward : Icons.arrow_downward,
+              size: 15,
+              color: _sub(s),
             ),
-            if (address != null)
-              IconButton(
-                tooltip: 'Label address',
-                onPressed: () => _editAddressLabel(address),
-                icon: const Icon(Icons.edit_outlined),
-              ),
-            if (sum != null)
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Amount(sum, style: AppTypography.numeric),
-                ),
-              ),
-          ],
-        ),
-        if (address != null) CodeBox(value: address),
-      ],
+        ],
+      ),
+    );
+    return Container(
+      padding: const EdgeInsets.only(left: 3, top: 4, bottom: 4),
+      color: s.isDark ? const Color(0xff15161a) : s.panelInset,
+      child: _columns(
+        check: _selectGroup(visible, title: null),
+        label: sort('label', 'UTXO'),
+        origin: sort('address', 'Address'),
+        confirmations: Text('Conf.', style: _type(13, _sub(s))),
+        amount: sort('amount', 'Amount'),
+      ),
     );
   }
 
-  double _drag = 0;
-
-  Widget _browser({required bool phone}) {
+  Widget _browser({required bool phone, double viewport = 0}) {
     return ListenableBuilder(
       listenable: AddressLabelStore.instance,
       builder: (ctx, _) {
+        final s = AppScheme.of(ctx);
         final groups = _groups;
+        final styles = _styles(groups);
         final current = _current(groups);
         final visible = _visible(current);
-        final totals = _assetTotals;
-        final pad = AppSpacing.pagePadding(ctx);
+        final large = viewport >= 1450;
+        final hidden = balancesHidden(ctx);
+        final sum = _sum([for (final i in visible) _utxos[i]]);
+        final balance = coinSumText(_utxos);
+        final total = _utxos.fold<int>(0, (n, u) => n + u.amount);
+        final share = hidden || balance == null || total <= 0 || current == null
+            ? ''
+            : ' · ${(100 * current.total / total).toStringAsFixed(1)}% of balance';
         final header = Row(
           children: [
-            _selectGroup(visible),
-            if (phone && _notes)
-              Expanded(
+            if (phone)
+              _selectGroup(visible, title: '${visible.length} UTXO')
+            else
+              _heading(s, 'note', 'UTXO', visible.length),
+            const Spacer(),
+            if (phone && !_notes)
+              _SortMenu(
+                sortBy: _sortBy,
+                sortAsc: _sortAsc,
+                onChanged: (by, asc) => setState(() {
+                  _sortBy = by;
+                  _sortAsc = asc;
+                }),
+              )
+            else if (phone && sum != null)
+              Flexible(
+                flex: 3,
                 child: Align(
                   alignment: Alignment.centerRight,
-                  child: switch (coinSumText([
-                    for (final i in visible) _utxos[i],
-                  ])) {
-                    final sum? => FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Amount(sum, style: AppTypography.numericSmall),
-                    ),
-                    null => const SizedBox.shrink(),
-                  },
+                  child: _fit(_Money(sum, 16)),
                 ),
               )
-            else if (phone)
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: _SortMenu(
-                    sortBy: _sortBy,
-                    sortAsc: _sortAsc,
-                    onChanged: (by, asc) => setState(() {
-                      _sortBy = by;
-                      _sortAsc = asc;
-                    }),
-                  ),
-                ),
-              ),
+            else if (!phone && _notes)
+              _selectGroup(visible),
             if (phone && current?.address != null)
               IconButton(
                 tooltip: 'Address details',
                 onPressed: () => _addressDetails(current!.address!),
-                icon: const Icon(Icons.info_outline),
+                icon: _glyph('info', 19, _sub(s)),
               ),
           ],
         );
         final view = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (phone) header,
+            if (phone) SizedBox(height: 51, child: header),
             Expanded(
               child: GestureDetector(
                 onHorizontalDragStart: phone && _notes
@@ -1264,13 +1387,31 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
                       }
                     : null,
                 behavior: HitTestBehavior.opaque,
+
                 child: ListView(
                   key: ValueKey((_viewMode, current?.address, current == null)),
                   primary: false,
-                  padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                  padding: const EdgeInsets.only(bottom: 14),
                   children: [
-                    if (!phone && current != null) _activeAddress(current),
-                    if (!phone) header,
+                    if (!phone && current != null) ...[
+                      _AddressHeader(
+                        style: styles[current.address]!,
+                        address: current.address,
+                        amount: sum,
+                        description: '${visible.length} UTXO$share',
+                        edit: () => _editAddressLabel(current.address!),
+                        large: large,
+                      ),
+                      const SizedBox(height: 23),
+                    ],
+                    if (!phone)
+                      SizedBox(
+                        height: 40,
+                        child: Align(
+                          alignment: Alignment.topLeft,
+                          child: header,
+                        ),
+                      ),
                     for (final p in _pending)
                       ConsolidatingCoinRow(
                         count: p.count,
@@ -1278,114 +1419,144 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
                         txid: p.txid,
                         compact: phone,
                       ),
-                    if (!phone && !_notes)
-                      ListenableBuilder(
-                        listenable: PriceService.instance,
-                        builder: (_, _) => CoinListCard(
-                          header: CoinTableHeader(
-                            ledger: true,
-                            sortBy: _sortBy,
-                            sortAsc: _sortAsc,
-                            onSort: _setSort,
-                          ),
-                          children: [
-                            for (final i in visible)
-                              CoinRow(
-                                key: ValueKey(_utxos[i].outpoint),
-                                utxo: _utxos[i],
-                                share: utxoShareOf(_utxos[i], totals),
-                                ledger: true,
-                                compact: false,
-                                onTap: () => _toggle(i),
-                                focusNode: _utxos[i].isPending
-                                    ? null
-                                    : _nodeOf(_utxos[i]),
-                                onToggleFrozen: _toggleFrozenOf(_utxos[i]),
-                                onEditLabel: () => _editLabel(_utxos[i]),
-                                onEditAddressLabel: _utxos[i].address == null
-                                    ? null
-                                    : () =>
-                                          _editAddressLabel(_utxos[i].address!),
-                              ),
-                          ],
-                        ),
-                      )
-                    else if (visible.isNotEmpty)
-                      _stackContents(
-                        visible,
-                        phone,
-                        current == null,
-                        balancesHidden(ctx),
-                      ),
+                    if (visible.isNotEmpty)
+                      _stackContents(visible, phone, hidden, styles, viewport),
                   ],
                 ),
               ),
             ),
           ],
         );
-        return Padding(
-          padding: EdgeInsets.symmetric(horizontal: pad),
-          child: phone
-              ? view
-              : LayoutBuilder(
-                  builder: (_, c) => Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: (c.maxWidth * .28).clamp(200.0, 300.0),
-                        child: SingleChildScrollView(
-                          primary: false,
-                          child: _addressChoices(ctx, groups),
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.lg),
-                      Expanded(child: view),
-                    ],
-                  ),
+        if (phone) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: view,
+          );
+        }
+        return LayoutBuilder(
+          builder: (_, c) => Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: viewport < 800
+                    ? 200
+                    : viewport <= 1020
+                    ? 246
+                    : (c.maxWidth * .28).clamp(280.0, 355.0),
+                child: SingleChildScrollView(
+                  primary: false,
+                  child: _addressChoices(ctx, groups, large: large),
                 ),
+              ),
+              SizedBox(
+                width: viewport <= 1020
+                    ? 20
+                    : (viewport * .03).clamp(22.0, 48.0),
+              ),
+              Expanded(child: view),
+            ],
+          ),
         );
       },
     );
   }
 
-  Widget _stackContents(List<int> visible, bool phone, bool all, bool hidden) {
+  Widget _stackContents(
+    List<int> visible,
+    bool phone,
+    bool hidden,
+    Map<String?, _AddressStyle> styles,
+    double viewport,
+  ) {
+    final s = AppScheme.of(context);
     final highest = <String, int>{};
-    for (final u in _utxos) {
-      final id = utxoAssetKey(u);
-      highest[id] = math.max(highest[id] ?? 0, u.amount);
+    if (_notes && !phone && !hidden) {
+      for (final u in _utxos) {
+        final id = utxoAssetKey(u);
+        highest[id] = math.max(highest[id] ?? 0, u.amount);
+      }
     }
     Widget item(int i) {
       final u = _utxos[i];
-      final max = highest[utxoAssetKey(u)]!;
+      final style = styles[u.shortAddress == null ? null : u.address]!;
+      final amount = _btc || !u.isBtcLike || u.displayAmount.endsWith(' sats')
+          ? u.displayAmount
+          : _sats(u.amount);
+      final node = phone || u.isPending ? null : _nodeOf(u);
+      final tap = !u.isPending ? () => _toggle(i) : null;
+      if (!_notes) {
+        return StackLedgerRow._(
+          key: ValueKey(u.outpoint),
+          utxo: u,
+          amount: amount,
+          style: style,
+          phone: phone,
+          focusNode: node,
+          onTap: tap,
+          onDetails: () => _openDetails(u),
+          edit: () => _editLabel(u),
+          editAddress: u.shortAddress == null
+              ? null
+              : () => _editAddressLabel(u.address!),
+        );
+      }
       final coin = _StackCoin(
         key: ValueKey(u.outpoint),
         coin: u,
-        note: _notes,
-        showAddress: all,
-        node: phone || u.isPending ? null : _nodeOf(u),
-        onTap: () => _toggle(i),
+        amount: amount,
+        phone: phone,
+        viewport: viewport,
+        node: node,
+        onTap: tap,
         onDetails: () => _openDetails(u),
       );
       if (phone) return coin;
-      return FractionallySizedBox(
-        alignment: Alignment.centerLeft,
-        widthFactor: max > 0 && !hidden
-            ? 0.68 + 0.32 * math.sqrt(u.amount / max)
-            : 1,
-        child: coin,
+      final max = highest[utxoAssetKey(u)] ?? 0;
+      return CustomPaint(
+        painter: _Branch(style.sw.edge, i == visible.last),
+        child: Padding(
+          padding: const EdgeInsets.only(left: 34),
+          child: FractionallySizedBox(
+            alignment: Alignment.centerLeft,
+            widthFactor: max > 0 && viewport > 800
+                ? (65 + 35 * math.sqrt(u.amount / max)).round() / 100
+                : 1,
+            child: coin,
+          ),
+        ),
       );
     }
 
     if (!_notes) {
-      return CoinListCard(children: [for (final i in visible) item(i)]);
+      return CoinListCard(
+        stack: true,
+        header: phone ? null : _ledgerHead(visible),
+        children: [for (final i in visible) item(i)],
+      );
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final i in visible)
           Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.md),
+            padding: EdgeInsets.only(bottom: i == visible.last ? 0 : 13),
             child: item(i),
+          ),
+        if (!phone)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 20),
+            child: Row(
+              children: [
+                _glyph('info', 16, _sub(s)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${hidden ? "" : "Width reflects relative value. "}Green indicates confirmed UTXOs, amber indicates pending ones.',
+                    style: _type(13, _sub(s)),
+                  ),
+                ),
+              ],
+            ),
           ),
       ],
     );
@@ -1394,32 +1565,55 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
   Widget _buildPhone(BuildContext context, {required bool bothChains}) {
     final s = AppScheme.of(context);
     final ready = !_loading && _error == null;
+    final sum = _sum(_utxos);
     return Scaffold(
-      body: PageBackground.flat(
+      body: ColoredBox(
+        color: _ground(s),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+              padding: const EdgeInsets.fromLTRB(16, 5, 16, 7),
               child: Row(
                 children: [
+                  _glyph('cross', 22, const Color(0xffff454d)),
+                  const SizedBox(width: 8),
                   Text(
-                    'Coins',
-                    style: AppTypography.sectionTitle.copyWith(color: s.ink),
+                    'UTXO',
+                    style: _type(21, _ink(s), weight: 600, tracking: -.6),
                   ),
-                  const SizedBox(width: AppSpacing.sm),
-                  if (!ready) const Spacer(),
-                  if (ready)
-                    Expanded(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: Text(
-                          _summary(context, withStates: false),
-                          style: AppTypography.numericSmall,
-                        ),
-                      ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: !ready
+                          ? null
+                          : sum == null
+                          ? Text(
+                              '${_utxos.length} UTXO',
+                              style: _type(14, _sub(s)),
+                            )
+                          : Tooltip(
+                              message: 'Change unit',
+                              child: InkWell(
+                                onTap: () => setState(() => _btc = !_btc),
+                                child: SizedBox(
+                                  height: 44,
+                                  child: _fit(
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        _Money(sum, 16),
+                                        const SizedBox(width: 6),
+                                        _glyph('swap', 16, _sub(s)),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
                     ),
+                  ),
                   const PrivacyToggle(),
                 ],
               ),
@@ -1463,21 +1657,26 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
                         alignment: Alignment.centerLeft,
                         fit: BoxFit.scaleDown,
                         child: SelectionFigure(
+                          formatSats: _btc ? null : _sats,
                           count: SelectionCount(_selected),
                         ),
                       ),
                     ),
                     const SizedBox(width: AppSpacing.sm),
-                    PrimaryButton(
-                      label: 'Summary',
-                      onPressed: _freezing ? null : _reviewSelection,
+                    _summaryButton(
+                      context,
+                      _freezing ? null : _reviewSelection,
                     ),
                   ],
                 ),
               ),
             if (ready && _utxos.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+              Container(
+                decoration: BoxDecoration(
+                  color: s.isDark ? const Color(0xff17181d) : s.panel,
+                  border: Border(top: BorderSide(color: s.edge)),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
                 child: ListenableBuilder(
                   listenable: AddressLabelStore.instance,
                   builder: (_, _) => _dock(_groups),
@@ -1518,13 +1717,16 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
 
   /// The one quiet line under the title: what is on screen. The selection
   /// is stated by its counter at the foot.
-  String _summary(BuildContext context, {bool withStates = true}) {
+  String _summary(BuildContext context) {
     final n = _utxos.length;
-    final sum = coinSumText(_utxos);
+    final addressCount = _groups.length;
+    final sum = _sum(_utxos);
     return [
-      n == 1 ? '1 coin' : '$n coins',
-      if (withStates && _pendingCount > 0) '$_pendingCount pending',
-      if (withStates && _frozenCount > 0) '$_frozenCount frozen',
+      _chain == 'BTC' ? 'Bitcoin' : 'Liquid',
+      addressCount == 1 ? '1 address' : '$addressCount addresses',
+      '$n UTXO',
+      if (_pendingCount > 0) '$_pendingCount pending',
+      if (_frozenCount > 0) '$_frozenCount frozen',
       if (sum != null) maskAmount(context, sum),
     ].join(' · ');
   }
@@ -1567,7 +1769,6 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
       bitcoin: 'BTC',
       liquid: 'Liquid',
     );
-    final pad = AppSpacing.pagePadding(context);
     // The keys of the screen (desktop): its own focus takes them when no
     // coin has the cursor, and every coin's focus passes them up to it.
     return Focus(
@@ -1576,76 +1777,217 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
       onKeyEvent: _onKey,
       child: _desktopPage(
         context,
-        pad: pad,
         chainSwitch: chainSwitch,
         bothChains: bothChains,
       ),
     );
   }
 
+  Widget _unit() {
+    final s = AppScheme.of(context);
+    return TextButton(
+      style: TextButton.styleFrom(
+        backgroundColor: s.isDark ? const Color(0xff242730) : s.panelInset,
+        foregroundColor: _ink(s),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        minimumSize: const Size(0, 30),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(7),
+          side: BorderSide(color: s.edge),
+        ),
+      ),
+      onPressed: () => setState(() => _btc = !_btc),
+      child: Text(
+        _btc
+            ? 'sat'
+            : _chain == 'BTC'
+            ? 'BTC'
+            : 'L-BTC',
+      ),
+    );
+  }
+
   Widget _desktopPage(
     BuildContext context, {
-    required double pad,
     required Widget chainSwitch,
     required bool bothChains,
   }) {
+    final s = AppScheme.of(context);
+    final ready = !_loading && _error == null;
+    final hasCoins = ready && _utxos.isNotEmpty;
+    final hidden = balancesHidden(context);
+    final summary = ready ? _summary(context) : "";
+    final consolidation = _consolidateMode ? _buildConsolidateBar() : null;
     return Scaffold(
-      body: PageBackground.flat(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(pad, pad, pad, 0),
-              child: PageHeader(
-                title: 'UTXOs',
-                // The counter at the foot states the selection; the title's
-                // line keeps saying what is on screen.
-                subtitle: _loading || _error != null ? null : _summary(context),
-                actions: [
-                  if (_chain != 'Liquid')
-                    Tooltip(
-                      message: _consolidateTip,
-                      child: SecondaryButton(
-                        label: 'Consolidate',
-                        onPressed: _canConsolidate ? _enterConsolidate : null,
+      backgroundColor: _ground(s),
+      body: LayoutBuilder(
+        builder: (_, c) {
+          final w = c.maxWidth;
+          final pad = math.max(w * .03, (w - 1350) / 2);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(pad, w >= 1450 ? 36 : 24, pad, 24),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'UTXO',
+                            style: _type(
+                              29,
+                              _ink(s),
+                              weight: 600,
+                              tracking: -.9,
+                            ),
+                          ),
+                          if (ready)
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    summary,
+                                    style: _type(14, _sub(s)),
+                                  ),
+                                ),
+                                if (_utxos.any((u) => u.isBtcLike)) ...[
+                                  const SizedBox(width: 10),
+                                  _unit(),
+                                ],
+                              ],
+                            ),
+                        ],
                       ),
                     ),
-                  const PrivacyToggle(),
-                  if (bothChains) chainSwitch,
-                  _modes(),
-                ],
-              ),
-            ),
-            Expanded(child: _body(() => _browser(phone: false))),
-            if (!_loading && _error == null && _utxos.isNotEmpty)
-              CoinKeysFoot(
-                wall: _viewMode == UtxoViewMode.notes,
-                canClear: _consolidateMode || _selected.isNotEmpty,
-              ),
-            if (_consolidateMode)
-              _buildConsolidateBar()
-            else if (_selected.isNotEmpty)
-              _BottomActionBar(
-                notes: PickedNotes(
-                  coins: _selectedInPickOrder,
-                  totals: _assetTotals,
+                    const SizedBox(width: 10),
+                    const PrivacyToggle(),
+                    if (bothChains) ...[chainSwitch, const SizedBox(width: 14)],
+                    _modes(),
+                  ],
                 ),
-                figure: SelectionFigure(
-                  count: SelectionCount(_selectedInPickOrder),
-                ),
-                line: LinkedAddressesLine(
-                  addresses: SelectionCount(_selected).addresses,
-                ),
-                allFrozen: _selectionAllFrozen,
-                busy: _freezing,
-                onTag: _labelSelected,
-                onFreeze: () =>
-                    _setFrozen(_selected, frozen: !_selectionAllFrozen),
-                onClear: _clearSelection,
-                onSummary: _reviewSelection,
               ),
-          ],
-        ),
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: pad),
+                  child: _body(() => _browser(phone: false, viewport: w)),
+                ),
+              ),
+              if (hasCoins && w >= 840 && (w < 1100 || _selected.isNotEmpty))
+                CoinKeysFoot(
+                  wall: _notes,
+                  canClear: _consolidateMode || _selected.isNotEmpty,
+                ),
+              if (consolidation != null)
+                consolidation
+              else if (hasCoins)
+                Container(
+                  padding: EdgeInsets.symmetric(horizontal: pad, vertical: 13),
+                  decoration: BoxDecoration(
+                    color: s.isDark ? const Color(0xff191b20) : s.panel,
+                    border: Border(
+                      top: BorderSide(
+                        color: s.isDark ? const Color(0xff2c2f37) : s.edge,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      if (_selected.isEmpty) ...[
+                        _selectGroup(
+                          List.generate(_utxos.length, (i) => i),
+                          global: true,
+                          title: '0 of ${_utxos.length} UTXO',
+                        ),
+                        const Spacer(),
+                        if (w >= 1100)
+                          Flexible(
+                            flex: 5,
+                            child: CoinKeysFoot(wall: _notes, canClear: false),
+                          ),
+                        if (coinSumText(_utxos) != null)
+                          _Money(
+                            _btc
+                                ? '0 ${_utxos.first.ticker ?? "BTC"}'
+                                : '0 sat',
+                            20,
+                          ),
+                      ] else ...[
+                        IconButton(
+                          tooltip: 'Clear selection',
+                          onPressed: _clearSelection,
+                          icon: _glyph('close', 18, _sub(s)),
+                        ),
+                        if (w >= 760 && !hidden) ...[
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: math.min(w * .16, 230),
+                            ),
+                            child: PickedNotes(
+                              coins: _selectedInPickOrder,
+                              totals: _assetTotals,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                        ],
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _fit(
+                                SelectionFigure(
+                                  formatSats: _btc ? null : _sats,
+                                  count: SelectionCount(_selectedInPickOrder),
+                                ),
+                              ),
+                              LinkedAddressesLine(
+                                addresses: SelectionCount(_selected).addresses,
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (w >= 800)
+                          GhostButton(
+                            label: 'Label',
+                            onPressed: _labelSelected,
+                          ),
+                        GhostButton(
+                          label: _selectionAllFrozen ? 'Unfreeze' : 'Freeze',
+                          onPressed: _freezing
+                              ? null
+                              : () => _setFrozen(
+                                  _selected,
+                                  frozen: !_selectionAllFrozen,
+                                ),
+                        ),
+                        if (_chain != 'Liquid')
+                          Tooltip(
+                            message: _consolidateTip,
+                            child: GhostButton(
+                              label: 'Consolidate',
+                              onPressed: _canConsolidate
+                                  ? _enterConsolidate
+                                  : null,
+                            ),
+                          ),
+                      ],
+                      const SizedBox(width: 14),
+                      _summaryButton(
+                        context,
+                        _freezing || _selected.isEmpty
+                            ? null
+                            : _reviewSelection,
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -2193,102 +2535,6 @@ class _LoadError extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// Desktop selection bar: the counter on the left — the picked coins as
-/// notes in miniature, how many and what they add up to — then Label, Clear
-/// and Freeze beside the screen's one filled action, Consolidate.
-class _BottomActionBar extends StatelessWidget {
-  const _BottomActionBar({
-    required this.notes,
-    required this.figure,
-    required this.line,
-    required this.allFrozen,
-    required this.busy,
-    required this.onTag,
-    required this.onFreeze,
-    required this.onClear,
-    required this.onSummary,
-  });
-
-  /// The picked coins in miniature ([PickedNotes]).
-  final Widget notes;
-
-  /// `2 selected · 0.01234567 BTC` ([SelectionFigure]).
-  final Widget figure;
-
-  /// The privacy line under them ([LinkedAddressesLine]).
-  final Widget line;
-
-  /// Every selected coin is frozen: the freeze button unfreezes.
-  final bool allFrozen;
-
-  /// A freeze is in flight.
-  final bool busy;
-
-  final VoidCallback onTag;
-  final VoidCallback onFreeze;
-  final VoidCallback onClear;
-
-  final VoidCallback onSummary;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = AppScheme.of(context);
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: AppSpacing.pagePadding(context),
-        vertical: AppSpacing.md,
-      ),
-      decoration: BoxDecoration(
-        color: s.panel,
-        border: Border(top: BorderSide(color: s.edge)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                LayoutBuilder(
-                  // The notes take what they need, up to under half the
-                  // room; the figure is what must always be read whole.
-                  builder: (context, c) => Row(
-                    children: [
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: c.maxWidth * 0.45,
-                        ),
-                        child: notes,
-                      ),
-                      const SizedBox(width: AppSpacing.md),
-                      Flexible(
-                        child: FittedBox(fit: BoxFit.scaleDown, child: figure),
-                      ),
-                    ],
-                  ),
-                ),
-                line,
-              ],
-            ),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          GhostButton(label: 'Label', onPressed: onTag),
-          const SizedBox(width: AppSpacing.sm),
-          GhostButton(label: 'Clear', onPressed: onClear),
-          const SizedBox(width: AppSpacing.sm),
-          SecondaryButton(
-            label: allFrozen ? 'Unfreeze' : 'Freeze',
-            isLoading: busy,
-            onPressed: busy ? null : onFreeze,
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          PrimaryButton(label: 'Summary', onPressed: busy ? null : onSummary),
-        ],
       ),
     );
   }

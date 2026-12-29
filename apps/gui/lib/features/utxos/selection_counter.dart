@@ -98,6 +98,19 @@ class LinkedAddressesLine extends StatelessWidget {
     final s = AppScheme.of(context);
     final text = linkedAddressesText(addresses);
     final duration = AppMotion.of(context, AppMotion.standard);
+    final line = text == null
+        ? const SizedBox(width: double.infinity, key: ValueKey('one'))
+        : Padding(
+            key: const ValueKey('linked'),
+            padding: EdgeInsets.only(top: top),
+            child: Text(
+              text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.caption.copyWith(color: s.inkSecondary),
+            ),
+          );
+    if (duration == Duration.zero) return line;
     return AnimatedSize(
       duration: duration,
       curve: AppMotion.settle,
@@ -106,18 +119,7 @@ class LinkedAddressesLine extends StatelessWidget {
         duration: duration,
         switchInCurve: AppMotion.settle,
         switchOutCurve: AppMotion.exit,
-        child: text == null
-            ? const SizedBox(width: double.infinity, key: ValueKey('one'))
-            : Padding(
-                key: const ValueKey('linked'),
-                padding: EdgeInsets.only(top: top),
-                child: Text(
-                  text,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.caption.copyWith(color: s.inkSecondary),
-                ),
-              ),
+        child: line,
       ),
     );
   }
@@ -238,9 +240,15 @@ class _Arrive extends StatelessWidget {
 /// to its new value when the selection changes; masked with the privacy eye,
 /// it does not move.
 class SelectionFigure extends StatelessWidget {
-  const SelectionFigure({super.key, required this.count, this.large = false});
+  const SelectionFigure({
+    super.key,
+    required this.count,
+    this.large = false,
+    this.formatSats,
+  });
 
   final SelectionCount count;
+  final String Function(int)? formatSats;
 
   /// The phone's body size.
   final bool large;
@@ -278,7 +286,8 @@ class SelectionFigure extends StatelessWidget {
               duration: AppMotion.of(context, AppMotion.standard),
               curve: AppMotion.settle,
               builder: (_, v, _) => Text(
-                selectionSumText(v.round(), unit),
+                formatSats?.call(v.round()) ??
+                    selectionSumText(v.round(), unit),
                 maxLines: 1,
                 softWrap: false,
                 style: base.copyWith(fontWeight: FontWeight.w500),

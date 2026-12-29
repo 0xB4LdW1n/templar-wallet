@@ -1528,22 +1528,6 @@ List<Offset> _buildUnitCross() {
   ];
 }
 
-/// The same engraving on a stack note and in Send's coin picker.
-class NoteWatermark extends StatelessWidget {
-  const NoteWatermark({super.key, required this.outpoint, required this.color});
-  final String outpoint;
-  final Color color;
-  @override
-  Widget build(BuildContext context) => CustomPaint(
-    size: const Size.square(AppSpacing.huge),
-    painter: _CrossGuilloche.seal(
-      seed: _stableHash(outpoint),
-      color: color,
-      diameter: AppSpacing.huge,
-    ),
-  );
-}
-
 /// The engraving on a banknote: the Templar cross in guilloche — the
 /// interlaced line-work printed on paper money so that no two plates are
 /// alike — set in a braided ring, like the seal on a note.
@@ -1730,9 +1714,6 @@ abstract final class CoinColumns {
   /// From this width up the row has room for the address column too.
   static const double addressMin = 880;
 
-  /// The ledger omits the tier and the miniature, leaving room sooner.
-  static const double ledgerAddressMin = 600;
-
   /// Where the text starts, past the check and note columns — the
   /// dividers are indented to here so the card reads as one object with an
   /// icon column (design.md, "Rows, not a card each").
@@ -1840,7 +1821,13 @@ class MiniNote extends StatelessWidget {
 /// indented past the icon column. Repeated things are one object
 /// (design.md).
 class CoinListCard extends StatelessWidget {
-  const CoinListCard({super.key, required this.children, this.header});
+  const CoinListCard({
+    super.key,
+    required this.children,
+    this.header,
+    this.stack = false,
+  });
+  final bool stack;
 
   final List<Widget> children;
 
@@ -1852,27 +1839,40 @@ class CoinListCard extends StatelessWidget {
     final s = AppScheme.of(context);
     final phone = AppLayout.isPhone(context);
     final head = header;
+    final line = stack && s.isDark ? const Color(0xff2b2e35) : s.edge;
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: s.panel,
+        color: stack && phone
+            ? Colors.transparent
+            : stack && s.isDark
+            ? const Color(0xff191a20)
+            : s.panel,
         borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-        border: Border.all(color: s.edge),
-        boxShadow: s.panelShadow,
+        border: stack && phone
+            ? null
+            : Border.all(
+                color: stack && s.isDark ? const Color(0xff30323b) : line,
+              ),
+        boxShadow: stack ? null : s.panelShadow,
       ),
       child: Column(
         children: [
           if (head != null) ...[
             head,
-            Divider(height: 1, thickness: 1, color: s.edge),
+            Divider(height: 1, thickness: 1, color: line),
           ],
           for (var i = 0; i < children.length; i++) ...[
             if (i > 0)
               Divider(
                 height: 1,
                 thickness: 1,
-                color: s.edge,
-                indent: phone ? _phoneTextInset : CoinColumns.textInset,
+                color: line,
+                indent: stack
+                    ? 0
+                    : phone
+                    ? _phoneTextInset
+                    : CoinColumns.textInset,
               ),
             children[i],
           ],
@@ -1891,7 +1891,6 @@ class CoinTableHeader extends StatelessWidget {
     required this.sortBy,
     required this.sortAsc,
     required this.onSort,
-    this.ledger = false,
     this.showShare = true,
     this.labelAction = true,
   });
@@ -1900,7 +1899,6 @@ class CoinTableHeader extends StatelessWidget {
   final String sortBy;
   final bool sortAsc;
   final ValueChanged<String> onSort;
-  final bool ledger;
   final bool showShare;
 
   /// The rows carry a label action beside their details: reserve its
@@ -1952,21 +1950,20 @@ class CoinTableHeader extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, c) {
-        final wide = !ledger && c.maxWidth >= CoinColumns.wideMin;
-        final withAddress =
-            c.maxWidth >=
-            (ledger ? CoinColumns.ledgerAddressMin : CoinColumns.addressMin);
+        final wide = c.maxWidth >= CoinColumns.wideMin;
+        final withAddress = c.maxWidth >= CoinColumns.addressMin;
         return SizedBox(
           height: AppSpacing.xxl + AppSpacing.sm,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
             child: Row(
               children: [
-                SizedBox(
+                const SizedBox(
                   width:
                       CoinColumns.check +
                       AppSpacing.md +
-                      (ledger ? 0 : CoinColumns.note + AppSpacing.md),
+                      CoinColumns.note +
+                      AppSpacing.md,
                 ),
                 Expanded(child: cell('Coin', 'label')),
                 if (withAddress) ...[
@@ -2018,7 +2015,6 @@ class CoinRow extends StatefulWidget {
     required this.utxo,
     required this.share,
     required this.onTap,
-    this.ledger = false,
     this.showShare = true,
     this.compact,
     this.allowPending = false,
@@ -2064,9 +2060,6 @@ class CoinRow extends StatefulWidget {
   /// its spinner and Pending state either way.
   final bool allowPending;
 
-  /// Use the reduced columns of the wallet's coin list.
-  final bool ledger;
-
   /// Hide the share meter + percentage (Liquid rows: shares across mixed
   /// assets read as noise). The tier word stays.
   final bool showShare;
@@ -2106,8 +2099,6 @@ class _CoinRowState extends State<CoinRow> {
     share: widget.share,
     tier: tier,
     onToggleFrozen: widget.onToggleFrozen,
-    onEditLabel: widget.onEditLabel,
-    onEditAddress: widget.onEditAddressLabel,
   );
 
   @override
@@ -2196,8 +2187,7 @@ class _CoinRowState extends State<CoinRow> {
     final showState =
         u.reserved ||
         (u.state != UtxoState.available &&
-            (widget.ledger ||
-                !(u.state == UtxoState.dusty && tier == BanknoteTier.dust)));
+            !(u.state == UtxoState.dusty && tier == BanknoteTier.dust));
     final fiat = u.isBtcLike && !balancesHidden(context)
         ? PriceService.instance.fiatDisplay(u.amount)
         : null;
@@ -2205,12 +2195,8 @@ class _CoinRowState extends State<CoinRow> {
         u.isFrozen ? Opacity(opacity: 0.55, child: child) : child;
 
     Widget row(double width) {
-      final wide = !widget.ledger && width >= CoinColumns.wideMin;
-      final withAddress =
-          width >=
-          (widget.ledger
-              ? CoinColumns.ledgerAddressMin
-              : CoinColumns.addressMin);
+      final wide = width >= CoinColumns.wideMin;
+      final withAddress = width >= CoinColumns.addressMin;
       final meta = AppTypography.caption.copyWith(color: s.inkFaint);
       final title = label != null
           ? Text(
@@ -2230,15 +2216,7 @@ class _CoinRowState extends State<CoinRow> {
       final subtitle = Text.rich(
         TextSpan(
           children: [
-            if (widget.ledger && !withAddress && u.shortAddress != null) ...[
-              TextSpan(
-                text:
-                    AddressLabelStore.instance.labelFor(u.address!) ??
-                    u.shortAddress,
-                style: meta,
-              ),
-              TextSpan(text: ' · ', style: meta),
-            ] else if (label != null) ...[
+            if (label != null) ...[
               TextSpan(
                 text: u.shortOutpoint,
                 style: AppTypography.monoSmall.copyWith(color: s.inkFaint),
@@ -2253,7 +2231,7 @@ class _CoinRowState extends State<CoinRow> {
             else
               TextSpan(text: _confirmationsText(u), style: meta),
             // No room for the tier column: the tier rides on this line.
-            if (!wide && !widget.ledger) ...[
+            if (!wide) ...[
               TextSpan(text: ' · ', style: meta),
               TextSpan(
                 text: tier.label,
@@ -2311,10 +2289,8 @@ class _CoinRowState extends State<CoinRow> {
               child: Center(child: _lead(CoinColumns.check)),
             ),
             const SizedBox(width: AppSpacing.md),
-            if (!widget.ledger) ...[
-              MiniNote.of(u, tier: tier),
-              const SizedBox(width: AppSpacing.md),
-            ],
+            MiniNote.of(u, tier: tier),
+            const SizedBox(width: AppSpacing.md),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

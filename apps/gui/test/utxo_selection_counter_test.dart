@@ -71,6 +71,14 @@ Future<void> _open(
     ),
   );
   await t.pumpAndSettle();
+  // Exercise the eight-decimal BTC counter and its tween explicitly.
+  if (find.text('BTC').evaluate().isNotEmpty) {
+    await t.tap(find.text('BTC'));
+    await t.pumpAndSettle();
+  } else if (find.byTooltip('Change unit').evaluate().isNotEmpty) {
+    await t.tap(find.byTooltip('Change unit'));
+    await t.pumpAndSettle();
+  }
 }
 
 /// The figure the counter prints: `0.00120000 BTC`.

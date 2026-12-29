@@ -19,6 +19,7 @@ import 'package:templar_wallet/features/utxos/utxo_wall.dart';
 import 'package:templar_wallet/services/address_label_store.dart';
 import 'package:templar_wallet/services/utxo_label_store.dart';
 import 'package:templar_wallet/shared/widgets/address_tag.dart';
+import 'package:templar_wallet/shared/widgets/app_dialog.dart';
 import 'package:templar_wallet/shared/widgets/live_edge.dart';
 import 'package:templar_wallet/shared/widgets/utxo_views.dart';
 import 'package:templar_wallet/theme/app_scheme.dart';
@@ -129,6 +130,48 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     AddressLabelStore.instance.debugReset();
   });
+
+  testWidgets(
+    'unlabelled addresses keep a distinct identity and connected notes at desktop width',
+    (t) async {
+      await _open(t, size: const Size(1624, 904));
+      expect(find.byType(StackLedgerRow), findsNWidgets(4));
+      await t.tap(find.text('Notes'));
+      await _settle(t);
+      expect(find.text('Address 1'), findsNWidgets(2));
+      expect(find.text('Address 2'), findsOneWidget);
+      expect(find.byTooltip('Copy address'), findsOneWidget);
+      final notes = find.byType(NoteWatermark);
+      expect(notes, findsNWidgets(2));
+      final first = t.getRect(notes.first);
+      final second = t.getRect(notes.last);
+      expect(first.width, greaterThan(second.width));
+      expect(first.height, greaterThan(130));
+      expect(first.bottom, lessThan(second.top));
+      await t.tap(find.text('90000 sats'));
+      await _settle(t);
+      expect(find.text('90,000 sat'), findsOneWidget);
+      await t.tap(find.text('Summary'));
+      await _settle(t);
+      expect(
+        find.descendant(
+          of: find.byType(AppDialog),
+          matching: find.text('90,000 sat'),
+        ),
+        findsNWidgets(2),
+      );
+      await t.tap(find.text('Back'));
+      await _settle(t);
+      await t.tap(find.text('Address 2'));
+      await _settle(t);
+      expect(find.text('Address 2'), findsNWidgets(2));
+      expect(find.textContaining('· Pending'), findsOneWidget);
+      expect(
+        t.widget<NoteWatermark>(notes.first).color,
+        isNot(t.widget<NoteWatermark>(notes.last).color),
+      );
+    },
+  );
 
   group('groupCoinsByAddress', () {
     test('one group per address, the fullest first', () {
@@ -495,7 +538,7 @@ void main() {
         await _open(t);
         await t.tap(find.text(shortCoinAddress(_savings)).first);
         await _settle(t);
-        expect(find.byType(CoinRow), findsNWidgets(2));
+        expect(find.byType(StackLedgerRow), findsNWidgets(2));
         await t.tap(find.byTooltip('Select visible coins'));
         await _settle(t);
         await t.tap(find.text(shortCoinAddress(_exchange)).first);
@@ -560,6 +603,8 @@ void main() {
       await _open(t, size: const Size(760, 640));
       await t.tap(find.text('30000 sats'));
       await _settle(t);
+      await t.ensureVisible(find.text('20000 sats'));
+      await _settle(t);
       await t.tap(find.text('20000 sats'));
       await _settle(t);
       await t.tap(find.text('Summary'));
@@ -600,7 +645,9 @@ void main() {
       await _settle(t);
       await t.tap(find.text('Address'));
       await _settle(t);
-      final rows = t.widgetList<CoinRow>(find.byType(CoinRow)).toList();
+      final rows = t
+          .widgetList<StackLedgerRow>(find.byType(StackLedgerRow))
+          .toList();
       // Pending coins lead whatever the sort; then the named address.
       expect(rows.map((r) => r.utxo.amount), [5000, 20000, 90000, 30000]);
     });

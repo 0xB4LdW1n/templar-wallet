@@ -95,7 +95,7 @@ int? _cursor(WidgetTester t) {
       return amount;
     }
   }
-  for (final row in t.widgetList<CoinRow>(find.byType(CoinRow))) {
+  for (final row in t.widgetList<StackLedgerRow>(find.byType(StackLedgerRow))) {
     if (row.focusNode?.hasPrimaryFocus ?? false) return row.utxo.amount;
   }
   return null;
