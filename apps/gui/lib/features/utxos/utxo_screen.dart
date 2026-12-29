@@ -1104,7 +1104,8 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
         if (!dialog)
           SizedBox(
             height: 40,
-            child: Align(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
               alignment: Alignment.topLeft,
               child: _heading(s, 'address', 'Addresses', groups.length),
             ),
