@@ -108,7 +108,7 @@ pub(crate) fn tunnel(
     const EXPECTED: &[u8] = b"HTTP/1.1 200 Connection established\r\n\r\n";
     let mut response = [0; EXPECTED.len()];
     tcp.read_exact(&mut response)?;
-    if &response != EXPECTED {
+    if response != EXPECTED {
         return Err(Error::other("Tor tunnel failed"));
     }
     Ok(Some(tcp))

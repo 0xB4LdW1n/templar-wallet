@@ -189,6 +189,10 @@ pub fn dispatch(method: &str, params: &Value, call: impl FnOnce() -> Value) -> V
             _ => return json!({"err":"Invalid Bitcoin sync method"}),
         };
         let _drain = filters::drain();
+        #[expect(
+            clippy::readonly_write_lock,
+            reason = "Switching sync backends must exclude wallet calls holding MODE.read()"
+        )]
         let active = MODE.write().unwrap();
         if matches!(*active, Mode::Blocked) {
             return json!({"err":"Network suspended"});

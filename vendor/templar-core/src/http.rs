@@ -177,6 +177,61 @@ pub fn send_bytes(request: RequestBuilder, max_bytes: u64) -> Result<RawAnswer, 
     })
 }
 
+/// Fetch public directory keys through the HTTPS relay, even under Tor.
+/// Keep TLS for *both* hosts. Only the relay's TCP endpoint changes.
+#[cfg(feature = "block-filters")]
+pub fn keys_via_tor(
+    proxy: &str,
+    url: &str,
+    accept: &str,
+    max_bytes: u64,
+) -> Result<RawAnswer, String> {
+    use std::net::Ipv4Addr;
+    let route = crate::route::current().ok_or("Tor unavailable")?;
+    let mut relay = reqwest::Url::parse(proxy).map_err(|_| "Invalid relay")?;
+    if relay.scheme() != "https" || !relay.username().is_empty() || relay.password().is_some() {
+        return Err("HTTPS relay required".into());
+    }
+    let host = relay.domain().ok_or("Relay hostname required")?.to_owned();
+    let port = relay.port().unwrap_or(443);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .map_err(|_| "Tor runtime unavailable")?;
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
+        .map_err(|_| "Tor bridge unavailable")?;
+    let addr = listener
+        .local_addr()
+        .map_err(|_| "Tor bridge unavailable")?;
+    relay
+        .set_port(Some(addr.port()))
+        .map_err(|_| "Invalid relay port")?;
+    let relay_host = host.clone();
+    runtime.spawn(async move {
+        if let Ok((mut local, _)) = listener.accept().await {
+            if let Ok(mut remote) = route.tunnel(&relay_host, port).await {
+                let _ = tokio::io::copy_bidirectional(&mut local, &mut remote).await;
+            }
+        }
+    });
+    let client = Client::builder()
+        .https_only(true)
+        .http1_only()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(25))
+        .resolve(&host, addr)
+        .proxy(reqwest::Proxy::all(relay).map_err(|e| error_text(&e))?)
+        .build()
+        .map_err(|e| error_text(&e))?;
+    send_bytes(
+        client.get(url).header(reqwest::header::ACCEPT, accept),
+        max_bytes,
+    )
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -267,59 +322,4 @@ pub(crate) mod tests {
             "error sending request: boom"
         );
     }
-}
-
-/// Fetch public directory keys through the HTTPS relay, even under Tor.
-/// Keep TLS for *both* hosts. Only the relay's TCP endpoint changes.
-#[cfg(feature = "block-filters")]
-pub fn keys_via_tor(
-    proxy: &str,
-    url: &str,
-    accept: &str,
-    max_bytes: u64,
-) -> Result<RawAnswer, String> {
-    use std::net::Ipv4Addr;
-    let route = crate::route::current().ok_or("Tor unavailable")?;
-    let mut relay = reqwest::Url::parse(proxy).map_err(|_| "Invalid relay")?;
-    if relay.scheme() != "https" || !relay.username().is_empty() || relay.password().is_some() {
-        return Err("HTTPS relay required".into());
-    }
-    let host = relay.domain().ok_or("Relay hostname required")?.to_owned();
-    let port = relay.port().unwrap_or(443);
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .enable_all()
-        .build()
-        .map_err(|_| "Tor runtime unavailable")?;
-    let listener = runtime
-        .block_on(tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
-        .map_err(|_| "Tor bridge unavailable")?;
-    let addr = listener
-        .local_addr()
-        .map_err(|_| "Tor bridge unavailable")?;
-    relay
-        .set_port(Some(addr.port()))
-        .map_err(|_| "Invalid relay port")?;
-    let relay_host = host.clone();
-    runtime.spawn(async move {
-        if let Ok((mut local, _)) = listener.accept().await {
-            if let Ok(mut remote) = route.tunnel(&relay_host, port).await {
-                let _ = tokio::io::copy_bidirectional(&mut local, &mut remote).await;
-            }
-        }
-    });
-    let client = Client::builder()
-        .https_only(true)
-        .http1_only()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(30))
-        .connect_timeout(Duration::from_secs(25))
-        .resolve(&host, addr)
-        .proxy(reqwest::Proxy::all(relay).map_err(|e| error_text(&e))?)
-        .build()
-        .map_err(|e| error_text(&e))?;
-    send_bytes(
-        client.get(url).header(reqwest::header::ACCEPT, accept),
-        max_bytes,
-    )
 }
