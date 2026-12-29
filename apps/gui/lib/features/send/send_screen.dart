@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../app/app_state.dart';
 import '../../app/routes.dart';
 import '../../app/shell.dart' show applyWalletSync;
@@ -22,10 +22,14 @@ import '../hardware/ledger_connect_dialog.dart';
 import '../hardware/ledger_signing_dialog.dart';
 import '../psbt/cosign_handoff.dart';
 import '../psbt/cosign_view.dart';
+import 'fee_selector.dart';
 import 'models/payjoin.dart';
 import 'own_address_dialog.dart';
 import 'payjoin_send_dialog.dart';
 import '../utxos/models/utxo.dart';
+import '../utxos/selection_counter.dart';
+import '../../services/address_label_store.dart';
+import '../../services/utxo_label_store.dart';
 import '../../services/asset_registry_service.dart';
 import '../../services/price_service.dart';
 import '../../shared/widgets/asset_logo.dart';
@@ -41,7 +45,8 @@ import '../../shared/widgets/live_edge.dart';
 import '../../shared/widgets/app_password_gate.dart';
 import '../../shared/widgets/page_header.dart';
 import '../../shared/widgets/psbt_sign_flow.dart';
-import '../../shared/widgets/segmented_switch.dart';
+import '../../shared/widgets/step_header.dart';
+import '../../shared/widgets/privacy.dart';
 import '../../shared/widgets/tx_confirm_view.dart';
 import '../../shared/widgets/tx_flow.dart';
 import '../../shared/widgets/tx_success_view.dart';
@@ -56,7 +61,16 @@ import '../../theme/app_typography.dart';
 /// PSBT someone else started and add this wallet's signature to it.
 enum _TxKind { standard, cosign }
 
-enum _Stage { network, recipients, fees, review }
+enum _Stage {
+  network('Choose a network'),
+  recipients('Recipients'),
+  coins('Coins'),
+  fees('Fees'),
+  review('Review');
+
+  const _Stage(this.title);
+  final String title;
+}
 
 /// One recipient being edited on Compose.
 class _OutputDraft {
@@ -162,14 +176,25 @@ class _SendScreenState extends State<SendScreen> {
   bool _manualInputs = false;
   List<Utxo> _utxos = [];
   bool _loadingUtxos = false;
+  bool _utxoLoadFailed = false;
+  bool _notesView = true;
 
   // Recipients
   final List<_OutputDraft> _outputs = [_OutputDraft()];
 
   // Fee
-  String _feePreset = 'normal';
-  final _customFeeCtrl = TextEditingController();
-  static const _feeRates = {'slow': 1.0, 'normal': 3.0, 'fast': 8.0};
+  final _feeCtrl = TextEditingController(text: '3');
+  FeeRates _rates = FeeRates.defaults;
+  String? _ratesNetwork;
+
+  String? get _feeNetwork {
+    final app = context.read<AppState>();
+    final chain = app.bitcoinNetworkName;
+    return app.btcExplorerBase == 'https://mempool.space/$chain' ? chain : null;
+  }
+
+  FeeRates get _feeRates =>
+      _ratesNetwork == _feeNetwork ? _rates : FeeRates.defaults;
 
   // Review
   TxPreview? _preview;
@@ -237,7 +262,7 @@ class _SendScreenState extends State<SendScreen> {
     for (final o in _outputs) {
       o.dispose();
     }
-    _customFeeCtrl.dispose();
+    _feeCtrl.dispose();
     super.dispose();
   }
 
@@ -278,28 +303,32 @@ class _SendScreenState extends State<SendScreen> {
   bool get _signsBitcoinOnly => _isAirgapWallet;
 
   Future<void> _loadUtxos() async {
-    setState(() => _loadingUtxos = true);
+    if (_loadingUtxos) return;
+    setState(() {
+      _loadingUtxos = true;
+      _utxoLoadFailed = false;
+    });
+    final btc = _isBtc;
     try {
-      final all = await _bridge.listUtxos(_walletId, 'BTC');
-      // Spendable coins are pickable as inputs. Frozen ones are listed too,
-      // locked with their chip, so the coins on screen still add up to the
-      // balance; the engine would refuse them anyway.
-      final spendable = all
-          .where(
-            (u) =>
-                u.state == UtxoState.available ||
-                u.state == UtxoState.dusty ||
-                u.state == UtxoState.frozen,
-          )
-          .toList();
-      if (mounted) {
-        setState(() {
-          _utxos = spendable;
-          _loadingUtxos = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => _loadingUtxos = false);
+      final all = await _bridge.listUtxos(_walletId, btc ? 'BTC' : 'Liquid');
+      await AddressLabelStore.instance.load();
+      final labels = await UtxoLabelStore.instance.getAllLabels();
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted || btc != _isBtc) return;
+      setState(() {
+        _notesView = prefs.getString(utxoViewModePref) != 'list';
+        _utxos = [
+          for (final u in all)
+            u.copyWith(label: labels[u.outpoint], isSelected: false),
+        ];
+        _loadingUtxos = false;
+      });
+    } catch (_) {
+      if (!mounted || btc != _isBtc) return;
+      setState(() {
+        _loadingUtxos = false;
+        _utxoLoadFailed = true;
+      });
     }
   }
 
@@ -351,15 +380,7 @@ class _SendScreenState extends State<SendScreen> {
     return t.toLowerCase().contains('multisig');
   }
 
-  double get _feeRate {
-    if (_feePreset == 'custom') {
-      final v = double.tryParse(_customFeeCtrl.text.trim());
-      // Clamp to sane testnet bounds; fall back to normal when unparsable.
-      if (v != null && v > 0) return v.clamp(0.1, 500.0);
-      return 3.0;
-    }
-    return _feeRates[_feePreset] ?? 3.0;
-  }
+  double get _feeRate => _isBtc ? parseFeeRate(_feeCtrl.text) ?? 0 : 0.1;
 
   void _onPriceChanged() {
     if (mounted) setState(() {});
@@ -485,13 +506,13 @@ class _SendScreenState extends State<SendScreen> {
 
   bool get _hasMaxOutput => _outputs.any((o) => o.sendMax);
 
-  List<Utxo> get _selectedUtxos => _utxos.where((u) => u.isSelected).toList();
+  List<Utxo> get _selectedUtxos =>
+      spendableOf(_utxos.where((u) => u.isSelected).toList());
   int get _selectedInputTotal => _selectedUtxos.fold(0, (s, u) => s + u.amount);
 
   /// Outpoints to pass to the bridge — null means automatic selection.
-  List<String>? get _spendOutpoints => _isBtc && _manualInputs
-      ? _selectedUtxos.map((u) => u.outpoint).toList()
-      : null;
+  List<String>? get _spendOutpoints =>
+      _manualInputs ? _selectedUtxos.map((u) => u.outpoint).toList() : null;
 
   // ── payjoin ─────────────────────────────────────────────────────────────────
 
@@ -587,15 +608,28 @@ class _SendScreenState extends State<SendScreen> {
 
   // ── navigation ──────────────────────────────────────────────────────────────
 
-  /// Review opens exactly when the old wizard would have let the user reach
-  /// it — every one of its per-step checks, in one place: a chain is chosen
-  /// (Network), a manual coin selection is not empty (Inputs), every
-  /// recipient has an address and a positive amount or Max (Outputs), and
-  /// the fee rate is positive (Fee).
+  bool get _coinsReady {
+    if (!_manualInputs) return true;
+    if (_loadingUtxos || _selectedUtxos.isEmpty) return false;
+    if (_isBtc) return _selectedInputTotal > _outputsTotal;
+    final policy = _selectedAsset!.assetId;
+    final needed = <String, int>{policy: 1};
+    for (final o in _outputSpecs ?? const <TxOutputSpec>[]) {
+      final id = o.assetId ?? policy;
+      needed[id] = (needed[id] ?? 0) + (o.sendMax ? 1 : o.amountSats);
+    }
+    for (final coin in _selectedUtxos) {
+      final id = coin.assetId;
+      if (id == null || !needed.containsKey(id)) return false;
+      needed[id] = needed[id]! - coin.amount;
+    }
+    return needed.values.every((v) => v <= 0);
+  }
+
   bool get _canReview =>
       !_loadingAssets &&
       _selectedAsset != null &&
-      (!_manualInputs || (_isBtc && _selectedUtxos.isNotEmpty)) &&
+      _coinsReady &&
       _outputSpecs != null &&
       _feeRate > 0;
 
@@ -615,7 +649,9 @@ class _SendScreenState extends State<SendScreen> {
     setState(() {
       _previewGeneration++;
       _previewing = false;
-      _stage = _Stage.values[_stage.index - 1];
+      _stage = !_isBtc && _stage == _Stage.review
+          ? _Stage.coins
+          : _Stage.values[_stage.index - 1];
       _error = null;
     });
   }
@@ -648,6 +684,8 @@ class _SendScreenState extends State<SendScreen> {
   void _resetWizard() {
     setState(() {
       _stage = _Stage.network;
+      _feeCtrl.text = '3';
+      _rates = FeeRates.defaults;
       _manualInputs = false;
       for (final o in _outputs) {
         o.dispose();
@@ -684,7 +722,7 @@ class _SendScreenState extends State<SendScreen> {
         walletId: _walletId,
         outputs: specs,
         assetId: asset.assetId,
-        feeRate: _isBtc ? _feeRate : 0.1,
+        feeRate: _feeRate,
         utxos: _spendOutpoints,
         // A payjoin link: the preview also says how much the fee may grow
         // if the receiver joins (Review's Payjoin row).
@@ -692,6 +730,13 @@ class _SendScreenState extends State<SendScreen> {
       );
       if (mounted && generation == _previewGeneration) {
         setState(() {
+          if (!_isBtc &&
+              (preview.inputs.isEmpty ||
+                  preview.inputs.any((i) => i.outpoint == null))) {
+            _error = 'Cannot verify Liquid inputs. Update the wallet engine.';
+            _previewing = false;
+            return;
+          }
           _preview = preview;
           _previewing = false;
         });
@@ -837,6 +882,8 @@ class _SendScreenState extends State<SendScreen> {
         context,
         walletId: walletId,
         unsignedPsbt: unsigned,
+        bridge: _bridge,
+        highlightSignStep: true,
         title: 'Review transaction',
         summary: specs.length == 1
             ? 'One recipient'
@@ -884,8 +931,11 @@ class _SendScreenState extends State<SendScreen> {
         walletId: walletId,
         outputs: specs,
         assetId: asset.assetId,
-        feeRate: _isBtc ? _feeRate : 0.1,
-        utxos: _spendOutpoints,
+        feeRate: _feeRate,
+        // Keep the reviewed inputs even when LWK selected them.
+        utxos: !_isBtc
+            ? _preview!.inputs.map((i) => i.outpoint!).toList()
+            : _spendOutpoints,
       );
       if (!mounted) return;
       setState(() => _sending = false);
@@ -1608,9 +1658,6 @@ class _SendScreenState extends State<SendScreen> {
 
   // ── build ───────────────────────────────────────────────────────────────────
 
-  /// One width for both stages, so the column never jumps between Compose
-  /// and Review. Wider than a plain form because the manual coin picker and
-  /// the review diagram both need room for two columns.
   static const double _columnMaxWidth = 720;
 
   @override
@@ -1618,92 +1665,102 @@ class _SendScreenState extends State<SendScreen> {
     final phone = AppLayout.isPhone(context);
     final cosign = _kind == _TxKind.cosign;
     final pad = AppSpacing.pagePadding(context);
+    final app = context.watch<AppState>();
+    final watchOnly = app.isActiveWalletHardware && app.hwWatchOnly;
+    final chain = _isBtc ? 'Bitcoin' : 'Liquid';
+    final steps = _Stage.values
+        .where(
+          (step) => _stage == _Stage.network || _isBtc || step != _Stage.fees,
+        )
+        .toList();
+    String subtitle(_Stage step) => switch (step) {
+      _Stage.network => 'Send a payment or add your signature.',
+      _Stage.recipients => '$chain · Who are you paying?',
+      _Stage.coins =>
+        _isBtc
+            ? 'Bitcoin · You decide which coins to spend.'
+            : 'Liquid · Choose coins for payments and the LBTC fee.',
+      _Stage.fees => '$chain · Network fee',
+      _Stage.review => '$chain · Check every address before you sign',
+    };
+    final body = cosign
+        ? _cosignChildren(phone, watchOnly)
+        : _stage == _Stage.review
+        ? _reviewChildren(phone)
+        : _composeChildren(phone, watchOnly);
+
+    final header = cosign
+        ? null
+        : StepHeader(
+            currentStep: steps.indexOf(_stage) + 1,
+            totalSteps: steps.length,
+            title: _stage.title,
+            subtitle: subtitle(_stage),
+            variants: [
+              for (final step in steps)
+                StepHeaderVariant(step.title, subtitle(step)),
+            ],
+          );
+    final gap = phone ? AppSpacing.lg : AppSpacing.xl;
     final footer = cosign || _stage == _Stage.network ? null : _footer(phone);
-    // Phone: the primary is pinned under the scrolling column so it stays
-    // reachable with the keyboard up; desktop keeps it at the column's foot.
-    final pinFooter = phone && footer != null;
-    final watchOnly =
-        context.watch<AppState>().isActiveWalletHardware &&
-        context.watch<AppState>().hwWatchOnly;
-
-    final List<Widget> children;
-    if (cosign) {
-      // The same centred column as Compose and Review, so the page does not
-      // shift sideways when the mode changes.
-      children = [
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: _columnMaxWidth),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: _cosignChildren(phone, watchOnly),
-            ),
-          ),
-        ),
-      ];
-    } else {
-      final stage = Column(
-        key: ValueKey(_stage),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (_stage != _Stage.review)
-            ..._composeChildren(phone, watchOnly)
-          else
-            ..._reviewChildren(phone),
-          if (footer != null && !pinFooter) ...[
-            const SizedBox(height: AppSpacing.xl),
-            footer,
-          ],
-        ],
-      );
-      children = [
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: _columnMaxWidth),
-            child: AnimatedSwitcher(
-              duration: AppMotion.of(context, AppMotion.standard),
-              switchInCurve: AppMotion.settle,
-              child: stage,
-            ),
-          ),
-        ),
-      ];
-    }
-
-    final page = ListView(
-      key: ValueKey((_stage, cosign)),
-      padding: EdgeInsets.all(pad),
-      children: children,
-    );
 
     return Scaffold(
       body: PageBackground.flat(
-        child: !pinFooter
-            ? page
-            : Column(
+        child: Center(
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: pad),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: _columnMaxWidth),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(child: page),
-                  // The pinned row has a ground and a rule of its own, or the
-                  // column scrolls up until it touches the button.
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: AppScheme.of(context).canvas,
-                      border: Border(
-                        top: BorderSide(color: AppScheme.of(context).edge),
-                      ),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        // Leave space for the focused field on a small phone
+                        // with its keyboard up. Otherwise only the body scrolls.
+                        final pin = constraints.maxHeight >= 280;
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (pin) ...[SizedBox(height: pad), ?header],
+                            Expanded(
+                              child: SingleChildScrollView(
+                                key: ValueKey((_stage, cosign)),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (!pin) ...[
+                                      SizedBox(height: pad),
+                                      ?header,
+                                    ],
+                                    if (!cosign) SizedBox(height: gap),
+                                    ...body,
+                                    SizedBox(height: gap),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        pad,
-                        AppSpacing.md,
-                        pad,
-                        AppSpacing.md,
+                  ),
+                  if (footer != null) ...[
+                    Divider(height: 1, color: AppScheme.of(context).edge),
+                    Padding(
+                      padding: EdgeInsets.symmetric(
+                        vertical: phone ? AppSpacing.md : AppSpacing.xl,
                       ),
                       child: footer,
                     ),
-                  ),
+                  ],
                 ],
               ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1785,28 +1842,6 @@ class _SendScreenState extends State<SendScreen> {
     final network = _stage == _Stage.network;
     final recipients = _stage == _Stage.recipients;
     return [
-      if (!network && !phone)
-        Align(
-          alignment: Alignment.centerLeft,
-          child: GhostButton(
-            label: 'Back',
-            icon: Icons.arrow_back,
-            onPressed: _previousStep,
-          ),
-        ),
-      PageHeader(
-        title: network
-            ? 'Choose a network'
-            : recipients
-            ? 'Recipients'
-            : 'Fees and coins',
-        subtitle:
-            'Step ${_stage.index + 1} of 4 · ${network
-                ? 'Send'
-                : _isBtc
-                ? 'Bitcoin'
-                : 'Liquid'}',
-      ),
       if (watchOnly) _watchOnlyBanner(),
       if (network) ...[
         for (final p in _openPayjoins) _payjoinBanner(p),
@@ -1825,33 +1860,30 @@ class _SendScreenState extends State<SendScreen> {
                 case final asset?)
               Padding(
                 padding: const EdgeInsets.only(bottom: AppSpacing.md),
-                child: FormCard(
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: ListTile(
-                      leading: AssetLogo(ticker: ticker, size: 32),
-                      title: Text(ticker == 'BTC' ? 'Bitcoin' : 'Liquid'),
-                      subtitle: Text(asset.displayAmount),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _selectNetwork(asset),
-                    ),
+                child: _SendChoice(
+                  leading: AssetLogo(
+                    ticker: ticker,
+                    size: AssetLogo.networkSize,
                   ),
+                  title: ticker == 'BTC' ? 'Bitcoin' : 'Liquid',
+                  subtitle: maskAmount(context, _balanceDisplay(asset)),
+                  onTap: () => _selectNetwork(asset),
                 ),
               ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: GhostButton(
-            label: _cosignTitle,
-            icon: Icons.draw_outlined,
-            onPressed: _startCosign,
-          ),
+        Divider(color: s.edge, height: AppSpacing.xl),
+        const SizedBox(height: AppSpacing.md),
+        _SendChoice(
+          icon: Icons.draw_outlined,
+          title: _cosignTitle,
+          subtitle: 'Add your signature to a PSBT or PSET',
+          onTap: _startCosign,
         ),
       ] else if (recipients) ...[
         for (var i = 0; i < _outputs.length; i++) ...[
           _recipientCard(i, phone),
           const SizedBox(height: AppSpacing.md),
         ],
-        PrimaryButton(
+        SecondaryButton(
           label: 'Add recipient',
           isFullWidth: true,
           icon: Icons.person_add_alt_1_outlined,
@@ -1861,11 +1893,25 @@ class _SendScreenState extends State<SendScreen> {
           const SizedBox(height: AppSpacing.sm),
           ..._totalLines(phone),
         ],
-      ] else ...[
-        _feeCard(phone),
-        const SizedBox(height: AppSpacing.lg),
-        _coinsCard(phone),
-      ],
+      ] else if (_stage == _Stage.coins)
+        ..._coinsStep()
+      else if (_isBtc)
+        FeeSelector(
+          controller: _feeCtrl,
+          network: _feeNetwork,
+          rates: _feeRates,
+          onRates: (rates) => setState(() {
+            _rates = rates;
+            _ratesNetwork = _feeNetwork;
+          }),
+          onChanged: () => setState(() {}),
+          // Approximate a native SegWit payment until the engine builds
+          // the real inputs, scripts and change output at Review.
+          estimatedVsize:
+              11 +
+              68 * (_manualInputs ? _selectedUtxos.length : 1) +
+              31 * (_outputs.length + (_hasMaxOutput ? 0 : 1)),
+        ),
       if (_error != null) ...[
         const SizedBox(height: AppSpacing.lg),
         DangerBanner(message: _error!),
@@ -1878,14 +1924,12 @@ class _SendScreenState extends State<SendScreen> {
   void _selectNetwork(AssetBalance a) {
     setState(() {
       if (_selectedAsset?.assetId != a.assetId) {
-        _feePreset = 'normal';
-        _customFeeCtrl.clear();
+        _feeCtrl.text = '3';
         // Chain changed: coin selection, output assets, and previews no
         // longer apply — start the recipient list fresh.
         _manualInputs = false;
-        for (final i in List.generate(_utxos.length, (i) => i)) {
-          _utxos[i] = _utxos[i].copyWith(isSelected: false);
-        }
+        _utxos = [];
+        _loadingUtxos = false;
         _preview = null;
         for (final o in _outputs) {
           o.dispose();
@@ -1909,17 +1953,18 @@ class _SendScreenState extends State<SendScreen> {
     return null;
   }
 
+  // The backend can format LBTC amounts with a plain BTC suffix.
+  String _balanceDisplay(AssetBalance asset) => asset.ticker == 'LBTC'
+      ? asset.displayAmount.replaceFirst(RegExp(r'\bBTC\b'), 'LBTC')
+      : asset.displayAmount;
+
   /// The row asset's balance, for BTC / LBTC rows. A token's field takes base
   /// units while its balance is shown in display units, so a token row says
   /// nothing here rather than put two scales side by side.
   String? _availableText(_OutputDraft o) {
     final a = _rowAsset(o);
     if (a == null || !_rowIsBtcLike(o)) return null;
-    // The backend formats LBTC amounts with a plain "BTC" suffix.
-    final amount = a.ticker == 'LBTC'
-        ? a.displayAmount.replaceFirst(RegExp(r'\bBTC\b'), 'LBTC')
-        : a.displayAmount;
-    return 'Available $amount';
+    return 'Available ${_balanceDisplay(a)}';
   }
 
   Widget _recipientCard(int i, bool phone) {
@@ -2184,244 +2229,107 @@ class _SendScreenState extends State<SendScreen> {
     ];
   }
 
-  // ── Fee ─────────────────────────────────────────────────────────────────────
-
-  static const _feeTimes = {
-    'slow': '~60 min',
-    'normal': '~30 min',
-    'fast': '~10 min',
-  };
-
-  bool get _customRateValid {
-    final v = double.tryParse(_customFeeCtrl.text.trim());
-    return v != null && v > 0;
-  }
-
-  /// The same rough size the old Fee step forecast with: the exact vsize
-  /// only exists once the preview has built the transaction.
-  int get _estVsize =>
-      110 +
-      68 * math.max<int>(1, _manualInputs ? _selectedUtxos.length : 1) +
-      31 * _outputs.length;
-
-  /// What the chosen rate means: `~30 min · 3 sat/vB · ≈ 627 sats`.
-  String get _feeLine {
-    if (_feePreset == 'custom' && !_customRateValid) {
-      return 'Enter a rate in sat/vB · ${_fmtRate(_feeRate)} sat/vB until then';
-    }
-    final time = _feeTimes[_feePreset];
-    final est = (_feeRate * _estVsize).round();
-    return [
-      ?time,
-      '${_fmtRate(_feeRate)} sat/vB',
-      '≈ ${_groupDigits(est)} sats',
-    ].join(' · ');
-  }
-
-  Widget _feeCard(bool phone) {
-    final s = AppScheme.of(context);
-    if (!_isBtc) {
-      return FormCard(
-        title: 'Fee',
-        child: Text(
-          'Liquid uses a flat fee of about 0.1 sat/vB, taken automatically',
-          style: AppTypography.body.copyWith(color: s.inkSecondary),
-        ),
-      );
-    }
-    return FormCard(
-      title: 'Fee',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SegmentedSwitch<String>(
-            expand: phone,
-            selected: _feePreset,
-            onChanged: (f) => setState(() => _feePreset = f),
-            options: const [
-              SegOption(value: 'slow', label: 'Slow'),
-              SegOption(value: 'normal', label: 'Normal'),
-              SegOption(value: 'fast', label: 'Fast'),
-              SegOption(value: 'custom', label: 'Custom'),
-            ],
-          ),
-          if (_feePreset == 'custom') ...[
-            const SizedBox(height: AppSpacing.md),
-            SizedBox(
-              width: phone ? double.infinity : 200,
-              child: TextField(
-                controller: _customFeeCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                style: AppTypography.numeric,
-                decoration: const InputDecoration(
-                  hintText: '3.0',
-                  suffixText: 'sat/vB',
-                  helperText: 'Minimum 0.1 sat/vB',
-                ),
-                onChanged: (_) => setState(() {}),
-              ),
-            ),
-          ],
-          const SizedBox(height: AppSpacing.md),
-          Text(
-            _feeLine,
-            style: AppTypography.numericSmall.copyWith(color: s.inkSecondary),
-          ),
-          Text(
-            'Times are estimates; the exact fee is set at review',
-            style: AppTypography.caption.copyWith(color: s.inkFaint),
-          ),
-        ],
-      ),
-    );
-  }
-
   // ── Coins ───────────────────────────────────────────────────────────────────
 
-  /// Manual coin control: open the picker, loading the coins the first time.
+  void _afterCoins() {
+    if (_isBtc) {
+      setState(() => _stage = _Stage.fees);
+    } else {
+      _review();
+    }
+  }
+
   void _chooseCoins() {
     setState(() => _manualInputs = true);
     if (_utxos.isEmpty) _loadUtxos();
   }
 
-  Widget _coinsCard(bool phone) {
+  List<Widget> _coinsStep() {
     final s = AppScheme.of(context);
-    final manual = _isBtc && _manualInputs;
-    final subtitle = !_isBtc
-        ? 'Chosen automatically; coin control is Bitcoin only'
-        : manual
-        ? 'Chosen by you'
-        : 'Chosen automatically';
-
-    final header = Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Coins',
-                style: AppTypography.sectionTitle.copyWith(color: s.ink),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                subtitle,
-                style: AppTypography.caption.copyWith(color: s.inkSecondary),
-              ),
-            ],
-          ),
+    if (!_manualInputs) {
+      return [
+        _SendChoice(
+          icon: Icons.auto_awesome_outlined,
+          title: 'Select automatically',
+          subtitle: _isBtc
+              ? 'Templar picks the coins to cover your payment and fee.'
+              : 'Liquid selects the coins for this payment automatically.',
+          selected: true,
+          onTap: _afterCoins,
         ),
-        if (_isBtc) ...[
-          const SizedBox(width: AppSpacing.md),
-          manual
-              ? GhostButton(
-                  label: 'Back to automatic',
-                  onPressed: () => setState(() => _manualInputs = false),
-                )
-              : SecondaryButton(label: 'Choose coins', onPressed: _chooseCoins),
-        ],
-      ],
-    );
-
-    if (!manual) return FormCard(child: header);
-
-    final insufficient =
-        !_hasMaxOutput &&
-        _outputsTotal > 0 &&
-        _outputsTotal > _selectedInputTotal;
-    final labelStyle = AppTypography.caption.copyWith(color: s.inkSecondary);
-    final valueStyle = AppTypography.numericSmall.copyWith(color: s.ink);
-
-    return FormCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+        const SizedBox(height: AppSpacing.md),
+        _SendChoice(
+          leading: const _CoinStack(),
+          title: 'Choose coins',
+          subtitle:
+              'Pick your own UTXOs to keep funds from different addresses separate.',
+          onTap: _chooseCoins,
+        ),
+      ];
+    }
+    final selection = SelectionCount(_selectedUtxos);
+    return [
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        runSpacing: AppSpacing.sm,
         children: [
-          header,
-          const SizedBox(height: AppSpacing.lg),
-          if (_loadingUtxos)
-            const Padding(
-              padding: EdgeInsets.all(AppSpacing.xl),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_utxos.isEmpty)
-            Text('No spendable coins found', style: labelStyle)
-          else
-            UtxoPicker(
-              utxos: _utxos,
-              // Phone: no inner scroll region — the page scrolls and the coin
-              // list takes the height it needs.
-              maxHeight: phone ? double.infinity : 420,
-              onToggle: (i) {
-                // Frozen coins are listed so the total adds up, but are never
-                // spent (CLAUDE.md rule 3); nor is a coin an open payjoin
-                // holds.
-                if (_utxos[i].isFrozen || _utxos[i].reserved) return;
-                setState(
-                  () => _utxos[i] = _utxos[i].copyWith(
-                    isSelected: !_utxos[i].isSelected,
-                  ),
-                );
-              },
-            ),
-          const SizedBox(height: AppSpacing.md),
-          Row(
-            children: [
-              Text('${_selectedUtxos.length} selected', style: labelStyle),
-              const SizedBox(width: AppSpacing.lg),
-              Expanded(
-                child: Text(
-                  _fmtAmount(_selectedInputTotal),
-                  textAlign: TextAlign.end,
-                  style: valueStyle,
-                ),
-              ),
-            ],
+          Text(
+            !_isBtc
+                ? 'Include LBTC for the network fee'
+                : _hasMaxOutput
+                ? 'Spend the selected coins'
+                : 'Needed · ${_fmtAmount(_outputsTotal)} + fee',
+            style: AppTypography.numeric.copyWith(color: s.ink),
           ),
-          if (!_hasMaxOutput && _outputsTotal > 0)
-            Row(
-              children: [
-                Text('Needed', style: labelStyle),
-                const SizedBox(width: AppSpacing.lg),
-                Expanded(
-                  child: Text(
-                    '${_fmtAmount(_outputsTotal)} + fee',
-                    textAlign: TextAlign.end,
-                    style: valueStyle,
-                  ),
-                ),
-              ],
-            ),
-          if (_selectedUtxos.isEmpty) ...[
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              'Select at least one coin',
-              style: AppTypography.caption.copyWith(color: s.danger),
-            ),
-          ] else if (insufficient) ...[
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              'The selected coins may not cover the amount and the fee',
-              style: AppTypography.caption.copyWith(color: s.warning),
-            ),
-          ],
+          GhostButton(
+            label: 'Back to automatic',
+            icon: Icons.auto_awesome_outlined,
+            onPressed: () => setState(() => _manualInputs = false),
+          ),
         ],
       ),
-    );
+      LinkedAddressesLine(addresses: selection.addresses),
+      const SizedBox(height: AppSpacing.lg),
+      if (_loadingUtxos)
+        const Center(child: CircularProgressIndicator())
+      else if (_utxoLoadFailed)
+        DangerBanner(
+          message: 'Could not load coins',
+          action: SecondaryButton(label: 'Retry', onPressed: _loadUtxos),
+        )
+      else if (_utxos.isEmpty)
+        Text(
+          'No spendable coins found',
+          style: AppTypography.body.copyWith(color: s.inkSecondary),
+        )
+      else
+        UtxoPicker(
+          utxos: _utxos,
+          initialNotes: _notesView,
+          onViewChanged: (notes) => _notesView = notes,
+          maxHeight: double.infinity,
+          onToggle: (i) {
+            final coin = _utxos[i];
+            if (coin.isFrozen || coin.isPending || coin.reserved) return;
+            setState(
+              () => _utxos[i] = coin.copyWith(isSelected: !coin.isSelected),
+            );
+          },
+        ),
+    ];
   }
 
   // ── Footer ──────────────────────────────────────────────────────────────────
 
-  /// What is still missing before Review can open, said beside the button.
-  /// Fields with a wrong value say so under themselves; this names the empty
-  /// ones, which are not errors until the user tries to go on.
   String? get _composeHint {
-    if (_loadingAssets || _canReview) return null;
-    if (_selectedAsset == null) return null;
-    if (_stage == _Stage.fees && _manualInputs && _selectedUtxos.isEmpty) {
-      return 'Select at least one coin';
+    if (_stage == _Stage.coins && _manualInputs) {
+      if (_loadingUtxos || _utxoLoadFailed || _utxos.isEmpty) return null;
+      if (_selectedUtxos.isEmpty) return 'Select at least one coin';
+      if (!_coinsReady) return 'Select more coins to cover the amount and fee';
+      return null;
     }
+    if (_stage != _Stage.recipients) return null;
     for (var i = 0; i < _outputs.length; i++) {
       final o = _outputs[i];
       final who = _outputs.length == 1 ? '' : ' for recipient ${i + 1}';
@@ -2435,108 +2343,90 @@ class _SendScreenState extends State<SendScreen> {
   }
 
   Widget _footer(bool phone) {
-    final s = AppScheme.of(context);
-    if (_stage != _Stage.review) {
-      final recipients = _stage == _Stage.recipients;
-      final hint = recipients && _outputSpecs != null ? null : _composeHint;
-      final button = PrimaryButton(
-        label: recipients ? 'Continue' : 'Review',
-        icon: Icons.arrow_forward_outlined,
-        isFullWidth: phone,
-        onPressed: recipients
-            ? (_outputSpecs == null
-                  ? null
-                  : () => setState(() => _stage = _Stage.fees))
-            : _canReview
-            ? _review
-            : null,
-      );
-      final hintText = hint == null
-          ? null
-          : Text(
-              hint,
-              textAlign: phone ? TextAlign.center : TextAlign.end,
-              style: AppTypography.caption.copyWith(color: s.inkSecondary),
-            );
-      if (phone) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (hintText != null) ...[
-              hintText,
-              const SizedBox(height: AppSpacing.sm),
-            ],
-            button,
-          ],
-        );
-      }
-      return Row(
-        children: [
-          Expanded(child: hintText ?? const SizedBox.shrink()),
-          const SizedBox(width: AppSpacing.lg),
-          button,
+    final retry = _failedBroadcast != null;
+    final reviewing = _stage == _Stage.review;
+    final label = switch (_stage) {
+      _Stage.review when retry =>
+        _sending ? 'Broadcasting…' : 'Retry broadcast',
+      _Stage.review => _sending ? 'Preparing…' : _sendButtonLabel,
+      _Stage.coins when !_isBtc => 'Review',
+      _Stage.fees => 'Review',
+      _ => 'Continue',
+    };
+    final VoidCallback? advance = switch (_stage) {
+      _Stage.network => null,
+      _Stage.recipients =>
+        _outputSpecs == null
+            ? null
+            : () => setState(() => _stage = _Stage.coins),
+      _Stage.coins => _coinsReady ? _afterCoins : null,
+      _Stage.fees => _canReview ? _review : null,
+      _Stage.review when retry => _sending ? null : _retryBroadcast,
+      _Stage.review => _canSign ? _confirm : null,
+    };
+    final hint = _composeHint;
+    final picking =
+        _stage == _Stage.coins && _manualInputs && _selectedUtxos.isNotEmpty;
+    final hintText = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (picking)
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: SelectionFigure(count: SelectionCount(_selectedUtxos)),
+          ),
+        if (hint != null)
+          Text(
+            hint,
+            textAlign: TextAlign.center,
+            style: AppTypography.caption.copyWith(
+              color: AppScheme.of(context).inkSecondary,
+            ),
+          ),
+      ],
+    );
+    final primary = PrimaryButton(
+      label: label,
+      large: true,
+      isFullWidth: true,
+      icon: reviewing ? null : Icons.arrow_forward_outlined,
+      onPressed: advance,
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (phone && (hint != null || picking)) ...[
+          hintText,
+          const SizedBox(height: AppSpacing.sm),
         ],
-      );
-    }
-
-    // Review. A signed transaction whose broadcast failed is the one thing
-    // left to do here: retry it, without signing again.
-    final Widget primary = _failedBroadcast != null
-        ? PrimaryButton(
-            label: _sending ? 'Broadcasting…' : 'Retry broadcast',
-            icon: Icons.refresh_outlined,
-            isFullWidth: phone,
-            onPressed: _sending ? null : _retryBroadcast,
-          )
-        // Nothing is signed from here: the summary or the device that opens
-        // next is where that happens, behind the password gate.
-        : PrimaryButton(
-            label: _sending ? 'Preparing…' : _sendButtonLabel,
-            isFullWidth: phone,
-            onPressed: _canSign ? _confirm : null,
-          );
-    if (phone) return primary;
-    return Row(children: [const Spacer(), primary]);
+        Row(
+          children: [
+            SecondaryButton(
+              label: 'Back',
+              icon: Icons.arrow_back_outlined,
+              large: true,
+              onPressed: _sending ? null : _previousStep,
+            ),
+            const SizedBox(width: AppSpacing.md),
+            if (phone)
+              Expanded(child: primary)
+            else ...[
+              Expanded(child: hintText),
+              const SizedBox(width: AppSpacing.md),
+              SizedBox(width: 212, child: primary),
+            ],
+          ],
+        ),
+      ],
+    );
   }
 
   // ── Review ──────────────────────────────────────────────────────────────────
 
   List<Widget> _reviewChildren(bool phone) {
     final s = AppScheme.of(context);
-    final head = <Widget>[
-      // On a phone the shell header's arrow is this Back (it steps Review →
-      // Compose through the BackHandler); a second one under it is noise.
-      if (!phone) ...[
-        Align(
-          alignment: Alignment.centerLeft,
-          child: GhostButton(
-            label: 'Back',
-            icon: Icons.arrow_back_outlined,
-            onPressed: _sending ? null : _previousStep,
-          ),
-        ),
-        const SizedBox(height: AppSpacing.md),
-      ],
-      Text(
-        'Step 4 of 4 · ${_isBtc ? 'Bitcoin' : 'Liquid'}',
-        style: AppTypography.caption.copyWith(color: s.inkSecondary),
-      ),
-      Text(
-        'Review',
-        style: AppTypography.pageTitleOf(context).copyWith(color: s.ink),
-      ),
-      const SizedBox(height: AppSpacing.xs),
-      Text(
-        'Check every address before you sign',
-        style: AppTypography.bodyOf(context).copyWith(color: s.inkSecondary),
-      ),
-      SizedBox(height: phone ? AppSpacing.lg : AppSpacing.xl),
-    ];
-
     if (_previewing) {
       return [
-        ...head,
         const Padding(
           padding: EdgeInsets.all(AppSpacing.xl),
           child: Center(child: CircularProgressIndicator()),
@@ -2555,7 +2445,6 @@ class _SendScreenState extends State<SendScreen> {
     // offers the copy.
     if (_failedBroadcast != null) {
       return [
-        ...head,
         if (_error != null) ...[
           DangerBanner(message: _error!),
           const SizedBox(height: AppSpacing.lg),
@@ -2583,7 +2472,6 @@ class _SendScreenState extends State<SendScreen> {
     if (preview == null) {
       // The preview itself failed: say why and offer to build it again.
       return [
-        ...head,
         if (_error != null) ...[
           DangerBanner(message: _error!),
           const SizedBox(height: AppSpacing.lg),
@@ -2600,12 +2488,23 @@ class _SendScreenState extends State<SendScreen> {
     }
 
     return [
-      ...head,
       // A signing or broadcast error keeps the transaction on screen: the
       // primary below tries again.
       if (_error != null) ...[
         DangerBanner(message: _error!),
         const SizedBox(height: AppSpacing.lg),
+      ],
+      if (!_isBtc) ...[
+        FormCard(
+          title: 'Confidential',
+          child: Text(
+            'Your wallet shows the amounts and assets below. On chain, the spent outpoints, output scripts and LBTC fee are public. Payment and change amounts and assets are hidden.',
+            style: AppTypography.bodyOf(
+              context,
+            ).copyWith(color: s.inkSecondary),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.md),
       ],
       // While the transaction is being signed and sent, a stroke in the
       // wallet's colour runs round the flow: this is the thing being worked
@@ -2627,7 +2526,31 @@ class _SendScreenState extends State<SendScreen> {
         ),
       ),
       const SizedBox(height: AppSpacing.lg),
+      if (!_isBtc && preview.outputs.isNotEmpty) ...[
+        Material(
+          type: MaterialType.transparency,
+          child: ExpansionTile(
+            title: const Text('On-chain outputs'),
+            subtitle: const Text(
+              'Public addresses · amounts and assets hidden',
+            ),
+            children: [
+              for (final (index, output) in preview.outputs.indexed)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                  child: CodeBox(
+                    label: 'Output #$index · Confidential',
+                    value: output.publicAddress ?? 'Script unavailable',
+                  ),
+                ),
+              KvRow(label: 'Public network fee', value: preview.feeDisplay),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+      ],
       _ReviewSummary(
+        rates: _feeRates,
         preview: preview,
         isBtc: _isBtc,
         payjoin: _isBtc && _payjoinOffered
@@ -2855,6 +2778,129 @@ class _SendScreenState extends State<SendScreen> {
     final price = PriceService.instance;
     if (!price.hasPrice) return null;
     return '≈ ${price.symbol}${AmountUnits.fiatText(amount, price.btcPrice)}';
+  }
+}
+
+/// A miniature of the banknotes in the picker.
+class _CoinStack extends StatelessWidget {
+  const _CoinStack();
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: AppLayout.isPhone(context) ? 44 : 52,
+    child: Stack(
+      alignment: Alignment.center,
+      children: [
+        Transform.translate(
+          offset: const Offset(-2, -6),
+          child: Transform.rotate(
+            angle: -0.22,
+            child: const MiniNote(
+              tier: BanknoteTier.small,
+              seed: 1,
+              tight: true,
+            ),
+          ),
+        ),
+        Transform.translate(
+          offset: const Offset(2, 6),
+          child: Transform.rotate(
+            angle: 0.12,
+            child: const MiniNote(tier: BanknoteTier.big, seed: 2, tight: true),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// The whole row is a target, including the space around the logo.
+class _SendChoice extends StatelessWidget {
+  const _SendChoice({
+    this.leading,
+    this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.selected = false,
+  }) : assert((leading == null) != (icon == null));
+
+  final Widget? leading;
+  final IconData? icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScheme.of(context);
+    final phone = AppLayout.isPhone(context);
+    const size = AssetLogo.networkSize;
+    final radius = BorderRadius.circular(AppSpacing.radiusLg);
+    return Semantics(
+      button: true,
+      selected: selected ? true : null,
+      child: Material(
+        color: s.panel,
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: selected ? s.accent : s.edge),
+          borderRadius: radius,
+        ),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: radius,
+          hoverColor: s.hover,
+          child: Padding(
+            padding: EdgeInsets.all(phone ? AppSpacing.lg : AppSpacing.xl),
+            child: Row(
+              children: [
+                leading ??
+                    Container(
+                      width: size,
+                      height: size,
+                      decoration: BoxDecoration(
+                        color: s.wash(s.accent),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(icon, size: 22, color: s.accentGlyph),
+                    ),
+                SizedBox(width: phone ? AppSpacing.md : AppSpacing.cardPadding),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style:
+                            (phone
+                                    ? AppTypography.sectionTitle
+                                    : AppTypography.galleryTitle)
+                                .copyWith(color: s.ink),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(
+                        subtitle,
+                        style:
+                            (phone
+                                    ? AppTypography.body
+                                    : AppTypography.bodyLarge)
+                                .copyWith(color: s.inkSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Icon(
+                  selected ? Icons.check_circle_outline : Icons.chevron_right,
+                  color: selected ? s.accentGlyph : s.inkSecondary,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -3141,8 +3187,8 @@ class _TxDiagram extends StatelessWidget {
             for (final i in preview.inputs)
               TxFlowEntry(
                 role: TxFlowRole.input,
-                title: i.address,
-                amount: _fmt(i.amountSats),
+                title: liquid ? i.outpoint ?? i.address : i.address,
+                amount: _fmtIo(i),
               ),
             if (payjoin)
               const TxFlowEntry(
@@ -3177,10 +3223,12 @@ class _TxDiagram extends StatelessWidget {
 /// the confirmation target, and the total set apart under a hairline.
 class _ReviewSummary extends StatelessWidget {
   const _ReviewSummary({
+    required this.rates,
     required this.preview,
     required this.isBtc,
     this.payjoin,
   });
+  final FeeRates rates;
   final TxPreview preview;
   final bool isBtc;
 
@@ -3190,8 +3238,8 @@ class _ReviewSummary extends StatelessWidget {
   /// The same thresholds as the fee presets: a target, not a promise.
   String get _eta {
     if (!isBtc) return '~1 min';
-    if (preview.feeRate >= 8) return '~10 min';
-    if (preview.feeRate >= 3) return '~30 min';
+    if (preview.feeRate >= rates.fast) return '~10 min';
+    if (preview.feeRate >= rates.normal) return '~30 min';
     return '~60 min or more';
   }
 

@@ -5911,16 +5911,19 @@ dependencies = [
 [[package]]
 name = "templarlib"
 version = "0.6.0"
-source = "git+https://github.com/0xB4LdW1n/templarlib?rev=8a89865682c963d6f08a7c02227f4061cb312e98#8a89865682c963d6f08a7c02227f4061cb312e98"
 dependencies = [
  "bdk_wallet",
+ "bhttp",
+ "bitcoin-ohttp",
  "dirs-next",
  "fs2",
  "hex",
  "lwk_wollet",
+ "payjoin",
  "reqwest",
  "serde",
  "serde_json",
+ "tempfile",
  "templar-core",
  "zeroize",
 ]

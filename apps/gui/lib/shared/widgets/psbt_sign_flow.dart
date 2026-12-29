@@ -47,6 +47,7 @@ Future<String?> showPsbtSignFlow(
   String? summary,
   WalletBridge? bridge,
   PsbtFlowBuilder? flowOf,
+  bool highlightSignStep = false,
 }) {
   // Dialog on desktop, bottom sheet on a phone. Neither can be dismissed by
   // tapping outside: backing out of a signing flow is an explicit Cancel.
@@ -60,6 +61,7 @@ Future<String?> showPsbtSignFlow(
       summary: summary,
       bridge: bridge,
       flowOf: flowOf,
+      highlightSignStep: highlightSignStep,
     ),
   );
 }
@@ -77,6 +79,7 @@ class _PsbtSignFlowDialog extends StatefulWidget {
     this.summary,
     this.bridge,
     this.flowOf,
+    required this.highlightSignStep,
   });
 
   final String walletId;
@@ -89,6 +92,9 @@ class _PsbtSignFlowDialog extends StatefulWidget {
 
   /// Draws the transaction above its details; null draws nothing.
   final PsbtFlowBuilder? flowOf;
+
+  /// Send shows the moving edge from the moment it asks for a signature.
+  final bool highlightSignStep;
 
   @override
   State<_PsbtSignFlowDialog> createState() => _PsbtSignFlowDialogState();
@@ -410,7 +416,12 @@ class _PsbtSignFlowDialogState extends State<_PsbtSignFlowDialog> {
         // being signed or broadcast, and closes into a full green outline
         // once the signature has landed — the same moment the seal stamps
         // (the dialog's default colours).
-        edge: _busy
+        edge:
+            _busy ||
+                (widget.highlightSignStep &&
+                    !_isSigned &&
+                    _error == null &&
+                    !hidesSpend)
             ? LiveEdgeMode.working
             : (sealed ? LiveEdgeMode.done : LiveEdgeMode.off),
         title: Text(widget.title),

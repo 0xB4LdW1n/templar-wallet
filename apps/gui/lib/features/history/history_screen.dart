@@ -2105,6 +2105,14 @@ class _TxDetail extends StatelessWidget {
               divider: true,
             ),
           const SizedBox(height: AppSpacing.lg),
+          for (final output in tx.walletOutputs) ...[
+            CodeBox(
+              value: output.address,
+              label:
+                  "${output.isChange ? 'Change' : 'Received'} · #${output.outpoint?.split(':').last} · ${maskAmount(context, output.amountDisplay ?? '')}",
+            ),
+            const SizedBox(height: AppSpacing.md),
+          ],
           CodeBox(value: tx.txid, label: 'Transaction ID'),
           // The fee bump folded into this transaction: what was done, with
           // which other transaction, and what it cost — the second txid

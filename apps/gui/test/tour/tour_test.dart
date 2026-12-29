@@ -44,6 +44,7 @@ import 'package:templar_wallet/main.dart';
 import 'package:templar_wallet/services/fee_bump_store.dart';
 import 'package:templar_wallet/services/issued_asset_store.dart';
 import 'package:templar_wallet/services/price_service.dart';
+import 'package:templar_wallet/services/utxo_label_store.dart';
 import 'package:templar_wallet/shared/widgets/app_password_gate.dart';
 import 'package:templar_wallet/shared/widgets/live_edge.dart';
 import 'package:templar_wallet/shared/widgets/value_chart.dart';
@@ -311,6 +312,7 @@ void main() {
     final appState = AppState();
     await tester.runAsync(() async {
       await appState.loadPrefs();
+      await UtxoLabelStore.instance.getAllLabels();
       try {
         appState.setLiquidNetworkInfo(await walletBridge.getLiquidNetwork());
       } catch (_) {}
@@ -664,24 +666,18 @@ void main() {
       await _shot(tester, 'send-2-compose-filled');
       await _reveal(tester, 'Continue');
       await _tapText(tester, 'Continue', ms: 800);
-      // The coin picker opens inline in the Coins card.
-      if (await _reveal(tester, 'Choose coins') &&
-          await _tapText(tester, 'Choose coins', ms: 1600)) {
-        await _reveal(tester, 'Back to automatic');
-        await _shot(tester, 'send-2a-coins');
-        // The same coins as notes, in the trays of their addresses.
-        if (await _tapText(tester, 'Notes', ms: 800)) {
-          await _shot(tester, 'send-2a-coins-notes');
-          await _tapText(tester, 'List', ms: 600);
+      await _shot(tester, 'send-2a-coins');
+      if (await _tapText(tester, 'Choose coins', ms: 1600)) {
+        await _shot(tester, 'send-2a-coins-notes');
+        if (await _tapText(tester, 'List', ms: 800)) {
+          await _shot(tester, 'send-2a-coins-list');
         }
         await _tapText(tester, 'Back to automatic', ms: 800);
       }
-      // A custom rate reveals its field inline in the Fee card.
-      if (await _reveal(tester, 'Custom') &&
-          await _tapText(tester, 'Custom', ms: 800)) {
-        await _shot(tester, 'send-2b-fee-custom');
-        await _tapText(tester, 'Normal', ms: 600);
-      }
+      await _tapText(tester, 'Continue', ms: 800);
+      await _shot(tester, 'send-2b-fees');
+      await _tapText(tester, 'Fast', ms: 600);
+      await _tapText(tester, 'Normal', ms: 600);
       await _reveal(tester, 'Review');
       await _tapText(tester, 'Review', ms: 2500);
       await _shot(tester, 'send-3-review');

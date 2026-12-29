@@ -134,6 +134,31 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       _selectedAsset == 'BTC' &&
       !AppLayout.isMobilePlatform;
 
+  late final AppState _app;
+  late int _lastSync;
+
+  // Refresh the list without changing a QR already shared with a payer.
+  Future<void> _refreshPrevious() async {
+    final version = _app.syncVersion;
+    if (version == _lastSync) return;
+    _lastSync = version;
+    final id = _app.activeWalletId;
+    if (id == null || _selectedAsset != 'LBTC') return;
+    final seq = _loadSeq;
+    try {
+      final rows = await _bridge.listPreviousAddresses(id, 'LBTC');
+      if (!mounted ||
+          seq != _loadSeq ||
+          _lastSync != version ||
+          id != _app.activeWalletId) {
+        return;
+      }
+      setState(() => _previous = rows);
+    } catch (_) {
+      // Keep the last successful list through a temporary sync failure.
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -142,6 +167,9 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     // would greet the user with "Bitcoin wallet not open" instead of the
     // address they came for.
     final st = context.read<AppState>();
+    _app = st;
+    _lastSync = st.syncVersion;
+    st.addListener(_refreshPrevious);
     if (!st.activeWalletBitcoin && st.activeWalletLiquid) {
       _selectedAsset = 'LBTC';
     } else if (widget.initialAsset == 'LBTC' && st.activeWalletLiquid) {
@@ -164,6 +192,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
 
   @override
   void dispose() {
+    _app.removeListener(_refreshPrevious);
     PriceService.instance.removeListener(_onPriceChanged);
     _amountCtrl.dispose();
     _labelCtrl.dispose();

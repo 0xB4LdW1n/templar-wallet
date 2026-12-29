@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "vendor/templar-core",
+    "vendor/templarlib",
     "apps/tui",
     "crates/wallet-ffi",
 ]
@@ -32,6 +33,7 @@ opt-level = 3
 [profile.dev.package.poly1305]
 opt-level = 3
 
-# Same Testnet4 revision with the embedded Tor bridge for wallet-ffi.
+# Keep the embedded Tor core and the matching Liquid send handlers together.
 [patch."https://github.com/0xB4LdW1n/templarlib"]
 templar-core = { path = "vendor/templar-core" }
+templarlib = { path = "vendor/templarlib" }

@@ -85,6 +85,8 @@ impl LiquidBalance {
 /// A Liquid transaction with multi-asset balance deltas.
 #[derive(Debug, Clone)]
 pub struct LiquidTx {
+    pub self_transfer: bool,
+    pub owned_outputs: Vec<lwk_wollet::WalletTxOut>,
     pub txid: String,
     /// Balance delta per asset (positive = received, negative = sent).
     pub balance: HashMap<String, i64>,
@@ -805,6 +807,12 @@ impl LiquidWalletManager {
                     .map(|(asset, amount)| (asset.to_string(), *amount))
                     .collect();
                 LiquidTx {
+                    self_transfer: !tx.inputs.is_empty()
+                        && tx.inputs.iter().all(Option::is_some)
+                        && tx.tx.output.iter().enumerate().all(|(i, o)| {
+                            o.is_fee() || tx.outputs.get(i).is_some_and(Option::is_some)
+                        }),
+                    owned_outputs: tx.outputs.into_iter().flatten().collect(),
                     txid: tx.txid.to_string(),
                     balance,
                     fee: tx.fee,
@@ -854,6 +862,17 @@ impl LiquidWalletManager {
         drain_lbtc_to: Option<&str>,
         frozen: &BTreeSet<String>,
     ) -> Result<lwk_wollet::elements::pset::PartiallySignedTransaction, TemplarError> {
+        self.create_tx_selected(recipients, drain_lbtc_to, frozen, None)
+    }
+
+    /// Manual selection is exact, including the policy coins paying the fee.
+    pub fn create_tx_selected(
+        &self,
+        recipients: &[(String, u64, String)],
+        drain_lbtc_to: Option<&str>,
+        frozen: &BTreeSet<String>,
+        selected: Option<&[String]>,
+    ) -> Result<Pset, TemplarError> {
         if recipients.is_empty() && drain_lbtc_to.is_none() {
             return Err(LiquidError::PsetBuildFailed("No recipients".into()).into());
         }
@@ -886,7 +905,21 @@ impl LiquidWalletManager {
             }
             .map_err(|e| LiquidError::PsetBuildFailed(format!("Invalid drain address: {e}")))?;
         }
-        if only_lbtc {
+        if let Some(selected) = selected {
+            let coins = selected
+                .iter()
+                .map(|op| {
+                    op.parse()
+                        .map_err(|_| LiquidError::PsetBuildFailed("Invalid Liquid outpoint".into()))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            if coins.is_empty() || coins.iter().collect::<BTreeSet<_>>().len() != coins.len() {
+                return Err(
+                    LiquidError::PsetBuildFailed("Select distinct Liquid coins".into()).into(),
+                );
+            }
+            builder = builder.set_wallet_utxos(coins);
+        } else if only_lbtc {
             if let Some(coins) = self.lbtc_coins_excluding(frozen)? {
                 builder = builder.set_wallet_utxos(coins);
             }
@@ -894,7 +927,19 @@ impl LiquidWalletManager {
         let pset = builder
             .finish()
             .map_err(|e| self.pset_build_error("Build PSET", e, frozen))?;
-        refuse_frozen_inputs(&pset, frozen, only_lbtc)?;
+        refuse_frozen_inputs(&pset, frozen, only_lbtc || selected.is_some())?;
+        if let Some(selected) = selected {
+            let actual: BTreeSet<_> = pset
+                .inputs()
+                .iter()
+                .map(|i| format!("{}:{}", i.previous_txid, i.previous_output_index))
+                .collect();
+            if actual.len() != selected.len() || !selected.iter().all(|op| actual.contains(op)) {
+                return Err(
+                    LiquidError::PsetBuildFailed("Selection contains unused coins".into()).into(),
+                );
+            }
+        }
         Ok(pset)
     }
 

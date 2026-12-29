@@ -1,3 +1,5 @@
+import '../../send/models/tx_preview.dart';
+
 enum TxDirection { incoming, outgoing, self }
 
 enum TxChain { bitcoin, liquid }
@@ -92,6 +94,7 @@ class Transaction {
     this.feeBumpUnavailableReason,
     this.bump,
     this.legs = const [],
+    this.walletOutputs = const [],
     this.feeLegFolded = false,
     this.note,
     this.counterparty,
@@ -121,6 +124,7 @@ class Transaction {
 
   /// Liquid: the other assets this transaction moved, when it moved several.
   final List<TxLeg> legs;
+  final List<TxIo> walletOutputs;
 
   /// Liquid: this wallet paid the network fee and that was all the L-BTC the
   /// transaction took from it — a token sent, an asset issued. The L-BTC row
@@ -200,6 +204,7 @@ class Transaction {
     feeBumpUnavailableReason: feeBumpUnavailableReason,
     bump: bump ?? this.bump,
     legs: legs,
+    walletOutputs: walletOutputs,
     feeLegFolded: feeLegFolded,
     note: note ?? this.note,
     counterparty: counterparty,

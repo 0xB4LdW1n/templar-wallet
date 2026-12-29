@@ -1573,6 +1573,10 @@ class FfiWalletBridge implements WalletBridge {
         : TxChain.bitcoin;
     final ts = j['timestamp'] as int? ?? 0;
     return Transaction(
+      walletOutputs: [
+        for (final o in j['wallet_outputs'] as List? ?? const [])
+          TxIo.fromJson(o as Map<String, dynamic>),
+      ],
       txid: j['txid'] as String,
       direction: dir,
       chain: chain,

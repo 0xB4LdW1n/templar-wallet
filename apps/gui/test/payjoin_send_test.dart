@@ -98,6 +98,8 @@ Future<void> _typeLink(WidgetTester t, String link) async {
 Future<void> _review(WidgetTester t) async {
   await t.tap(find.widgetWithText(PrimaryButton, 'Continue'));
   await _wait(t, 400);
+  await t.tap(find.widgetWithText(PrimaryButton, 'Continue'));
+  await _wait(t, 400);
   await t.tap(find.widgetWithText(PrimaryButton, 'Review'));
   await _wait(t, 800);
 }

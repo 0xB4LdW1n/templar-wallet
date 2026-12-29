@@ -2814,6 +2814,8 @@ class ConsolidatingCoinRow extends StatelessWidget {
   }
 }
 
+const utxoViewModePref = 'pref_utxo_view_mode';
+
 /// Embeddable coin-control picker: notes/list toggle + selection stats.
 /// The send wizard uses this for manual input selection; state (which coins
 /// are selected) lives in the parent via [Utxo.isSelected] + [onToggle].
@@ -2823,6 +2825,8 @@ class UtxoPicker extends StatefulWidget {
     required this.utxos,
     required this.onToggle,
     this.maxHeight = 420,
+    this.initialNotes = false,
+    this.onViewChanged,
     this.allowPending = false,
   });
 
@@ -2834,6 +2838,8 @@ class UtxoPicker extends StatefulWidget {
   final void Function(int index) onToggle;
 
   final double maxHeight;
+  final bool initialNotes;
+  final ValueChanged<bool>? onViewChanged;
 
   /// See [CoinRow.allowPending]. With it on, a pending coin is drawn as a
   /// banknote wearing a Pending tag rather than the provisional note.
@@ -2844,7 +2850,7 @@ class UtxoPicker extends StatefulWidget {
 }
 
 class _UtxoPickerState extends State<UtxoPicker> {
-  bool _notesView = false;
+  late bool _notesView = widget.initialNotes;
 
   /// Indices of [UtxoPicker.utxos] ordered biggest-first, so both views read
   /// as a value hierarchy (whale notes first). Selection callbacks still use
@@ -2871,7 +2877,10 @@ class _UtxoPickerState extends State<UtxoPicker> {
     // list sizes to its content instead of nesting a second scroll region.
     final toggle = SegmentedSwitch<bool>(
       selected: _notesView,
-      onChanged: (v) => setState(() => _notesView = v),
+      onChanged: (v) {
+        setState(() => _notesView = v);
+        widget.onViewChanged?.call(v);
+      },
       options: const [
         SegOption(value: false, label: 'List', tooltip: 'Coins as rows'),
         SegOption(value: true, label: 'Notes', tooltip: 'Coins as banknotes'),
@@ -2992,7 +3001,7 @@ class _UtxoPickerState extends State<UtxoPicker> {
     );
 
     final Widget body;
-    if (phone) {
+    if (phone || widget.maxHeight.isInfinite) {
       body = picker;
     } else {
       body = ConstrainedBox(

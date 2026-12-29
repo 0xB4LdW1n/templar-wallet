@@ -81,6 +81,7 @@ Transaction _fold(List<Transaction> rows) {
 
   return Transaction(
     txid: lead.txid,
+    walletOutputs: rows.expand((row) => row.walletOutputs).toList(),
     direction: lead.direction,
     chain: lead.chain,
     amount: lead.amount,

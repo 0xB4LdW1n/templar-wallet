@@ -31,6 +31,7 @@ class TxOutputSpec {
 class TxIo {
   const TxIo({
     this.outpoint,
+    this.publicAddress,
     required this.address,
     required this.amountSats,
     required this.isChange,
@@ -41,6 +42,7 @@ class TxIo {
 
   /// "txid:vout" for inputs; null for outputs.
   final String? outpoint;
+  final String? publicAddress;
   final String address;
   final int amountSats;
 
@@ -58,6 +60,7 @@ class TxIo {
 
   factory TxIo.fromJson(Map<String, dynamic> json) => TxIo(
     outpoint: json['outpoint'] as String?,
+    publicAddress: json['public_address'] as String?,
     address: (json['address'] as String?) ?? '',
     amountSats: (json['amount_sats'] as num?)?.toInt() ?? 0,
     isChange: (json['is_change'] as bool?) ?? false,
@@ -95,8 +98,7 @@ class TxPreview {
   /// Estimated virtual size of the signed transaction in vbytes.
   final int vsizeEst;
 
-  /// Concrete coins the transaction will spend (empty on Liquid — inputs
-  /// stay auto-selected and blinded).
+  /// Concrete coins the transaction will spend on either network.
   final List<TxIo> inputs;
 
   /// All outputs including change (flagged via [TxIo.isChange]).

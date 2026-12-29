@@ -56,9 +56,27 @@ class _ReceiveAddressesScreenState extends State<ReceiveAddressesScreen> {
   /// switched away from is dropped.
   int _loadSeq = 0;
 
+  late final AppState _app;
+  late int _lastSync;
+
+  void _onSync() {
+    if (_app.syncVersion == _lastSync) return;
+    _lastSync = _app.syncVersion;
+    if (_asset == 'LBTC') _load();
+  }
+
+  @override
+  void dispose() {
+    _app.removeListener(_onSync);
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
+    _app = context.read<AppState>();
+    _lastSync = _app.syncVersion;
+    _app.addListener(_onSync);
     AddressLabelStore.instance.load();
     _load();
   }

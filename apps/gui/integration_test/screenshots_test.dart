@@ -207,6 +207,9 @@ void main() {
       await _shot(tester, 'send', 'send-2-compose-filled');
       await _reveal(tester, 'Continue');
       await _tapText(tester, 'Continue', ms: 800);
+      await _shot(tester, 'send', 'send-2a-coins');
+      await _tapText(tester, 'Continue', ms: 800);
+      await _shot(tester, 'send', 'send-2b-fees');
       await _reveal(tester, 'Review');
       await _tapText(tester, 'Review', ms: 2500);
       await _shot(tester, 'send', 'send-3-review');

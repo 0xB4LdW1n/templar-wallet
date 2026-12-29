@@ -29,6 +29,9 @@ class AssetLogo extends StatelessWidget {
     this.isReissuanceToken = false,
   });
 
+  /// Shared by the Send and Cosign network pickers.
+  static const double networkSize = 40;
+
   final String ticker;
   final double size;
 
