@@ -284,7 +284,8 @@ class SelectableOptionCard extends StatefulWidget {
     this.onTap,
     this.badge,
     this.icon,
-  });
+    this.leading,
+  }) : assert(icon == null || leading == null);
 
   final String title;
   final String description;
@@ -296,6 +297,7 @@ class SelectableOptionCard extends StatefulWidget {
   /// A short fact beside the title ("Coming soon"), drawn as a quiet tag.
   final String? badge;
   final IconData? icon;
+  final Widget? leading;
 
   @override
   State<SelectableOptionCard> createState() => _SelectableOptionCardState();
@@ -346,7 +348,10 @@ class _SelectableOptionCardState extends State<SelectableOptionCard> {
           : null,
       child: Row(
         children: [
-          if (icon != null) ...[
+          if (widget.leading case final leading?) ...[
+            leading,
+            const SizedBox(width: AppSpacing.md),
+          ] else if (icon != null) ...[
             Icon(
               icon,
               size: AppSpacing.icon,

@@ -1,8 +1,8 @@
 // A sped-up payment in Activity is one row and one detail window, whatever
 // the chain holds for it. What is offered follows what is possible: a
 // payment that came in can only be sped up by a child, and is never
-// cancellable; once its fee was raised the "Speed up" slot is the filled
-// yellow "Sped up", and the detail spells the bump out.
+// cancellable; once its fee was raised the "Speed up" slot is the checked
+// "Sped up", and the detail spells the bump out.
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -144,7 +144,7 @@ void main() {
     // The row says what was done to it and what it cost.
     expect(find.textContaining('CPFP · fee 1,787 sats'), findsOneWidget);
 
-    // The "Speed up" slot is the filled yellow "Sped up" with its tick; no
+    // The "Speed up" slot is the secondary "Sped up" with its tick; no
     // second "Speed up", no Cancel.
     expect(find.byType(SpedUpButton), findsOneWidget);
     expect(find.byType(SpeedUpButton), findsNothing);
@@ -160,7 +160,7 @@ void main() {
         .map((c) => c.decoration)
         .whereType<BoxDecoration>()
         .first;
-    expect(fill.color, s.boost);
+    expect(fill.color, s.panelInset);
     expect(
       find.descendant(
         of: find.byType(SpedUpButton),

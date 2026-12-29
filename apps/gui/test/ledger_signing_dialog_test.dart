@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:templar_wallet/features/hardware/ledger_signing_dialog.dart';
+import 'package:templar_wallet/shared/widgets/live_edge.dart';
 
 const _address = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjz05';
 
@@ -61,6 +62,10 @@ void main() {
     await t.pump();
     expect(signCalls, 1);
     expect(find.text('Confirm on your Ledger'), findsOneWidget);
+    expect(
+      t.widget<LiveEdge>(find.byType(LiveEdge)).mode,
+      LiveEdgeMode.working,
+    );
     expect(find.text(_address), findsNothing);
   });
 
@@ -84,6 +89,7 @@ void main() {
     expect(signCalls, 0);
     expect(find.text('Signing failed'), findsOneWidget);
     expect(find.textContaining('Nothing was signed'), findsOneWidget);
+    expect(t.widget<LiveEdge>(find.byType(LiveEdge)).mode, LiveEdgeMode.off);
     expect(find.text('Retry'), findsOneWidget);
   });
 }

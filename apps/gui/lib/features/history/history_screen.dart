@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:templar_wallet/services/wallet_links.dart';
 import '../../app/app_state.dart';
 import '../../app/routes.dart';
+import '../../app/shell.dart' show syncActiveWallet;
 import '../../bridge/bridge_provider.dart';
 import '../../bridge/wallet_bridge.dart';
 import '../../services/peg_tx_label_store.dart';
@@ -83,6 +84,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
     loans: widget.loans,
   );
   List<Transaction> _txs = [];
+  Timer? _receiptTimer;
+  int _readVersion = 0;
   ActivityExtras _extras = const ActivityExtras();
   bool _loading = true;
   String? _error;
@@ -211,6 +214,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   @override
   void dispose() {
+    _receiptTimer?.cancel();
     _appState?.removeListener(_onAppStateChanged);
     PayjoinReceiver.instance.removeListener(_onReceives);
     _landings.dispose();
@@ -253,12 +257,51 @@ class _HistoryScreenState extends State<HistoryScreen> {
     _load(fromSync: true);
   }
 
+  // listActivity reads the local wallet. While Activity is visible, check
+  // pending receipts through the configured sync backend, never an explorer.
+  void _watchReceipts(String walletId, {required bool onOpen}) {
+    _receiptTimer?.cancel();
+    if (!_txs.any(
+      (tx) => tx.direction == TxDirection.incoming && !tx.isConfirmed,
+    )) {
+      return;
+    }
+    void refresh() {
+      final app = _appState;
+      if (!mounted ||
+          app == null ||
+          app.activeWalletId != walletId ||
+          app.syncState == SyncState.syncing ||
+          _feeBumpBusyTxid != null ||
+          !(ModalRoute.of(context)?.isCurrent ?? true) ||
+          !TickerMode.valuesOf(context).enabled ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.hidden) {
+        return;
+      }
+      unawaited(syncActiveWallet(app, _bridge));
+    }
+
+    // Debounce brief visits. A sync completion resets the interval or
+    // cancels the timer once the last receipt has confirmed.
+    void check() {
+      _receiptTimer = Timer(const Duration(minutes: 1), check);
+      refresh();
+    }
+
+    _receiptTimer = Timer(
+      onOpen ? const Duration(seconds: 2) : const Duration(minutes: 1),
+      check,
+    );
+  }
+
   /// Reads the timeline again. [fromSync]: a finished sync asked for it —
   /// the only load whose confirmations count as seen (opening the page,
   /// a retry or a fee bump play nothing).
   Future<void> _load({bool fromSync = false}) async {
     final appState = context.read<AppState>();
     final walletId = appState.activeWalletId ?? 'wallet-1';
+    final read = ++_readVersion;
     final extras = _loadExtras(appState, walletId);
     final payjoins = _loadPayjoins(walletId);
     // The receive sessions live in the app (they are driven while it runs):
@@ -271,7 +314,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
       // One row per Liquid transaction, not one per asset it moved.
       txs = foldLiquidLegs(await _bridge.listActivity(walletId));
     } catch (e) {
-      if (mounted && appState.cachedTransactions == null) {
+      if (mounted &&
+          read == _readVersion &&
+          appState.cachedTransactions == null) {
         setState(() {
           _loading = false;
           _error = e.toString();
@@ -286,16 +331,21 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final withConsolidations = await _withPendingConsolidations(walletId, txs);
     final bumped = await _withFeeBumps(walletId, withConsolidations);
     final merged = await _withPegLabels(walletId, bumped);
-    if (mounted) {
-      appState.cachedTransactions = merged;
-      if (fromSync && !_reduced) _landings.land(_landed(merged));
-      setState(() {
-        _txs = merged;
-        _loading = false;
-        _error = null;
-      });
-      _scheduleOpen();
+    // A slow cache read must never overwrite a newer sync or another wallet.
+    if (!mounted ||
+        read != _readVersion ||
+        (appState.activeWalletId ?? 'wallet-1') != walletId) {
+      return;
     }
+    appState.cachedTransactions = merged;
+    if (fromSync && !_reduced) _landings.land(_landed(merged));
+    setState(() {
+      _txs = merged;
+      _loading = false;
+      _error = null;
+    });
+    _scheduleOpen();
+    _watchReceipts(walletId, onOpen: read == 1 && !fromSync);
     await extras;
     await payjoins;
     if (mounted) _scheduleOpen();
@@ -1544,13 +1594,13 @@ class _TxRowState extends State<_TxRow> {
         ),
       ];
     }
-    final subtitle = Text.rich(
+    Widget subtitle(bool shortId) => Text.rich(
       TextSpan(
         children: [
           TextSpan(
-            // Four each side on a phone: the column beside the amount holds
+            // Four each side in narrow rows: the column beside the amount holds
             // ~140 dp, and the state after the txid must not be cut.
-            text: phone && tx.txid.length > 9
+            text: shortId && tx.txid.length > 9
                 ? '${tx.txid.substring(0, 4)}…'
                       '${tx.txid.substring(tx.txid.length - 4)}'
                 : tx.shortTxidCompact,
@@ -1651,7 +1701,7 @@ class _TxRowState extends State<_TxRow> {
       ),
     );
 
-    final text = Column(
+    Widget text(bool shortId) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1661,19 +1711,7 @@ class _TxRowState extends State<_TxRow> {
           overflow: TextOverflow.ellipsis,
           style: AppTypography.bodyOf(context).copyWith(color: s.ink),
         ),
-        subtitle,
-        if (widget.showPendingActions && !phone) ...[
-          const SizedBox(height: AppSpacing.sm),
-          _PendingActions(
-            tx: tx,
-            onSpeedUp: widget.busy ? null : widget.onSpeedUp,
-            onCancel: widget.busy ? null : widget.onCancel,
-            onDetails: widget.onTap,
-            unavailableReason: widget.unavailableReason,
-            busy: widget.busy,
-          ),
-          const SizedBox(height: AppSpacing.xs),
-        ],
+        subtitle(shortId),
       ],
     );
 
@@ -1691,56 +1729,53 @@ class _TxRowState extends State<_TxRow> {
       foregroundDecoration: _focus
           ? BoxDecoration(border: Border.all(color: s.focus, width: 2))
           : null,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: widget.showPendingActions && !phone
-                ? CrossAxisAlignment.start
-                : CrossAxisAlignment.center,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 620;
+          final actions = widget.showPendingActions
+              ? _PendingActions(
+                  tx: tx,
+                  compact: compact && !phone,
+                  onSpeedUp: widget.busy ? null : widget.onSpeedUp,
+                  onCancel: widget.busy ? null : widget.onCancel,
+                  onDetails: widget.onTap,
+                  unavailableReason: widget.unavailableReason,
+                  busy: widget.busy,
+                )
+              : null;
+          final row = Row(
             children: [
-              Padding(
-                padding: EdgeInsets.only(
-                  top: widget.showPendingActions && !phone ? AppSpacing.xs : 0,
-                ),
-                child: _TxGlyph(tx: tx),
-              ),
+              _TxGlyph(tx: tx),
               const SizedBox(width: kListGap),
-              Expanded(child: text),
+              Expanded(child: text(phone || (compact && actions != null))),
+              if (actions != null && !phone) ...[
+                const SizedBox(width: AppSpacing.sm),
+                actions,
+              ],
               const SizedBox(width: AppSpacing.md),
               amount,
               const SizedBox(width: AppSpacing.xs),
-              Padding(
-                padding: EdgeInsets.only(
-                  top: widget.showPendingActions && !phone ? AppSpacing.sm : 0,
-                ),
-                child: Icon(
-                  Icons.chevron_right_outlined,
-                  size: AppSpacing.icon,
-                  color: s.inkFaint,
-                ),
+              Icon(
+                Icons.chevron_right_outlined,
+                size: AppSpacing.icon,
+                color: s.inkFaint,
               ),
             ],
-          ),
-          // On a phone the actions take the row's width under it, from the
-          // text's edge: two equal 44 dp slabs instead of a cramped pair
-          // beside the amount column.
-          if (widget.showPendingActions && phone)
-            Padding(
-              padding: const EdgeInsets.only(
-                left: kListTile + kListGap,
-                top: AppSpacing.sm,
+          );
+          if (!phone || actions == null) return row;
+          return Column(
+            children: [
+              row,
+              Padding(
+                padding: const EdgeInsets.only(
+                  left: kListTile + kListGap,
+                  top: AppSpacing.sm,
+                ),
+                child: actions,
               ),
-              child: _PendingActions(
-                tx: tx,
-                onSpeedUp: widget.busy ? null : widget.onSpeedUp,
-                onCancel: widget.busy ? null : widget.onCancel,
-                onDetails: widget.onTap,
-                unavailableReason: widget.unavailableReason,
-                busy: widget.busy,
-              ),
-            ),
-        ],
+            ],
+          );
+        },
       ),
     );
 
@@ -1784,17 +1819,18 @@ class _TxRowState extends State<_TxRow> {
   }
 }
 
-/// The fee actions under a pending row's text.
+/// The fee actions beside a pending payment, or below it on a phone.
 ///
 /// What is offered follows what is possible. A payment that came in can
 /// only be sped up by a child (CPFP) and can never be cancelled — it is not
 /// ours to replace — so it shows "Speed up" alone. One of ours shows
 /// "Cancel" beside it. Once the fee was raised the "Speed up" slot is the
-/// filled yellow "Sped up", which opens the detail where the bump is
+/// checked "Sped up", which opens the detail where the bump is
 /// spelled out.
 class _PendingActions extends StatelessWidget {
   const _PendingActions({
     required this.tx,
+    required this.compact,
     required this.onSpeedUp,
     required this.onCancel,
     required this.onDetails,
@@ -1803,6 +1839,7 @@ class _PendingActions extends StatelessWidget {
   });
 
   final Transaction tx;
+  final bool compact;
   final VoidCallback? onSpeedUp;
   final VoidCallback? onCancel;
 
@@ -1835,6 +1872,39 @@ class _PendingActions extends StatelessWidget {
     final spedUp = bump != null && !bump.isCancel;
     final ours = tx.direction != TxDirection.incoming;
 
+    if (compact) {
+      final s = AppScheme.of(context);
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: spedUp
+                ? 'Sped up · Show details'
+                : 'Speed up · $_speedUpTip',
+            onPressed: spedUp ? onDetails : onSpeedUp,
+            icon: spedUp
+                ? Icon(Icons.check, color: s.accentGlyph, size: 18)
+                : busy
+                ? const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : DoubleBolt(
+                    size: 18,
+                    color: onSpeedUp == null ? s.inkFaint : s.boostGlyph,
+                  ),
+          ),
+          if (ours)
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: 'Cancel transaction',
+              onPressed: onCancel,
+              icon: const Icon(Icons.close, size: 18),
+            ),
+        ],
+      );
+    }
     final Widget speed = spedUp
         ? Tooltip(
             message: 'Fee raised with ${bump.label} — show details',

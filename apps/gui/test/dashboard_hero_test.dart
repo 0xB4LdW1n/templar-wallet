@@ -25,6 +25,7 @@ import 'package:templar_wallet/services/fee_bump_store.dart';
 import 'package:templar_wallet/services/price_service.dart';
 import 'package:templar_wallet/shared/widgets/value_chart.dart';
 import 'package:templar_wallet/theme/app_layout.dart';
+import 'package:templar_wallet/theme/app_spacing.dart' show AppSpacing;
 
 const _wallet = 'w1';
 final _btcKey = BalanceVisitStore.key('bitcoin', 'bitcoin-testnet4');
@@ -90,8 +91,12 @@ class _Bridge extends MockWalletBridge {
       Future.error(StateError('no wallet info in this test'));
 }
 
-Future<AppState> _open(WidgetTester t, _Bridge bridge) async {
-  t.view.physicalSize = const Size(1400, 2000);
+Future<AppState> _open(
+  WidgetTester t,
+  _Bridge bridge, {
+  Size size = const Size(1400, 2000),
+}) async {
+  t.view.physicalSize = size;
   t.view.devicePixelRatio = 1.0;
   addTearDown(t.view.reset);
   final state = AppState();
@@ -334,6 +339,57 @@ void main() {
       lbtcSats: 1000000,
       hasBitcoin: true,
       hasLiquid: true,
+    );
+
+    testWidgets(
+      'resizing keeps the balance, actions and both chart filters visible',
+      (t) async {
+        PriceService.instance.debugSetPrice(68210, currency: 'EUR');
+        _lastVisit({_btcKey: 2500000, _lbtcKey: 1000000});
+        // DashboardScreen occupies the space to the right of the sidebar.
+        const narrow = Size(800 - AppSpacing.sidebarWidth, 600);
+        await _open(t, _Bridge(_data(), history: history()), size: narrow);
+        expect(t.takeException(), isNull);
+        final send = find.text('Send').first;
+        final receive = find.text('Receive').first;
+        final chain = find.text('Bitcoin').first;
+        final range = find.text('30D');
+        final balance = find.text('Total balance');
+        expect(
+          t.getTopLeft(send).dy,
+          greaterThan(t.getBottomLeft(_rich('Since you last opened')).dy),
+        );
+        expect(t.getTopLeft(range).dy, greaterThan(t.getBottomLeft(chain).dy));
+        expect(t.getCenter(send).dy, t.getCenter(receive).dy);
+        final chart = t.state(find.byType(ValueChart));
+        for (final width in [740.0, 630.0, 754.0, 760.0, 1016.0, 536.0]) {
+          t.view.physicalSize = Size(width, 600);
+          await t.pumpAndSettle();
+          expect(t.takeException(), isNull, reason: 'dashboard width $width');
+          expect(t.state(find.byType(ValueChart)), same(chart));
+          for (final control in [
+            send,
+            receive,
+            chain,
+            range,
+            find.text('1Y'),
+          ]) {
+            expect(control.hitTestable(), findsOneWidget);
+          }
+          if (width >= 760) {
+            expect(
+              t.getTopLeft(send).dx,
+              greaterThan(t.getTopRight(balance).dx),
+            );
+          }
+        }
+        await t.tap(chain);
+        await t.pumpAndSettle();
+        expect(find.text('Bitcoin balance'), findsOneWidget);
+        await t.tap(find.text('7D'));
+        await t.pumpAndSettle();
+        expect(t.takeException(), isNull);
+      },
     );
 
     dynamic painter(WidgetTester t) => t

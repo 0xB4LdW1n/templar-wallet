@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../shared/widgets/app_dialog.dart';
+import '../../shared/widgets/live_edge.dart';
 import '../../shared/widgets/buttons.dart';
 import '../../shared/widgets/hybrid_kit.dart';
 import '../../shared/widgets/seal_mark.dart';
@@ -224,7 +226,12 @@ class _LedgerSigningDialogState extends State<LedgerSigningDialog> {
   @override
   Widget build(BuildContext context) {
     final s = AppScheme.of(context);
-    return AlertDialog(
+    return AppDialog(
+      edge: switch (_phase) {
+        _SignPhase.done => LiveEdgeMode.done,
+        _SignPhase.error => LiveEdgeMode.off,
+        _ => LiveEdgeMode.working,
+      },
       title: Text(_title),
       content: SizedBox(
         width: 400,

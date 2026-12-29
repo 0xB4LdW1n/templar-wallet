@@ -24,20 +24,25 @@ import 'package:templar_wallet/theme/app_scheme.dart';
 final _rent = 'a1a1a1${'0' * 52}b2b2b2';
 
 /// The payment the tests watch, named "Rent" so its row is found by title.
-Transaction _payment(int confirmations, {String? txid, String? note}) =>
-    Transaction(
-      txid: txid ?? _rent,
-      direction: TxDirection.incoming,
-      chain: TxChain.bitcoin,
-      amount: '+0.00250000 BTC',
-      ticker: 'BTC',
-      // Unconfirmed: no block time (the engine reports 0).
-      timestamp: confirmations == 0
-          ? DateTime.fromMillisecondsSinceEpoch(0)
-          : DateTime.now(),
-      confirmations: confirmations,
-      note: note ?? 'Rent',
-    );
+Transaction _payment(
+  int confirmations, {
+  String? txid,
+  String? note,
+  bool payjoin = false,
+}) => Transaction(
+  txid: txid ?? _rent,
+  payjoin: payjoin,
+  direction: TxDirection.incoming,
+  chain: TxChain.bitcoin,
+  amount: '+0.00250000 BTC',
+  ticker: 'BTC',
+  // Unconfirmed: no block time (the engine reports 0).
+  timestamp: confirmations == 0
+      ? DateTime.fromMillisecondsSinceEpoch(0)
+      : DateTime.now(),
+  confirmations: confirmations,
+  note: note ?? 'Rent',
+);
 
 Widget _app(
   AppState state,
@@ -91,6 +96,38 @@ void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  for (final payjoin in [false, true]) {
+    testWidgets(
+      'Activity syncs a pending receipt (payjoin=$payjoin) and stops after confirmation',
+      (t) async {
+        final state = _state();
+        final bridge = MockWalletBridge()
+          ..debugExtraActivity = [_payment(0, payjoin: payjoin)];
+        await _open(t, _app(state, bridge, reduced: true));
+        await t.pump(const Duration(seconds: 2));
+        await t.pump(const Duration(seconds: 3));
+        await t.pump(const Duration(seconds: 1));
+        await t.pumpAndSettle();
+        expect(bridge.syncCount, 1);
+        expect(
+          state.cachedTransactions!
+              .firstWhere((tx) => tx.txid == _rent)
+              .confirmations,
+          0,
+        );
+        bridge.debugExtraActivity = [_payment(1, payjoin: payjoin)];
+        await t.pump(const Duration(minutes: 1));
+        await t.pump(const Duration(seconds: 3));
+        await t.pump(const Duration(seconds: 1));
+        await t.pumpAndSettle();
+        expect(bridge.syncCount, 2);
+        expect(find.byTooltip(confirmationArcLabel(1)), findsOneWidget);
+        await t.pump(const Duration(minutes: 2));
+        await t.pump(const Duration(seconds: 3));
+        expect(bridge.syncCount, 2);
+      },
+    );
+  }
   group('a payment watched confirm', () {
     testWidgets('closes its edge once where it stood, then settles into '
         'its day group', (t) async {

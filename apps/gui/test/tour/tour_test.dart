@@ -1093,8 +1093,8 @@ void main() {
     }
 
     if (_want('rbf')) {
-      // A payment whose fee was raised by a child: one row, the filled
-      // yellow "Sped up", and the one window that spells the bump out.
+      // A payment whose fee was raised by a child: one row, the checked
+      // "Sped up", and the one window that spells the bump out.
       await tester.runAsync(
         () => FeeBumpStore.instance.add(
           FeeBumpRecord(

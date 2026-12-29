@@ -71,6 +71,21 @@ void main() {
     expect(find.textContaining(RegExp(r'· \uFFFC?Pending')), findsOneWidget);
     expect(find.widgetWithText(SecondaryButton, 'Speed up'), findsOneWidget);
     expect(find.widgetWithText(GhostButton, 'Cancel'), findsOneWidget);
+    final row = find.byType(PendingEdge);
+    final speed = tester.getCenter(find.text('Speed up'));
+    final cancel = tester.getCenter(find.text('Cancel'));
+    expect(speed.dx, greaterThan(tester.getCenter(row).dx));
+    expect(cancel.dx, greaterThan(speed.dx));
+    expect(speed.dy, closeTo(tester.getCenter(row).dy, 2));
+    expect(cancel.dy, closeTo(speed.dy, 2));
+    final height = tester.getSize(row).height;
+    tester.view.physicalSize = const Size(536, 800);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Cancel transaction').hitTestable(), findsOneWidget);
+    expect(tester.getSize(row).height, height);
+    tester.view.physicalSize = const Size(1400, 1000);
+    await tester.pumpAndSettle();
+
     // "Speed up" wears the yellow double bolt.
     final bolt = tester.widget<DoubleBolt>(
       find.descendant(

@@ -73,7 +73,7 @@ Set<String> liquidSplitIds(List<LiquidShare> shares) => {
 };
 
 /// The Liquid page's hero: balance and chart on the left, the split on the
-/// right (stacked on a phone).
+/// right (stacked in narrow panels).
 class LiquidOverview extends StatefulWidget {
   const LiquidOverview({
     super.key,
@@ -295,15 +295,6 @@ class _LiquidOverviewState extends State<LiquidOverview> {
               ? null
               : (value: chartValue(past.value), fiat: fiat, time: past.time),
         );
-        final rangeSwitch = SegmentedSwitch<_Range>(
-          dense: true,
-          expand: phone,
-          selected: _range,
-          onChanged: _select,
-          options: [
-            for (final r in _Range.values) SegOption(value: r, label: r.label),
-          ],
-        );
         final chart = ValueChart(
           height: phone ? 140 : 260,
           points: points,
@@ -332,76 +323,91 @@ class _LiquidOverviewState extends State<LiquidOverview> {
           animationKey: '${_range.name}|$fiat',
         );
 
-        final split = _Split(
-          shares: widget.shares,
-          masked: masked,
-          useSats: useSats,
-          phone: phone,
-          selection: widget.selection,
-        );
-
-        if (phone) {
-          return HeroPanel(
-            padding: const EdgeInsets.all(AppSpacing.lg),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                balance,
-                const SizedBox(height: AppSpacing.lg),
-                chart,
-                const SizedBox(height: AppSpacing.md),
-                rangeSwitch,
-                const SizedBox(height: AppSpacing.lg),
-                Divider(
-                  height: 1,
-                  thickness: 1,
-                  color: AppScheme.of(context).edge,
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                split,
-              ],
-            ),
-          );
-        }
-        final s = AppScheme.of(context);
         return HeroPanel(
-          // Intrinsic height: the hairline between the two halves runs the
-          // panel's whole height, and the ring centres against the chart.
-          child: IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+          padding: EdgeInsets.all(phone ? AppSpacing.lg : AppSpacing.xl),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // In two columns the chart gets 3/5 of the space after the
+              // gutter. Leave room for both the figure and the range selector.
+              final stacked = phone || constraints.maxWidth < 800;
+              final rangeSwitch = SegmentedSwitch<_Range>(
+                dense: true,
+                expand: stacked,
+                selected: _range,
+                onChanged: _select,
+                options: [
+                  for (final r in _Range.values)
+                    SegOption(value: r, label: r.label),
+                ],
+              );
+              final split = _Split(
+                shares: widget.shares,
+                masked: masked,
+                useSats: useSats,
+                stacked: stacked,
+                selection: widget.selection,
+              );
+
+              if (stacked) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    balance,
+                    const SizedBox(height: AppSpacing.lg),
+                    chart,
+                    const SizedBox(height: AppSpacing.md),
+                    rangeSwitch,
+                    const SizedBox(height: AppSpacing.lg),
+                    Divider(
+                      height: 1,
+                      thickness: 1,
+                      color: AppScheme.of(context).edge,
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                    split,
+                  ],
+                );
+              }
+              final s = AppScheme.of(context);
+              // Intrinsic height: the hairline between the two halves runs the
+              // panel's whole height, and the ring centres against the chart.
+              return IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Expanded(child: balance),
-                          const SizedBox(width: AppSpacing.lg),
-                          rangeSwitch,
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: balance),
+                              const SizedBox(width: AppSpacing.lg),
+                              rangeSwitch,
+                            ],
+                          ),
+                          const SizedBox(height: AppSpacing.xl),
+                          chart,
                         ],
                       ),
-                      const SizedBox(height: AppSpacing.xl),
-                      chart,
-                    ],
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.xl),
-                Expanded(
-                  flex: 2,
-                  child: Container(
-                    padding: const EdgeInsets.only(left: AppSpacing.xl),
-                    decoration: BoxDecoration(
-                      border: Border(left: BorderSide(color: s.edge)),
                     ),
-                    child: split,
-                  ),
+                    const SizedBox(width: AppSpacing.xl),
+                    Expanded(
+                      flex: 2,
+                      child: Container(
+                        padding: const EdgeInsets.only(left: AppSpacing.xl),
+                        decoration: BoxDecoration(
+                          border: Border(left: BorderSide(color: s.edge)),
+                        ),
+                        child: split,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              );
+            },
           ),
         );
       },
@@ -526,14 +532,14 @@ class _Split extends StatelessWidget {
     required this.shares,
     required this.masked,
     required this.useSats,
-    required this.phone,
+    required this.stacked,
     required this.selection,
   });
 
   final List<LiquidShare> shares;
   final bool masked;
   final bool useSats;
-  final bool phone;
+  final bool stacked;
   final ShareSelection? selection;
 
   @override
@@ -600,15 +606,15 @@ class _Split extends StatelessWidget {
                 ? '1 asset without a price'
                 : '${marks.length} assets without a price',
             legendBeside: false,
-            size: phone ? 168 : 176,
+            size: stacked ? 168 : 176,
             masked: masked,
             selection: selection,
           );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       // Beside the chart the block takes the panel's height and the ring
-      // sits in the middle of it; stacked on a phone it is as tall as it is.
-      mainAxisSize: phone ? MainAxisSize.min : MainAxisSize.max,
+      // sits in the middle of it; stacked in one column it is as tall as it is.
+      mainAxisSize: stacked ? MainAxisSize.min : MainAxisSize.max,
       children: [
         Align(
           alignment: Alignment.centerLeft,
@@ -621,7 +627,7 @@ class _Split extends StatelessWidget {
           ),
         ),
         const SizedBox(height: AppSpacing.lg),
-        if (phone) ring else Expanded(child: Center(child: ring)),
+        if (stacked) ring else Expanded(child: Center(child: ring)),
       ],
     );
   }

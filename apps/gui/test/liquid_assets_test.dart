@@ -253,6 +253,27 @@ void main() {
     Color lit(WidgetTester t) =>
         AppScheme.of(t.element(find.byType(LiquidScreen))).selected;
 
+    testWidgets('the split moves below the chart in a narrow desktop pane', (
+      t,
+    ) async {
+      await open(t);
+      final balance = find.text('Liquid balance');
+      final split = find.text('Split');
+      final range = find.text('7D');
+      expect(t.getTopLeft(split).dx, greaterThan(t.getTopRight(range).dx));
+      t.view.physicalSize = const Size(536, 1000);
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(t.getTopLeft(range).dy, greaterThan(t.getBottomLeft(balance).dy));
+      expect(t.getTopLeft(split).dy, greaterThan(t.getBottomLeft(range).dy));
+      await t.tap(range);
+      await t.pumpAndSettle();
+      t.view.physicalSize = const Size(1400, 1000);
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(t.getTopLeft(split).dx, greaterThan(t.getTopRight(range).dx));
+    });
+
     testWidgets('the pointer on a row lights its mark; a tap on a mark lights '
         'its row; an unpriced asset is dashed', (t) async {
       await open(t);

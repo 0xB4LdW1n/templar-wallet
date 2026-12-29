@@ -700,35 +700,36 @@ class _DashboardSkeleton extends StatelessWidget {
           const SizedBox(height: AppSpacing.xl),
           HeroPanel(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          SizedBox(height: AppSpacing.sm),
-                          ShimmerBox(width: 96, height: 12),
-                          SizedBox(height: AppSpacing.md),
-                          ShimmerBox(width: 280, height: 44),
-                          SizedBox(height: AppSpacing.sm),
-                          ShimmerBox(width: 320, height: 16),
-                        ],
-                      ),
-                    ),
-                    ShimmerBox(width: 88, height: AppSpacing.controlHeight),
-                    SizedBox(width: AppSpacing.sm),
-                    ShimmerBox(width: 108, height: AppSpacing.controlHeight),
-                  ],
+                const _DesktopBalanceHeader(
+                  balance: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(height: AppSpacing.sm),
+                      ShimmerBox(width: 96, height: 12),
+                      SizedBox(height: AppSpacing.md),
+                      ShimmerBox(width: 280, height: 44),
+                      SizedBox(height: AppSpacing.sm),
+                      ShimmerBox(width: 320, height: 16),
+                    ],
+                  ),
+                  send: ShimmerBox(
+                    width: double.infinity,
+                    height: AppSpacing.controlHeightLarge,
+                  ),
+                  receive: ShimmerBox(
+                    width: double.infinity,
+                    height: AppSpacing.controlHeightLarge,
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.xl),
-                const Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                const Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: AppSpacing.md,
+                  runSpacing: AppSpacing.sm,
                   children: [
                     ShimmerBox(width: 180, height: 32),
-                    SizedBox(width: AppSpacing.md),
                     ShimmerBox(width: 280, height: 32),
                   ],
                 ),
@@ -1809,84 +1810,73 @@ class _HeroState extends State<_Hero> with SingleTickerProviderStateMixin {
     required bool bothChains,
     required bool watchOnly,
   }) {
-    final rangeSwitch = SegmentedSwitch<_ChartRange>(
-      dense: true,
-      selected: _range,
-      onChanged: _selectRange,
-      options: [
-        for (final r in _ChartRange.values) SegOption(value: r, label: r.label),
-      ],
-    );
-    final chainSwitch = bothChains
-        ? ChainSwitch<_ChainFilter>(
-            selected: _chain,
-            onChanged: _selectChain,
-            all: _ChainFilter.all,
-            bitcoin: _ChainFilter.btc,
-            liquid: _ChainFilter.liquid,
-          )
-        : null;
-
     return HeroPanel(
       padding: const EdgeInsets.all(AppSpacing.xl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _BalanceLabel(label: balanceLabel),
-                    const SizedBox(height: AppSpacing.xs),
-                    figure,
-                    const SizedBox(height: AppSpacing.xs),
-                    quiet,
-                  ],
-                ),
-              ),
-              const SizedBox(width: AppSpacing.lg),
-              // The hero's lead pair: large, and one width for both.
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (!watchOnly) ...[
-                    SizedBox(
-                      width: _heroActionWidth,
-                      child: PrimaryButton(
-                        label: 'Send',
-                        icon: Icons.arrow_outward_outlined,
-                        isFullWidth: true,
-                        large: true,
-                        onPressed: () => context.go(AppRoutes.send),
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.md),
-                  ],
-                  SizedBox(
-                    width: _heroActionWidth,
-                    child: SecondaryButton(
-                      label: 'Receive',
-                      icon: Icons.call_received_outlined,
-                      isFullWidth: true,
-                      large: true,
-                      onPressed: () => context.go(AppRoutes.receive),
-                    ),
+          _DesktopBalanceHeader(
+            balance: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _BalanceLabel(label: balanceLabel),
+                const SizedBox(height: AppSpacing.xs),
+                figure,
+                const SizedBox(height: AppSpacing.xs),
+                quiet,
+              ],
+            ),
+            send: watchOnly
+                ? null
+                : PrimaryButton(
+                    label: 'Send',
+                    icon: Icons.arrow_outward_outlined,
+                    isFullWidth: true,
+                    large: true,
+                    onPressed: () => context.go(AppRoutes.send),
                   ),
-                ],
-              ),
-            ],
+            receive: SecondaryButton(
+              label: 'Receive',
+              icon: Icons.call_received_outlined,
+              isFullWidth: true,
+              large: true,
+              onPressed: () => context.go(AppRoutes.receive),
+            ),
           ),
           const SizedBox(height: AppSpacing.xl),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              ?chainSwitch,
-              if (chainSwitch != null) const SizedBox(width: AppSpacing.md),
-              rangeSwitch,
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              // Give each switch a complete row in a narrow card. Wrap
+              // also handles wider labels at larger text scales.
+              final expand = constraints.maxWidth < 560;
+              return Wrap(
+                alignment: WrapAlignment.end,
+                spacing: AppSpacing.md,
+                runSpacing: AppSpacing.sm,
+                children: [
+                  if (bothChains)
+                    ChainSwitch<_ChainFilter>(
+                      expand: expand,
+                      iconOnly: constraints.maxWidth < 320,
+                      selected: _chain,
+                      onChanged: _selectChain,
+                      all: _ChainFilter.all,
+                      bitcoin: _ChainFilter.btc,
+                      liquid: _ChainFilter.liquid,
+                    ),
+                  SegmentedSwitch<_ChartRange>(
+                    dense: true,
+                    expand: expand,
+                    selected: _range,
+                    onChanged: _selectRange,
+                    options: [
+                      for (final r in _ChartRange.values)
+                        SegOption(value: r, label: r.label),
+                    ],
+                  ),
+                ],
+              );
+            },
           ),
           const SizedBox(height: AppSpacing.lg),
           chart,
@@ -2022,8 +2012,59 @@ String _axisLabel(double v, double step, {String prefix = ''}) {
       '${fixed.substring(dot)}';
 }
 
-/// Width of each of the hero's two actions on desktop.
-const double _heroActionWidth = 152;
+/// The balance needs room for a full BTC figure even when the sidebar
+/// is expanded. Measure inside the card so resizing and toggling the
+/// sidebar use the same layout, including during loading.
+class _DesktopBalanceHeader extends StatelessWidget {
+  const _DesktopBalanceHeader({
+    required this.balance,
+    required this.send,
+    required this.receive,
+  });
+
+  final Widget balance;
+  final Widget? send;
+  final Widget receive;
+
+  @override
+  Widget build(BuildContext context) {
+    const buttonWidth = 152.0;
+    final actionWidth = send == null
+        ? buttonWidth
+        : 2 * buttonWidth + AppSpacing.md;
+    final actions = Row(
+      children: [
+        if (send != null) ...[
+          Expanded(child: send!),
+          const SizedBox(width: AppSpacing.md),
+        ],
+        Expanded(child: receive),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 300 + AppSpacing.lg + actionWidth) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              balance,
+              const SizedBox(height: AppSpacing.lg),
+              actions,
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: balance),
+            const SizedBox(width: AppSpacing.lg),
+            SizedBox(width: actionWidth, child: actions),
+          ],
+        );
+      },
+    );
+  }
+}
 
 /// What the figure counts — "Total balance", or one chain's when the chain
 /// switch narrows the hero — and on desktop the eye beside it.
@@ -2044,7 +2085,7 @@ class _BalanceLabel extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        text,
+        Flexible(child: text),
         const SizedBox(width: AppSpacing.xs),
         const PrivacyToggle(),
       ],
@@ -2216,10 +2257,12 @@ class _QuietLine extends StatelessWidget {
                 ),
                 const SizedBox(width: AppSpacing.xs),
               ],
-              Text(
-                '${flat ? '' : (up ? '+' : '−')}'
-                '${(flat ? 0.0 : d.abs()).toStringAsFixed(1)}% $period',
-                style: style.copyWith(color: ink),
+              Flexible(
+                child: Text(
+                  '${flat ? '' : (up ? '+' : '−')}'
+                  '${(flat ? 0.0 : d.abs()).toStringAsFixed(1)}% $period',
+                  style: style.copyWith(color: ink),
+                ),
               ),
             ],
           );

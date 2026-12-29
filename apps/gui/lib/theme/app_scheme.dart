@@ -94,21 +94,9 @@ class AppScheme {
       isDark ? const Color(0xFFF06A6A) : const Color(0xFFD32020);
   Color get testnet => warning;
 
-  /// A fee bump (design.md, "Colour as data"): the double bolt of "Speed
-  /// up", and — as a fill — the state of a transaction whose fee was
-  /// raised. Yellow: the fee's amber, brightened into a signal.
-  Color get boost => const Color(0xFFF5C518);
-
-  /// [boost] as a glyph on a neutral surface: itself on dark, deepened on
-  /// light so the bolt still reads.
-  Color get boostGlyph => isDark ? boost : const Color(0xFFA16207);
-
-  /// Ink on a [boost] fill.
-  Color get onBoost => const Color(0xFF16171A);
-
-  /// The tick of a bump that was made, on a [boost] fill: a green deep
-  /// enough to stand on the yellow in both themes.
-  Color get boostDone => const Color(0xFF15803D);
+  /// The Speed up double bolt, darkened on light surfaces.
+  Color get boostGlyph =>
+      isDark ? const Color(0xFFF5C518) : const Color(0xFFA16207);
 
   /// A wait: the dot of a pending status and the breathing edge of its row
   /// in Activity. Orange, apart from [warning]'s amber — a pending payment

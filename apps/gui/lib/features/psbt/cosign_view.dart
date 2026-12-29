@@ -11,6 +11,7 @@ import '../../bridge/bridge_provider.dart';
 import '../../bridge/wallet_bridge.dart';
 import '../../services/cosigner_label_store.dart';
 import '../../shared/widgets/app_password_gate.dart';
+import '../../shared/widgets/asset_logo.dart';
 import '../../shared/widgets/banners.dart';
 import '../../shared/widgets/buttons.dart';
 import '../../shared/widgets/cards.dart';
@@ -19,6 +20,7 @@ import '../../shared/widgets/cosigner_label_editor.dart';
 import '../../shared/widgets/cosigner_ring.dart'
     show CosignerEntry, resolveCosigners, signerSlotsFor;
 import '../../shared/widgets/hybrid_kit.dart' show QuietTag;
+import '../../shared/widgets/live_edge.dart';
 import '../../shared/widgets/signer_donut.dart';
 import '../../shared/widgets/step_header.dart' show SelectableOptionCard;
 import '../../shared/widgets/ur_qr.dart'
@@ -728,7 +730,7 @@ class _ChainStep extends StatelessWidget {
               'A PSBT from a Bitcoin multisig, an air-gapped signer, or '
               'another Bitcoin wallet',
           isSelected: false,
-          icon: Icons.currency_bitcoin,
+          leading: const AssetLogo(ticker: 'BTC', size: AssetLogo.networkSize),
           onTap: () => onChoose(CosignChain.bitcoin),
         ),
         const SizedBox(height: AppSpacing.md),
@@ -741,7 +743,7 @@ class _ChainStep extends StatelessWidget {
               : 'This wallet has no Liquid side. Open the Liquid wallet the '
                     'transaction belongs to, then come back here.',
           isSelected: false,
-          icon: Icons.water_drop_outlined,
+          leading: const AssetLogo(ticker: 'LBTC', size: AssetLogo.networkSize),
           onTap: liquidAvailable ? () => onChoose(CosignChain.liquid) : null,
         ),
       ],
@@ -1255,7 +1257,15 @@ class PsbtInspectionPanel extends StatelessWidget {
           SignerList(slots: rows, onRename: onRename),
         ],
         const SizedBox(height: AppSpacing.xl),
-        _FlowCard(inspection: i, chain: chain),
+        LiveEdge(
+          mode: signing || broadcasting
+              ? LiveEdgeMode.working
+              : LiveEdgeMode.off,
+          color: AppScheme.of(context).accent,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
+          width: 2,
+          child: _FlowCard(inspection: i, chain: chain),
+        ),
         // Broadcast result / signed copy going out
         if (txid != null) ...[
           const SizedBox(height: AppSpacing.xl),

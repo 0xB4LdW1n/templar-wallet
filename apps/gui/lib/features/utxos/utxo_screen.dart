@@ -48,8 +48,6 @@ class UtxoScreen extends StatefulWidget {
 }
 
 class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
-  static const _kViewModePref = 'pref_utxo_view_mode';
-
   late final WalletBridge _bridge = widget.bridge ?? walletBridge;
   List<Utxo> _utxos = [];
   bool _loading = true;
@@ -160,7 +158,7 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
 
   Future<void> _loadViewPref() async {
     final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString(_kViewModePref);
+    final saved = prefs.getString(utxoViewModePref);
     final mode = UtxoViewMode.values.where((m) => m.name == saved).firstOrNull;
     if (mode != null && mounted) setState(() => _viewMode = mode);
   }
@@ -168,7 +166,7 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
   Future<void> _setViewMode(UtxoViewMode mode) async {
     setState(() => _viewMode = mode);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kViewModePref, mode.name);
+    await prefs.setString(utxoViewModePref, mode.name);
   }
 
   Future<void> _load() async {

@@ -9,6 +9,7 @@ import '../../theme/app_typography.dart';
 import 'buttons.dart';
 import 'app_dialog.dart';
 import 'hybrid_kit.dart';
+import 'live_edge.dart';
 import 'tx_recap.dart';
 
 /// Last stop before anything is signed: a compact recap of the transaction —
@@ -127,6 +128,7 @@ class _TxConfirmDialog extends StatelessWidget {
           ];
 
     return AppDialog(
+      edge: LiveEdgeMode.working,
       title: const Text('Confirm this transaction'),
       // The sheet scrolls its own content; the desktop dialog needs a width
       // and a scroll view of its own.
