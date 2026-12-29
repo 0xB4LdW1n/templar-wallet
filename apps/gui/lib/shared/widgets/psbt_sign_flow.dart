@@ -47,6 +47,7 @@ Future<String?> showPsbtSignFlow(
   String? summary,
   WalletBridge? bridge,
   PsbtFlowBuilder? flowOf,
+  ValueChanged<PsbtInspection>? onInspected,
   bool highlightSignStep = false,
 }) {
   // Dialog on desktop, bottom sheet on a phone. Neither can be dismissed by
@@ -61,6 +62,7 @@ Future<String?> showPsbtSignFlow(
       summary: summary,
       bridge: bridge,
       flowOf: flowOf,
+      onInspected: onInspected,
       highlightSignStep: highlightSignStep,
     ),
   );
@@ -79,6 +81,7 @@ class _PsbtSignFlowDialog extends StatefulWidget {
     this.summary,
     this.bridge,
     this.flowOf,
+    this.onInspected,
     required this.highlightSignStep,
   });
 
@@ -92,6 +95,7 @@ class _PsbtSignFlowDialog extends StatefulWidget {
 
   /// Draws the transaction above its details; null draws nothing.
   final PsbtFlowBuilder? flowOf;
+  final ValueChanged<PsbtInspection>? onInspected;
 
   /// Send shows the moving edge from the moment it asks for a signature.
   final bool highlightSignStep;
@@ -133,7 +137,10 @@ class _PsbtSignFlowDialogState extends State<_PsbtSignFlowDialog> {
     });
     try {
       final inspection = await _bridge.inspectPsbt(psbt);
-      if (mounted && _psbt == psbt) setState(() => _inspection = inspection);
+      if (mounted && _psbt == psbt) {
+        setState(() => _inspection = inspection);
+        widget.onInspected?.call(inspection);
+      }
     } catch (e) {
       if (mounted && _psbt == psbt) setState(() => _error = _clean(e));
     }

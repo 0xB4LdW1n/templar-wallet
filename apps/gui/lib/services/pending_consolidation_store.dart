@@ -66,16 +66,45 @@ class PendingConsolidationStore {
     return fresh.where((p) => p.walletId == walletId).toList();
   }
 
-  Future<void> add(PendingConsolidation pending) async {
-    final all = await _all();
-    all.removeWhere((p) => p.txid == pending.txid);
-    all.add(pending);
-    await _write(all);
+  // Keep the flag after confirmation without retaining addresses or amounts.
+  String _historyKey(String walletId, String chain) =>
+      'consolidation_txids_v1_${chain}_$walletId';
+  Future<Set<String>> known(String walletId, String chain) async {
+    final prefs = await SharedPreferences.getInstance();
+    return {...?prefs.getStringList(_historyKey(walletId, chain))};
   }
 
-  Future<void> remove(String txid) async {
+  Future<void> remember(PendingConsolidation p) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = _historyKey(p.walletId, p.chain);
+    final ids = {...?prefs.getStringList(key)};
+    if (ids.add(p.txid)) await prefs.setStringList(key, ids.toList());
+  }
+
+  Future<void> add(PendingConsolidation pending) async {
     final all = await _all();
-    final kept = all.where((p) => p.txid != txid).toList();
+    all.removeWhere(
+      (p) =>
+          p.txid == pending.txid &&
+          p.walletId == pending.walletId &&
+          p.chain == pending.chain,
+    );
+    all.add(pending);
+    await _write(all);
+    await remember(pending);
+  }
+
+  Future<void> settle(PendingConsolidation output) async {
+    await remember(output);
+    final all = await _all();
+    final kept = all
+        .where(
+          (p) =>
+              p.txid != output.txid ||
+              p.walletId != output.walletId ||
+              p.chain != output.chain,
+        )
+        .toList();
     if (kept.length != all.length) await _write(kept);
   }
 }

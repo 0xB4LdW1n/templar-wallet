@@ -17,7 +17,7 @@ import 'package:templar_wallet/services/address_label_store.dart';
 import 'package:templar_wallet/shared/widgets/address_tag.dart';
 import 'package:templar_wallet/shared/widgets/tx_success_view.dart';
 import 'package:templar_wallet/shared/widgets/utxo_views.dart';
-import 'package:templar_wallet/theme/app_scheme.dart';
+import 'package:templar_wallet/theme/app_colors.dart';
 
 const _savings = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx';
 const _exchange = 'tb1q9d4ywgfnd8h43da5tpcxcn6ajv590cg6d3tg6a';
@@ -88,12 +88,11 @@ void main() {
       findsNWidgets(2),
     );
     // A labelled address is named by its tag; the other by the address
-    // itself. Neither was coloured, so both cards' swatches are grey.
+    // itself. Neither was coloured, so both swatches use Templar red.
     final tags = t.widgetList<AddressTag>(find.byType(AddressTag)).toList();
     expect(tags.map((tag) => tag.label), ['Savings']);
     expect(tags.map((tag) => tag.hue), isNot(contains(null)));
     expect(find.text(shortCoinAddress(_exchange)), findsOneWidget);
-    final s = AppScheme.of(t.element(find.byType(UtxoPicker)));
     for (final address in [_savings, _exchange]) {
       final section = find.byWidgetPredicate(
         (w) => w is AddressCoinGroup && w.address == address,
@@ -107,7 +106,7 @@ void main() {
               ),
             )
             .hue,
-        s.hueSlate,
+        AppColors.accentDefault,
       );
     }
 

@@ -1,63 +1,16 @@
 part of 'utxo_screen.dart';
 
-/// Address identity is separate from transaction state. The first three
-/// automatic swatches match the prototype. An explicit Receive colour wins.
+/// Keep address colour independent of group order and confirmation state.
 class _Swatch {
-  const _Swatch(this.accent, this.edge, this.wash, this.back);
-  final Color accent, edge, wash, back;
-  static const defaults = [
-    _Swatch(
-      Color(0xffb8aaff),
-      Color(0xff5a527c),
-      Color(0x1da18cff),
-      Color(0xff302c46),
-    ),
-    _Swatch(
-      Color(0xff79d6d3),
-      Color(0xff376063),
-      Color(0x1653ceca),
-      Color(0xff20393c),
-    ),
-    _Swatch(
-      Color(0xffffad90),
-      Color(0xff794c45),
-      Color(0x18ff956d),
-      Color(0xff402c27),
-    ),
-    _Swatch(
-      Color(0xff98c3ff),
-      Color(0xff425d88),
-      Color(0x1a75aeff),
-      Color(0xff25354c),
-    ),
-    _Swatch(
-      Color(0xffffa7cd),
-      Color(0xff794762),
-      Color(0x1aff8abb),
-      Color(0xff402838),
-    ),
-    _Swatch(
-      Color(0xffc7d98a),
-      Color(0xff58683d),
-      Color(0x1ac7d98a),
-      Color(0xff323d25),
-    ),
-  ];
-  static _Swatch resolve(AppScheme s, String? address, int index) {
-    final picked = address == null
-        ? null
-        : AddressLabelStore.instance.pickedHueFor(address);
-    final automatic = defaults[index % defaults.length];
-    if (s.isDark && picked == null && address != null) return automatic;
-    final color = address == null
-        ? s.hueSlate
-        : picked != null
-        ? addressHueOf(s, address)
-        : Color.lerp(automatic.accent, Colors.black, .45)!;
+  const _Swatch(this.fill, this.accent, this.edge, this.wash, this.back);
+  final Color fill, accent, edge, wash, back;
+  static _Swatch resolve(AppScheme s, String? address) {
+    final color = address == null ? s.hueSlate : addressHueOf(s, address);
     return _Swatch(
       color,
-      s.washEdge(color),
-      color.withValues(alpha: .11),
+      tagInk(s, color),
+      Color.alphaBlend(color.withValues(alpha: .56), s.panel),
+      color.withValues(alpha: .13),
       s.wash(color),
     );
   }
@@ -128,14 +81,18 @@ Widget _mark(_Swatch sw, {double size = 42, bool filled = false}) => Container(
   height: size,
   alignment: Alignment.center,
   decoration: BoxDecoration(
-    color: filled ? sw.accent : sw.wash,
+    color: filled ? sw.fill : sw.wash,
     borderRadius: BorderRadius.circular(size * .265),
     border: Border.all(color: filled ? Colors.transparent : sw.edge),
   ),
   child: _glyph(
     'address',
     size * .545,
-    filled ? const Color(0xff14151b) : sw.accent,
+    filled
+        ? (sw.fill.computeLuminance() < .3
+              ? Colors.white
+              : const Color(0xff14151b))
+        : sw.accent,
   ),
 );
 
@@ -321,5 +278,125 @@ Widget _summaryButton(BuildContext context, VoidCallback? onTap) {
     ),
     onPressed: onTap,
     child: const Text('Summary'),
+  );
+}
+
+/// A quiet amber edge for pending coins. Do not animate the amount or label.
+class _PendingPulse extends StatefulWidget {
+  const _PendingPulse({
+    required this.child,
+    required this.note,
+    required this.phone,
+  });
+  final Widget child;
+  final bool note, phone;
+  @override
+  State<_PendingPulse> createState() => _PendingPulseState();
+}
+
+class _PendingPulseState extends State<_PendingPulse>
+    with SingleTickerProviderStateMixin {
+  late final _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1700),
+  );
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pulse.stop();
+      _pulse.value = .5;
+    } else if (!_pulse.isAnimating) {
+      _pulse.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScheme.of(context);
+    final amber = s.isDark ? const Color(0xffffbb54) : const Color(0xffbd7000);
+    final radius = BorderRadius.circular(
+      widget.note ? (widget.phone ? 14 : 12) : 0,
+    );
+    return Stack(
+      children: [
+        widget.child,
+        Positioned.fill(
+          child: IgnorePointer(
+            child: RepaintBoundary(
+              child: AnimatedBuilder(
+                animation: _pulse,
+                builder: (_, child) {
+                  final k = Curves.easeInOut.transform(_pulse.value);
+                  return DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: amber.withValues(
+                        alpha: (widget.note ? .01 : .035) + k * .055,
+                      ),
+                      borderRadius: radius,
+                      border: widget.note
+                          ? Border.all(
+                              color: amber.withValues(alpha: .22 + k * .52),
+                            )
+                          : Border(
+                              left: BorderSide(
+                                width: 3,
+                                color: amber.withValues(alpha: .38 + k * .5),
+                              ),
+                            ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+Widget _labelControl(
+  Utxo u,
+  VoidCallback edit,
+  Color tone, {
+  bool compact = false,
+}) {
+  final title = u.label == null ? 'Add label' : 'Edit label';
+  return Tooltip(
+    message: title,
+    child: InkWell(
+      onTap: edit,
+      borderRadius: BorderRadius.circular(9),
+      child: Container(
+        alignment: Alignment.center,
+        height: compact ? 44 : 34,
+        width: compact ? 40 : null,
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: tone.withValues(alpha: .45)),
+            color: tone.withValues(alpha: .11),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.sell_outlined, size: 16, color: tone),
+              if (!compact) ...[
+                const SizedBox(width: 5),
+                Text(title, style: _type(12, tone, weight: 600)),
+              ],
+            ],
+          ),
+        ),
+      ),
+    ),
   );
 }

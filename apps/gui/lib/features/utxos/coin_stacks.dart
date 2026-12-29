@@ -398,7 +398,11 @@ Widget _more(AppScheme s, VoidCallback onDetails, {bool note = false}) =>
     );
 
 class _StackCoin extends StatelessWidget {
+  final bool merging;
+  final VoidCallback edit;
   const _StackCoin({
+    required this.merging,
+    required this.edit,
     super.key,
     required this.coin,
     required this.amount,
@@ -460,10 +464,19 @@ class _StackCoin extends StatelessWidget {
         const SizedBox(width: 7),
         Flexible(
           child: _line(
-            u.label ?? (phone ? u.shortOutpoint : 'Unlabelled'),
+            u.label ??
+                (merging
+                    ? 'Consolidating'
+                    : phone
+                    ? u.shortOutpoint
+                    : 'Unlabelled'),
             _type(14, tone, weight: 600),
           ),
         ),
+        if (!u.isPending && !phone) ...[
+          const SizedBox(width: 10),
+          _labelControl(u, edit, tone, compact: viewport < 1020),
+        ],
       ],
     );
     final value = _fit(
@@ -583,7 +596,10 @@ class _StackCoin extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (!phone) ...[title, const SizedBox(height: 7)],
+                            if (!phone) ...[
+                              title,
+                              SizedBox(height: u.isPending ? 7 : 2),
+                            ],
                             value,
                             const SizedBox(height: 7),
                             if (phone) title,
@@ -602,7 +618,11 @@ class _StackCoin extends StatelessWidget {
                                 ].join(' · '),
                                 _type(
                                   12,
-                                  s.isDark ? const Color(0xffc1cacd) : _sub(s),
+                                  u.isPending
+                                      ? tone
+                                      : s.isDark
+                                      ? const Color(0xffc1cacd)
+                                      : _sub(s),
                                   mono: true,
                                 ),
                               ),
@@ -613,6 +633,12 @@ class _StackCoin extends StatelessWidget {
                   ],
                 ),
               ),
+              if (!u.isPending && phone)
+                Positioned(
+                  right: 4,
+                  bottom: 2,
+                  child: _labelControl(u, edit, tone, compact: true),
+                ),
               Positioned(
                 top: 2,
                 right: 3,
@@ -668,7 +694,9 @@ Widget _columns({
 
 /// A row on the UTXO page. The manual picker in Send keeps its own layout.
 class StackLedgerRow extends StatelessWidget {
+  final bool merging;
   const StackLedgerRow._({
+    required this.merging,
     super.key,
     required this.utxo,
     required this.amount,
@@ -713,7 +741,12 @@ class StackLedgerRow extends StatelessWidget {
             child: _Check(u.isSelected, phone: phone),
           );
     final money = _fit(
-      _Money(amount, 16, unit: phone ? 12 : 13),
+      _Money(
+        amount,
+        16,
+        unit: phone ? 12 : 13,
+        tone: u.isPending ? tone : null,
+      ),
       alignment: Alignment.centerRight,
     );
     final more = _more(s, onDetails);
@@ -737,31 +770,39 @@ class StackLedgerRow extends StatelessWidget {
         ),
       ],
     );
-    final state = _fit(UtxoStateMark(state: u.state, reserved: u.reserved));
+    final state = u.isPending
+        ? _fit(
+            Text(
+              merging ? 'Consolidating' : 'Pending',
+              style: _type(12, tone, weight: 600),
+            ),
+          )
+        : _fit(UtxoStateMark(state: u.state, reserved: u.reserved));
     final label = Row(
       children: [
-        Tooltip(
-          message: u.label == null ? 'Add label' : 'Edit label',
-          child: InkWell(
-            onTap: edit,
-            child: SizedBox(
-              height: 44,
-              width: 28,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: _glyph('note', 19, tone),
-              ),
-            ),
+        if (!u.isPending)
+          _labelControl(u, edit, tone, compact: true)
+        else
+          Icon(
+            merging ? Icons.merge_rounded : Icons.schedule_rounded,
+            size: 19,
+            color: tone,
           ),
-        ),
+        const SizedBox(width: 7),
         Expanded(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _line(u.label ?? 'Unlabelled', _type(14, _ink(s), weight: 500)),
+              _line(
+                u.label ?? (merging ? 'Consolidating' : 'Unlabelled'),
+                _type(14, _ink(s), weight: 500),
+              ),
               _line(u.shortOutpoint, _type(12, _sub(s), mono: true)),
-              if (locked || u.isPending || u.state == UtxoState.dusty) state,
+              if (locked ||
+                  (u.isPending && (!merging || u.label != null)) ||
+                  u.state == UtxoState.dusty)
+                state,
             ],
           ),
         ),
@@ -815,6 +856,8 @@ class StackLedgerRow extends StatelessWidget {
                         children: [money, if (locked || u.isPending) state],
                       ),
                     ),
+                    if (!u.isPending)
+                      _labelControl(u, edit, tone, compact: true),
                     more,
                   ],
                 )
@@ -930,6 +973,7 @@ class _SelectionReviewState extends State<_SelectionReview> {
             Wrap(
               children: [
                 GhostButton(
+                  icon: Icons.sell_outlined,
                   label: 'Label',
                   onPressed: () => finish(_SelectionAction.label),
                 ),

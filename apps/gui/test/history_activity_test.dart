@@ -248,7 +248,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(_screen(bridge));
-      await tester.pumpAndSettle();
+      await _pumpActivity(tester);
     }
 
     testWidgets('payments, loans, swaps and pegs share one list', (
@@ -285,13 +285,13 @@ void main() {
     testWidgets('the kind filter keeps one kind', (tester) async {
       await pump(tester, _Bridge());
       await tester.tap(find.text('Pegs'));
-      await tester.pumpAndSettle();
+      await _pumpActivity(tester);
       expect(find.text('Peg-in'), findsOneWidget);
       expect(find.text('Rent'), findsNothing);
       expect(find.text('Loan SQ-42'), findsNothing);
 
       await tester.tap(find.text('Loans'));
-      await tester.pumpAndSettle();
+      await _pumpActivity(tester);
       expect(find.text('Loan SQ-42'), findsOneWidget);
       expect(find.text('Peg-in'), findsNothing);
     });
@@ -309,10 +309,17 @@ void main() {
     testWidgets('a peg opens its detail with its txid', (tester) async {
       await pump(tester, _Bridge());
       await tester.tap(find.text('Peg-in'));
-      await tester.pumpAndSettle();
+      await _pumpActivity(tester);
       expect(find.text('Open Peg'), findsOneWidget);
       expect(find.text('View in explorer'), findsOneWidget);
       expect(find.textContaining('dddddd'), findsWidgets);
     });
   });
+}
+
+// Pending rows animate continuously. Advance through the transition only.
+Future<void> _pumpActivity(WidgetTester t) async {
+  for (int i = 0; i < 8; i++) {
+    await t.pump(const Duration(milliseconds: 100));
+  }
 }

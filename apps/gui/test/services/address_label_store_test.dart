@@ -1,6 +1,6 @@
 // An address's mark is a label and a colour, kept together on this device.
-// An address is grey until the user picks a colour; the pick survives a
-// restart, and picking grey is picking nothing.
+// An address is Templar red until the user picks a colour; the pick survives a
+// restart, and picking Templar red is picking nothing.
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -18,19 +18,19 @@ void main() {
     store.debugReset();
   });
 
-  test('an unmarked address is grey', () {
-    expect(AddressLabelStore.greyHue, AddressLabelStore.hueCount - 1);
-    expect(store.hueFor(_a), AddressLabelStore.greyHue);
-    expect(store.hueFor(_b), AddressLabelStore.greyHue);
+  test('an unmarked address is Templar red', () {
+    expect(AddressLabelStore.defaultHue, 6);
+    expect(store.hueFor(_a), AddressLabelStore.defaultHue);
+    expect(store.hueFor(_b), AddressLabelStore.defaultHue);
     expect(store.pickedHueFor(_a), isNull);
     expect(store.labelFor(_a), isNull);
   });
 
-  test('picking grey is picking no colour: nothing is stored', () async {
+  test('picking Templar red is picking no colour: nothing is stored', () async {
     await store.setMark(_a, label: 'Rent', hue: 1);
-    await store.setMark(_a, label: 'Rent', hue: AddressLabelStore.greyHue);
+    await store.setMark(_a, label: 'Rent', hue: AddressLabelStore.defaultHue);
     expect(store.pickedHueFor(_a), isNull);
-    expect(store.hueFor(_a), AddressLabelStore.greyHue);
+    expect(store.hueFor(_a), AddressLabelStore.defaultHue);
     expect(store.labelFor(_a), 'Rent');
   });
 
@@ -47,17 +47,20 @@ void main() {
     expect(store.hueFor(_a), 3);
   });
 
-  test('renaming keeps the colour; clearing both goes back to grey', () async {
-    await store.setMark(_a, label: 'Rent', hue: 4);
-    await store.setLabel(_a, 'Rent, October');
-    expect(store.labelFor(_a), 'Rent, October');
-    expect(store.hueFor(_a), 4);
+  test(
+    'renaming keeps the colour; clearing both goes back to Templar red',
+    () async {
+      await store.setMark(_a, label: 'Rent', hue: 4);
+      await store.setLabel(_a, 'Rent, October');
+      expect(store.labelFor(_a), 'Rent, October');
+      expect(store.hueFor(_a), 4);
 
-    await store.setMark(_a, label: '', hue: null);
-    expect(store.labelFor(_a), isNull);
-    expect(store.pickedHueFor(_a), isNull);
-    expect(store.hueFor(_a), AddressLabelStore.greyHue);
-  });
+      await store.setMark(_a, label: '', hue: null);
+      expect(store.labelFor(_a), isNull);
+      expect(store.pickedHueFor(_a), isNull);
+      expect(store.hueFor(_a), AddressLabelStore.defaultHue);
+    },
+  );
 
   test('a colour can be picked for an address with no label', () async {
     await store.setMark(_b, label: '', hue: 1);
@@ -72,7 +75,7 @@ void main() {
     store.debugReset();
     await store.load();
     expect(store.labelFor(_a), 'Savings');
-    expect(store.hueFor(_a), AddressLabelStore.greyHue);
+    expect(store.hueFor(_a), AddressLabelStore.defaultHue);
   });
 
   test('a write notifies, and a write that changes nothing does not', () async {

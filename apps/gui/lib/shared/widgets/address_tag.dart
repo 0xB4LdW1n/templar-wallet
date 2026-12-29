@@ -1,27 +1,44 @@
 // The mark of an address, drawn: its label as a small coloured rectangle,
 // and the row of swatches its colour is picked from.
 //
-// An address's colour is data (design.md, "Colour as data"): grey until the
-// user picks one, and then it says "this is that address" wherever it is
-// listed: Receive, the coin wall's cards, the coin list, Send's own-address
-// picker. Two coins that share an address share its colour. Applied the way
-// every data hue is: a washed fill, a hairline in the hue, the words in ink.
-
+// The same address keeps its colour across Receive, UTXOs and Send.
 import 'package:flutter/material.dart';
 
 import '../../services/address_label_store.dart';
 import '../../theme/app_motion.dart';
+import '../../theme/app_colors.dart';
 import '../../theme/app_scheme.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
 
-/// The hue [address] is drawn in: the one the user picked, else grey. Read
+/// The hue [address] is drawn in: the one the user picked, else Templar red. Read
 /// under a listener of [AddressLabelStore].
 Color addressHueOf(AppScheme s, String address) =>
     tagHue(s, AddressLabelStore.instance.hueFor(address));
 
 /// The tag hue at [index] (wraps, so a stored index is always a colour).
-Color tagHue(AppScheme s, int index) => s.series[index % s.series.length];
+Color tagHue(AppScheme s, int index) =>
+    switch (index % AddressLabelStore.hueCount) {
+      0 => s.isDark ? const Color(0xff4598ff) : const Color(0xff145ac5),
+      1 => s.isDark ? const Color(0xffa97aff) : const Color(0xff6e33d7),
+      2 => s.isDark ? const Color(0xffffd132) : const Color(0xff876400),
+      3 => s.isDark ? const Color(0xffff5196) : const Color(0xffb61365),
+      4 => s.isDark ? const Color(0xff00d6bb) : const Color(0xff007569),
+      AddressLabelStore.greyHue => s.hueSlate,
+      AddressLabelStore.defaultHue => AppColors.accentDefault,
+      7 => AppColors.bitcoin,
+      8 => s.isDark ? const Color(0xff30d158) : const Color(0xff087731),
+      _ => s.isDark ? const Color(0xff27caff) : const Color(0xff036e9c),
+    };
+
+/// Keep exact brand fills, with a brighter or darker ink on labels.
+Color tagInk(AppScheme s, Color hue) {
+  if (hue == AppColors.accentDefault && s.isDark) {
+    return const Color(0xffff646b);
+  }
+  if (hue == AppColors.bitcoin && !s.isDark) return const Color(0xffa55200);
+  return hue;
+}
 
 /// The fill of a tag in [hue]: stronger than a card's wash, because a tag
 /// is a few words wide and has to be found at a glance.
@@ -212,10 +229,7 @@ class AddressSwatch extends StatelessWidget {
   );
 }
 
-/// The row of swatches a tag's colour is picked from: grey first — the
-/// colour of an address nobody coloured — then the other tag hues in their
-/// fixed order. The chosen one wears an ink ring with a gap, the way the
-/// wallet's own colour does in Settings.
+/// Address palette in display order, independent of stored IDs.
 class TagHuePicker extends StatelessWidget {
   const TagHuePicker({
     super.key,
@@ -230,14 +244,27 @@ class TagHuePicker extends StatelessWidget {
   static const List<String> _names = [
     'Blue',
     'Violet',
-    'Gold',
-    'Rose',
+    'Yellow',
+    'Pink',
     'Teal',
     'Grey',
+    'Templar red',
+    'Bitcoin orange',
+    'Green',
+    'Cyan',
   ];
-
-  /// Grey leads: it is where every address starts.
-  static const List<int> _order = [AddressLabelStore.greyHue, 0, 1, 2, 3, 4];
+  static const List<int> _order = [
+    AddressLabelStore.defaultHue,
+    7,
+    2,
+    8,
+    4,
+    9,
+    0,
+    1,
+    3,
+    AddressLabelStore.greyHue,
+  ];
 
   @override
   Widget build(BuildContext context) {

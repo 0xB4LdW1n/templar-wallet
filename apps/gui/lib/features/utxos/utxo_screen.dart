@@ -30,6 +30,7 @@ import '../../theme/app_motion.dart';
 import '../../theme/app_scheme.dart';
 import '../../theme/app_spacing.dart';
 import '../../theme/app_typography.dart';
+import '../psbt/models/psbt_inspection.dart';
 import '../receive/address_dialogs.dart' show showAddressLabelPrompt;
 import '../send/send_screen.dart' show SendCoins;
 import 'coin_keys.dart';
@@ -74,7 +75,7 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
   final _customFeeCtrl = TextEditingController();
 
   /// Consolidations broadcast but not yet confirmed. Their inputs are hidden
-  /// and replaced by one grey placeholder each.
+  /// and replaced by the corresponding non-spendable output.
   List<PendingConsolidation> _pending = [];
 
   /// The app state this screen follows: a finished sync bumps its
@@ -146,7 +147,7 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
   }
 
   /// Re-checks the node while a consolidation is in flight. Without this the
-  /// grey block would sit there until the user navigated away and back, even
+  /// pending state would persist until the user navigated away and back, even
   /// after the transaction confirmed.
   Timer? _pendingPoll;
 
@@ -200,6 +201,7 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
     final labels = await UtxoLabelStore.instance.getAllLabels();
     if (!mounted || version != _loadVersion) return;
     final pending = await _reconcilePending(walletId, utxos);
+    if (!mounted || version != _loadVersion) return;
     final picked = {
       for (final u in _utxos)
         if (u.isSelected) u.outpoint,
@@ -214,7 +216,7 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
 
     if (mounted && version == _loadVersion) {
       setState(() {
-        _utxos = _withoutPending(withLabels, pending);
+        _utxos = withPendingOutputs(withLabels, pending);
         _pending = pending;
         _loading = false;
         _error = null;
@@ -224,12 +226,8 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// Drops any consolidation whose output has landed AND confirmed, and returns
-  /// the ones still in flight.
-  ///
-  /// Confirmation is the bar, not mere appearance: between broadcast and the
-  /// first block the output shows up as unconfirmed, and swapping the
-  /// placeholder for a coin that can still be replaced would be a lie.
+  /// Keep the pending flag until confirmation, even when sync has already
+  /// reported the new output in the mempool.
   Future<List<PendingConsolidation>> _reconcilePending(
     String walletId,
     List<Utxo> utxos,
@@ -242,30 +240,12 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
         (u) => p.isSettledBy(u.outpoint) && u.state != UtxoState.unconfirmed,
       );
       if (settled) {
-        await store.remove(p.txid);
+        await store.settle(p);
       } else {
         stillPending.add(p);
       }
     }
     return stillPending;
-  }
-
-  /// Hides the coins a pending consolidation spends, plus its own unconfirmed
-  /// output — otherwise the wall would briefly show both the inputs' successor
-  /// and the placeholder standing for it.
-  List<Utxo> _withoutPending(
-    List<Utxo> utxos,
-    List<PendingConsolidation> pending,
-  ) {
-    if (pending.isEmpty) return utxos;
-    final spent = <String>{for (final p in pending) ...p.inputs};
-    return utxos
-        .where(
-          (u) =>
-              !spent.contains(u.outpoint) &&
-              !pending.any((p) => p.isSettledBy(u.outpoint)),
-        )
-        .toList();
   }
 
   void _toggle(int i, {bool byKey = false}) {
@@ -513,6 +493,7 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
       );
       if (!mounted) return;
       setState(() => _sending = false);
+      PsbtOutput? output;
       final txid = await showPsbtSignFlow(
         context,
         walletId: walletId,
@@ -521,6 +502,12 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
         // Many coins into one, drawn from the engine's reading of what it
         // built: the coins, the new coin and the fee, to scale.
         flowOf: ConsolidationFlow.of,
+        onInspected: (inspection) {
+          final one = inspection.outputs.singleOrNull;
+          if (one != null && one.isMine != false && one.address.isNotEmpty) {
+            output = one;
+          }
+        },
         title: 'Consolidate coins',
         summary:
             'Merging ${merged.length} coins into a single new coin of '
@@ -528,27 +515,38 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
       );
       // Cancelled at the review or the signature: nothing was broadcast, and
       // the selection stays exactly as the user left it.
-      if (txid == null || !mounted) return;
+      if (txid == null) return;
 
-      // Record BEFORE reloading: the merged coins have to disappear behind the
-      // placeholder in the same frame the user sees, not after a round trip.
-      final total = merged.fold<int>(0, (sum, u) => sum + u.amount);
+      // Persist the reviewed destination and net value before the next sync.
+      final total =
+          output?.amountSats ?? merged.fold<int>(0, (sum, u) => sum + u.amount);
       final pending = PendingConsolidation(
         txid: txid,
         walletId: walletId,
-        chain: _chain,
+        chain: 'BTC',
+        address: output?.address,
         inputs: outpoints,
         amount: total,
-        displayAmount: _formatSats(total),
+        displayAmount: output?.displayAmount ?? _formatSats(total),
         ticker: merged.isNotEmpty ? merged.first.ticker : null,
         startedAt: DateTime.now(),
       );
       await PendingConsolidationStore.instance.add(pending);
-      if (!mounted) return;
+      if (!mounted ||
+          _chain != 'BTC' ||
+          (context.read<AppState>().activeWalletId ?? 'wallet-1') != walletId) {
+        return;
+      }
+      ++_loadVersion;
 
       setState(() {
         _pending = [..._pending, pending];
-        _utxos = _withoutPending(_utxos, _pending);
+        _utxos = withPendingOutputs(_utxos, _pending);
+        _pickOrder.removeWhere(outpoints.contains);
+        if (pending.address != null) {
+          _active = pending.address;
+          if (_filter != null) _filter = pending.address;
+        }
         _sending = false;
         _consolidateMode = false;
         _consolidateError = null;
@@ -604,9 +602,7 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
     return name == null ? '\u{FFFF}$a' : '${name.toLowerCase()}\u0000$a';
   }
 
-  /// UTXOs ordered for the table view by the active sort column. Coins that
-  /// have not confirmed lead whatever the sort: they are the newest thing
-  /// that happened to this wallet, the same place Activity puts them.
+  /// Keep pending outputs below the available coins in either sort order.
   List<int> get _sortedIndices {
     final idx = List<int>.generate(_utxos.length, (i) => i);
     int cmp(Utxo a, Utxo b) => switch (_sortBy) {
@@ -617,7 +613,7 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
     idx.sort((a, b) {
       final ua = _utxos[a];
       final ub = _utxos[b];
-      if (ua.isPending != ub.isPending) return ua.isPending ? -1 : 1;
+      if (ua.isPending != ub.isPending) return ua.isPending ? 1 : -1;
       final c = cmp(ua, ub);
       // Equal on the sorted column (two coins on one address, two with no
       // label): the larger first, so the order never depends on the sort's
@@ -884,8 +880,14 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
   bool _btc = false;
   String? _sum(List<Utxo> coins) {
     final total = coinSumText(coins);
-    if (total == null || _btc) return total;
-    return _sats(coins.fold<int>(0, (n, u) => n + u.amount));
+    if (total == null) return null;
+    final estimate = coins.any(
+      (c) => c.isPending && c.displayAmount.startsWith('~'),
+    );
+    final text = _btc
+        ? total
+        : _sats(coins.fold<int>(0, (n, u) => n + u.amount));
+    return estimate ? '~$text' : text;
   }
 
   Map<String?, _AddressStyle> _styles(List<AddressGroup> groups) {
@@ -894,7 +896,7 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
       for (final (i, g) in groups.indexed)
         g.address: _AddressStyle(
           _nameOf(g.address, i),
-          _Swatch.resolve(s, g.address, i),
+          _Swatch.resolve(s, g.address),
         ),
     };
   }
@@ -1412,13 +1414,7 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
                           child: header,
                         ),
                       ),
-                    for (final p in _pending)
-                      ConsolidatingCoinRow(
-                        count: p.count,
-                        displayAmount: p.displayAmount,
-                        txid: p.txid,
-                        compact: phone,
-                      ),
+
                     if (visible.isNotEmpty)
                       _stackContents(visible, phone, hidden, styles, viewport),
                   ],
@@ -1476,39 +1472,51 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
         highest[id] = math.max(highest[id] ?? 0, u.amount);
       }
     }
+    final mergingIds = {for (final p in _pending) p.txid};
     Widget item(int i) {
       final u = _utxos[i];
       final style = styles[u.shortAddress == null ? null : u.address]!;
+      final merging = u.isPending && mergingIds.contains(u.txid);
       final amount = _btc || !u.isBtcLike || u.displayAmount.endsWith(' sats')
           ? u.displayAmount
-          : _sats(u.amount);
+          : '${merging && u.address == null && u.displayAmount.startsWith('~') ? '~' : ''}${_sats(u.amount)}';
       final node = phone || u.isPending ? null : _nodeOf(u);
       final tap = !u.isPending ? () => _toggle(i) : null;
+      Widget pendingStyle(Widget child) => u.isPending
+          ? _PendingPulse(note: _notes, phone: phone, child: child)
+          : child;
       if (!_notes) {
-        return StackLedgerRow._(
-          key: ValueKey(u.outpoint),
-          utxo: u,
-          amount: amount,
-          style: style,
-          phone: phone,
-          focusNode: node,
-          onTap: tap,
-          onDetails: () => _openDetails(u),
-          edit: () => _editLabel(u),
-          editAddress: u.shortAddress == null
-              ? null
-              : () => _editAddressLabel(u.address!),
+        return pendingStyle(
+          StackLedgerRow._(
+            merging: merging,
+            key: ValueKey(u.outpoint),
+            utxo: u,
+            amount: amount,
+            style: style,
+            phone: phone,
+            focusNode: node,
+            onTap: tap,
+            onDetails: () => _openDetails(u),
+            edit: () => _editLabel(u),
+            editAddress: u.shortAddress == null
+                ? null
+                : () => _editAddressLabel(u.address!),
+          ),
         );
       }
-      final coin = _StackCoin(
-        key: ValueKey(u.outpoint),
-        coin: u,
-        amount: amount,
-        phone: phone,
-        viewport: viewport,
-        node: node,
-        onTap: tap,
-        onDetails: () => _openDetails(u),
+      final coin = pendingStyle(
+        _StackCoin(
+          merging: merging,
+          edit: () => _editLabel(u),
+          key: ValueKey(u.outpoint),
+          coin: u,
+          amount: amount,
+          phone: phone,
+          viewport: viewport,
+          node: node,
+          onTap: tap,
+          onDetails: () => _openDetails(u),
+        ),
       );
       if (phone) return coin;
       final max = highest[utxoAssetKey(u)] ?? 0;
@@ -1951,7 +1959,8 @@ class _UtxoScreenState extends State<UtxoScreen> with WidgetsBindingObserver {
                           ),
                         ),
                         if (w >= 800)
-                          GhostButton(
+                          SecondaryButton(
+                            icon: Icons.sell_outlined,
                             label: 'Label',
                             onPressed: _labelSelected,
                           ),

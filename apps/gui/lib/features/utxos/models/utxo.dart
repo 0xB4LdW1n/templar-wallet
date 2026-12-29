@@ -47,7 +47,7 @@ class Utxo {
   }
 
   /// An incoming coin the chain has not confirmed yet. It is drawn as a
-  /// provisional grey note — the same object a consolidation in flight is —
+  /// provisional amber note — the same object a consolidation in flight is —
   /// and cannot be selected until a block includes it.
   bool get isPending => state == UtxoState.unconfirmed;
 
@@ -94,6 +94,7 @@ class Utxo {
   /// `label: null` is indistinguishable from "leave it alone", so clearing a
   /// tag used to persist to disk and stay on screen until the next reload.
   Utxo copyWith({
+    String? address,
     bool? isSelected,
     String? label,
     UtxoState? state,
@@ -106,7 +107,7 @@ class Utxo {
     confirmations: confirmations,
     state: state ?? this.state,
     label: clearLabel ? null : (label ?? this.label),
-    address: address,
+    address: address ?? this.address,
     ticker: ticker,
     assetId: assetId,
     isSelected: isSelected ?? this.isSelected,

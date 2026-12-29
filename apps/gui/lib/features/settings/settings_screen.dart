@@ -6,7 +6,6 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../app/app_state.dart';
 import 'metadata_group.dart';
-import 'startup_controls.dart';
 import '../../app/shell.dart' show syncActiveWallet;
 import '../../app/app_version.dart';
 import '../../app/routes.dart';
@@ -899,8 +898,16 @@ class _PasswordDialogState extends State<_PasswordDialog> {
 
 // ── Network ───────────────────────────────────────────────────────────────────
 
-/// Which explorer row is open for editing.
-enum _ExplorerEdit { none, bitcoin, liquid }
+enum _Endpoint {
+  bitcoin,
+  liquid,
+  relays,
+  btcExplorer,
+  liquidExplorer,
+  devBitcoin,
+  devLiquid,
+  orderBook,
+}
 
 class _NetworkSection extends StatefulWidget {
   @override
@@ -933,9 +940,12 @@ class _NetworkSectionState extends State<_NetworkSection> {
     }
   }
 
-  late TextEditingController _btcExplorer;
-  late TextEditingController _liquidExplorer;
-  _ExplorerEdit _editing = _ExplorerEdit.none;
+  final _field = TextEditingController();
+  _Endpoint? _editing;
+  bool _saving = false;
+  String? _editError;
+  NodePreferences? _startup;
+  bool _loadFailed = false;
 
   /// The relays a payjoin goes through, as the engine reports them; null
   /// until it answers, or from an engine without payjoin.
@@ -944,10 +954,22 @@ class _NetworkSectionState extends State<_NetworkSection> {
   @override
   void initState() {
     super.initState();
-    final state = context.read<AppState>();
-    _btcExplorer = TextEditingController(text: state.btcExplorerUrl);
-    _liquidExplorer = TextEditingController(text: state.liquidExplorerUrl);
+    unawaited(_loadPreferences());
     unawaited(_loadPayjoinRelays());
+  }
+
+  Future<void> _loadPreferences() async {
+    try {
+      final config = await NodePreferences.load();
+      if (mounted) {
+        setState(() {
+          _startup = config;
+          _loadFailed = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadFailed = true);
+    }
   }
 
   Future<void> _loadPayjoinRelays() async {
@@ -961,73 +983,132 @@ class _NetworkSectionState extends State<_NetworkSection> {
 
   @override
   void dispose() {
-    _btcExplorer.dispose();
-    _liquidExplorer.dispose();
+    _field.dispose();
     super.dispose();
   }
 
-  void _saveExplorers() {
-    final state = context.read<AppState>();
-    if ([_btcExplorer, _liquidExplorer].any(
-      (c) => c.text.trim().isEmpty || !NodePreferences.valid(c.text.trim()),
-    )) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Use HTTPS URLs for both explorers')),
-      );
-      return;
+  void _cancelEdit() {
+    _field.clear();
+    setState(() {
+      _editing = null;
+      _editError = null;
+    });
+  }
+
+  Future<void> _saveEndpoint(_Endpoint key) async {
+    if (_saving || _editing != key) return;
+    final value = _field.text.trim();
+    final app = context.read<AppState>();
+    setState(() {
+      _saving = true;
+      _editError = null;
+    });
+    var close = false;
+    var restart = false;
+    try {
+      switch (key) {
+        case _Endpoint.btcExplorer:
+        case _Endpoint.liquidExplorer:
+          if (value.isEmpty || !NodePreferences.valid(value)) {
+            throw const FormatException('Use an HTTPS URL for the explorer');
+          }
+          if (key == _Endpoint.btcExplorer) {
+            await app.setBtcExplorerUrl(value);
+          } else {
+            await app.setLiquidExplorerUrl(value);
+          }
+        case _Endpoint.bitcoin:
+        case _Endpoint.liquid:
+        case _Endpoint.relays:
+          // Re-read to avoid overwriting a different endpoint changed elsewhere.
+          final before = await NodePreferences.load();
+          final next = NodePreferences(
+            key == _Endpoint.bitcoin ? value : before.bitcoin,
+            key == _Endpoint.liquid ? value : before.liquid,
+            key == _Endpoint.relays ? value : before.relays,
+          );
+          await next.save();
+          _startup = await NodePreferences.load();
+          restart = true;
+        case _Endpoint.devBitcoin:
+        case _Endpoint.devLiquid:
+        case _Endpoint.orderBook:
+          final index = key == _Endpoint.devBitcoin
+              ? 0
+              : key == _Endpoint.devLiquid
+              ? 1
+              : 2;
+          final values = app.nodes.toList();
+          if (values[index] != value) {
+            values[index] = value;
+            await app.setNodes(values);
+            close = true;
+          }
+      }
+      if (!mounted) return;
+      _cancelEdit();
+      if (close) {
+        await _returnToPicker(context, app);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              restart
+                  ? 'Saved. Restart Templar to apply the change.'
+                  : 'Explorer URL saved',
+            ),
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => _editError = e is FormatException
+              ? e.message
+              : 'Could not save this endpoint.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-    state.setBtcExplorerUrl(_btcExplorer.text.trim());
-    state.setLiquidExplorerUrl(_liquidExplorer.text.trim());
-    setState(() => _editing = _ExplorerEdit.none);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Explorer URLs saved'),
-        duration: Duration(seconds: 2),
-      ),
-    );
   }
 
-  /// Leaves the row as it was: the field goes back to the saved value.
-  void _cancelEdit(AppState state) {
-    _btcExplorer.text = state.btcExplorerUrl;
-    _liquidExplorer.text = state.liquidExplorerUrl;
-    setState(() => _editing = _ExplorerEdit.none);
-  }
-
-  /// One explorer: its saved value in mono with an Edit control, or — while
-  /// it is being edited — the field and its Save.
-  Widget _explorerRow({
-    required AppState state,
-    required _ExplorerEdit which,
-    required String title,
-    required String value,
-    required String hint,
-    required TextEditingController ctrl,
+  Widget _endpointRow(
+    _Endpoint key,
+    String title,
+    String value, {
+    String? initial,
+    String hint = 'ssl://host:port',
+    IconData icon = Icons.dns_outlined,
+    bool available = true,
+    String? help,
   }) {
     final s = AppScheme.of(context);
-    final phone = AppLayout.isPhone(context);
-    if (_editing != which) {
+    final relay = key == _Endpoint.relays;
+    if (_editing != key) {
       return SettingsRow(
-        icon: Icons.explore_outlined,
+        icon: icon,
         title: title,
         subtitle: value.isEmpty ? hint : value,
         mono: true,
+        wrap: true,
         trailing: GhostButton(
+          key: ValueKey('edit-${key.name}'),
           label: 'Edit',
           icon: Icons.edit_outlined,
-          onPressed: () => setState(() => _editing = which),
+          onPressed: !available || _saving || _editing != null
+              ? null
+              : () {
+                  _field.text = initial ?? value;
+                  setState(() {
+                    _editing = key;
+                    _editError = null;
+                  });
+                },
         ),
       );
     }
-    final actions = [
-      GhostButton(label: 'Cancel', onPressed: () => _cancelEdit(state)),
-      const SizedBox(width: AppSpacing.sm),
-      SecondaryButton(
-        label: 'Save',
-        icon: Icons.check_outlined,
-        onPressed: _saveExplorers,
-      ),
-    ];
     return SettingsBlock(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1036,21 +1117,160 @@ class _NetworkSectionState extends State<_NetworkSection> {
             title,
             style: AppTypography.eyebrow.copyWith(color: s.inkSecondary),
           ),
+          if (help != null) SettingsNote(text: help),
           const SizedBox(height: AppSpacing.sm),
           TextField(
-            controller: ctrl,
+            key: ValueKey('field-${key.name}'),
+            controller: _field,
             autofocus: true,
+            enabled: !_saving,
+            autocorrect: false,
+            enableSuggestions: false,
+            minLines: relay ? 3 : 1,
+            maxLines: relay ? 6 : 1,
+            keyboardType: relay ? TextInputType.multiline : TextInputType.url,
             style: AppTypography.mono.copyWith(color: s.ink),
-            decoration: InputDecoration(hintText: hint),
-            onSubmitted: (_) => _saveExplorers(),
+            decoration: InputDecoration(
+              hintText: hint,
+              errorText: _editError,
+              errorMaxLines: 3,
+            ),
+            onSubmitted: relay ? null : (_) => _saveEndpoint(key),
           ),
           const SizedBox(height: AppSpacing.md),
-          if (phone)
-            Row(children: actions)
-          else
-            Row(mainAxisAlignment: MainAxisAlignment.end, children: actions),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: AppLayout.isPhone(context)
+                  ? WrapAlignment.start
+                  : WrapAlignment.end,
+              spacing: AppSpacing.sm,
+              children: [
+                GhostButton(
+                  label: 'Cancel',
+                  onPressed: _saving ? null : _cancelEdit,
+                ),
+                SecondaryButton(
+                  label: 'Save',
+                  icon: Icons.check_outlined,
+                  onPressed: _saving ? null : () => _saveEndpoint(key),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
+    );
+  }
+
+  Widget _nodes(AppState state) {
+    final active = state.testServer?.active;
+    final btc = active?.bitcoin.electrumUrl ?? '';
+    final liquid =
+        active?.liquid.backendDescription ??
+        state.liquidNetwork?.backendDescription ??
+        '';
+    final config = _startup;
+    const startup = 'Leave empty to restore the default on restart.';
+    const live =
+        'Saving a changed override closes the current wallet. Leave empty to use the startup value.';
+    String source(String? source) =>
+        source == null ? '' : ' · from ${endpointSourceLabel(source)}';
+    String display(String value, String? startup) {
+      if (startup == null || startup.isEmpty || startup == value) {
+        return value.isEmpty ? 'Loading…' : value;
+      }
+      return '$value\nOn restart: $startup';
+    }
+
+    return SettingsGroup(
+      label: 'Nodes',
+      blocks: _editing != null,
+      note:
+          'Restart Templar to apply startup changes. Developer and environment overrides take priority.',
+      children: [
+        if (_loadFailed)
+          ListRow(
+            icon: Icons.refresh,
+            title: 'Retry loading connection settings',
+            onTap: _loadPreferences,
+          ),
+        _endpointRow(
+          _Endpoint.bitcoin,
+          state.blockFilters && !state.isBitcoinRegtest
+              ? 'Bitcoin · fee lookups and broadcast'
+              : 'Bitcoin ${active?.bitcoin.shortName ?? "Electrum"}${source(active?.bitcoin.source)}',
+          display(btc, config?.bitcoin),
+          available: config != null,
+          help: startup,
+          initial: config?.bitcoin.isNotEmpty == true
+              ? config!.bitcoin
+              : !state.customNodes && NodePreferences.valid(btc, node: true)
+              ? btc
+              : '',
+        ),
+        _endpointRow(
+          _Endpoint.liquid,
+          'Liquid ${active?.liquid.network.replaceFirst('liquid-', '') ?? "chain"}${source(active?.liquid.backendSource)}',
+          display(liquid, config?.liquid),
+          available: config != null,
+          help: startup,
+          initial: config?.liquid.isNotEmpty == true
+              ? config!.liquid
+              : !state.customNodes && NodePreferences.valid(liquid, node: true)
+              ? liquid
+              : '',
+        ),
+        if (state.developerMode && active != null) ...[
+          if (torAvailable) ...[
+            _endpointRow(
+              _Endpoint.devBitcoin,
+              'Bitcoin Testnet4 override',
+              state.nodes[0],
+              hint: 'Use startup node',
+              help: live,
+            ),
+            _endpointRow(
+              _Endpoint.devLiquid,
+              'Liquid Testnet override',
+              state.nodes[1],
+              hint: 'Use startup node',
+              help: live,
+            ),
+          ],
+          _endpointRow(
+            _Endpoint.orderBook,
+            'Order book${source(active.orderbook.origin.source)}',
+            active.orderbook.origin.url,
+            initial: state.nodes[2],
+            hint: 'https://host',
+            available: torAvailable,
+            help: live,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _relays() {
+    final reported = _payjoinRelays;
+    final running = reported?.relays.join('\n') ?? '';
+    final saved = _startup?.relays.replaceAll(',', '\n') ?? '';
+    final text = saved.isNotEmpty && saved != running
+        ? '$running\nOn restart: $saved'
+        : running;
+    return _endpointRow(
+      _Endpoint.relays,
+      reported == null
+          ? 'Payjoin relays'
+          : 'Payjoin relays · from ${endpointSourceLabel(reported.source)}',
+      text.isEmpty ? 'Use built-in defaults' : text,
+      initial: saved.isEmpty ? running : saved,
+      available: _startup != null,
+      hint: 'https://relay.example',
+      icon: Icons.alt_route_outlined,
+      help:
+          'One HTTPS URL per line. Leave empty to restore defaults. Restart Templar to apply.',
     );
   }
 
@@ -1138,51 +1358,35 @@ class _NetworkSectionState extends State<_NetworkSection> {
           const TestServerCard(),
           const SettingsGap(),
         ],
-        _NodesGroup(state: state),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: GhostButton(
-            label: 'Edit startup nodes and Payjoin relays',
-            icon: Icons.edit_outlined,
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (_) => ChangeNotifierProvider.value(
-                value: state,
-                child: const ConnectionEditor(),
-              ),
-            ),
-          ),
-        ),
-
+        _nodes(state),
         const SettingsGap(),
         SettingsGroup(
           label: 'Block explorers',
           note:
               'Used for "View on Explorer" links in transaction history. A '
               'regtest chain has no public explorer, so its links are hidden.',
-          blocks: _editing != _ExplorerEdit.none,
+          blocks: _editing != null,
           children: [
-            _explorerRow(
-              state: state,
-              which: _ExplorerEdit.bitcoin,
-              title: 'Bitcoin explorer',
-              value: state.btcExplorerUrl,
+            _endpointRow(
+              _Endpoint.btcExplorer,
+              'Bitcoin explorer',
+              state.btcExplorerUrl,
+              icon: Icons.explore_outlined,
               hint: 'https://mempool.space/testnet4',
-              ctrl: _btcExplorer,
             ),
-            _explorerRow(
-              state: state,
-              which: _ExplorerEdit.liquid,
-              title: 'Liquid explorer',
-              value: state.liquidExplorerUrl,
+            _endpointRow(
+              _Endpoint.liquidExplorer,
+              'Liquid explorer',
+              state.liquidExplorerUrl,
+              icon: Icons.explore_outlined,
               hint: 'https://blockstream.info/liquidtestnet',
-              ctrl: _liquidExplorer,
             ),
           ],
         ),
         const SettingsGap(),
         SettingsGroup(
           label: 'Privacy',
+          blocks: _editing == _Endpoint.relays,
           note:
               'Tor routes wallet connections through the built-in client. External links and unsupported connections are blocked while active.',
           children: [
@@ -1199,20 +1403,7 @@ class _NetworkSectionState extends State<_NetworkSection> {
                 semanticLabel: 'Payjoin',
               ),
             ),
-            // Read-only, as the Nodes group: the engine picks one of these
-            // per payment.
-            if (state.payjoinEnabled)
-              if (_payjoinRelays case final relays?
-                  when relays.relays.isNotEmpty)
-                SettingsRow(
-                  icon: Icons.alt_route_outlined,
-                  title:
-                      'Payjoin relay${relays.relays.length == 1 ? '' : 's'} · '
-                      'from ${endpointSourceLabel(relays.source)}',
-                  subtitle: relays.relays.join('\n'),
-                  mono: true,
-                  wrap: true,
-                ),
+            _relays(),
             // Where a payjoin link's mailbox is. Receiving uses it whatever
             // the switch above (which is about paying) says.
             if (_payjoinRelays case PayjoinRelays(
@@ -1264,197 +1455,6 @@ Future<void> _returnToPicker(BuildContext context, AppState state) async {
   context.go(AppRoutes.walletPicker);
   await refreshTestServerInfo(state);
   state.setLiquidNetworkInfo(await walletBridge.getLiquidNetwork());
-}
-
-class _NodeEditor extends StatefulWidget {
-  const _NodeEditor({required this.state});
-  final AppState state;
-  @override
-  State<_NodeEditor> createState() => _NodeEditorState();
-}
-
-class _NodeEditorState extends State<_NodeEditor> {
-  late final fields = widget.state.nodes
-      .map((n) => TextEditingController(text: n))
-      .toList();
-  bool saving = false;
-  String? error;
-  @override
-  void dispose() {
-    for (final f in fields) {
-      f.dispose();
-    }
-    super.dispose();
-  }
-
-  Future<void> save() async {
-    if (saving) return;
-    setState(() {
-      saving = true;
-      error = null;
-    });
-    try {
-      final values = fields.map((f) => f.text.trim()).toList();
-      final changed = List.generate(
-        3,
-        (i) => values[i] != widget.state.nodes[i],
-      ).any((v) => v);
-      if (changed) await widget.state.setNodes(values);
-      if (mounted) Navigator.pop(context, changed);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          saving = false;
-          error = e is FormatException
-              ? e.message
-              : 'Could not save the selected nodes.';
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !saving,
-    child: AlertDialog(
-      title: const Text('Edit nodes'),
-      scrollable: true,
-      content: SizedBox(
-        width: 464,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'These overrides apply immediately and close the current wallet. Leave a field empty to use the startup default.',
-            ),
-            for (int i = 0; i < 3; i++) ...[
-              const SizedBox(height: 18),
-              TextField(
-                controller: fields[i],
-                enabled: !saving,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: InputDecoration(
-                  labelText: const [
-                    'Bitcoin Testnet4',
-                    'Liquid Testnet',
-                    'Order book',
-                  ][i],
-                  hintText: const [
-                    'ssl://host:57010',
-                    'ssl://host:50002',
-                    'https://host',
-                  ][i],
-                  floatingLabelBehavior: FloatingLabelBehavior.always,
-                ),
-              ),
-            ],
-            if (error != null)
-              SettingsNote(
-                text: error!,
-                color: Theme.of(context).colorScheme.error,
-              ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: saving
-              ? null
-              : () {
-                  for (final f in fields) {
-                    f.clear();
-                  }
-                },
-          child: const Text('Reset fields'),
-        ),
-        TextButton(
-          onPressed: saving ? null : () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: saving ? null : save,
-          child: const Text('Save'),
-        ),
-      ],
-    ),
-  );
-}
-
-/// The servers the engine talks to, each with where it came from (a test
-/// server, an environment variable, an app setting or the built-in default),
-/// as the engine reports them in `active`. Read-only.
-class _NodesGroup extends StatelessWidget {
-  const _NodesGroup({required this.state});
-  final AppState state;
-
-  static String _from(String source) => 'from ${endpointSourceLabel(source)}';
-
-  static Widget _row(String title, String value) => SettingsRow(
-    icon: Icons.dns_outlined,
-    title: title,
-    subtitle: value,
-    mono: true,
-    wrap: true,
-    trailing: SettingsCopyButton(value: value),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final active = state.testServer?.active;
-    return SettingsGroup(
-      label: 'Nodes',
-      note: state.developerMode
-          ? 'Environment overrides take priority. Changes to public nodes do not affect regtest.'
-          : null,
-      children: active == null
-          ? [
-              // No answer from the engine yet: never a testnet default that
-              // may not be the one in use.
-              _row('Bitcoin Electrum', 'Loading…'),
-              _row(
-                'Liquid chain',
-                state.liquidNetwork?.backendDescription ?? 'Loading…',
-              ),
-            ]
-          : [
-              _row(
-                state.blockFilters && !state.isBitcoinRegtest
-                    ? 'Bitcoin · fee lookups and broadcast'
-                    : 'Bitcoin ${active.bitcoin.shortName} · '
-                          '${_from(active.bitcoin.source)}',
-                active.bitcoin.electrumUrl,
-              ),
-              _row(
-                'Liquid ${active.liquid.network.replaceFirst('liquid-', '')}'
-                ' · ${_from(active.liquid.backendSource)}',
-                active.liquid.backendDescription,
-              ),
-              if (state.developerMode)
-                _row(
-                  'Order book · ${_from(active.orderbook.origin.source)}',
-                  active.orderbook.origin.url,
-                ),
-              if (state.developerMode && torAvailable)
-                ListRow(
-                  icon: Icons.tune_rounded,
-                  title: 'Edit nodes',
-                  subtitle: 'Bitcoin Testnet4, Liquid Testnet and order book',
-                  chevron: true,
-                  onTap: () async {
-                    final saved = await showDialog<bool>(
-                      context: context,
-                      builder: (_) => _NodeEditor(state: state),
-                    );
-                    if (saved == true && context.mounted) {
-                      await _returnToPicker(context, state);
-                    }
-                  },
-                ),
-            ],
-    );
-  }
 }
 
 /// Liquid network selector: the public testnet or a local Elements regtest

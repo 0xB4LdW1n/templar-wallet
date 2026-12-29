@@ -12,7 +12,7 @@
 // address that was paid twice is one card with two notes, which is the fact
 // a list of outpoints never shows.
 //
-// An address is grey until the user gives it a colour; the colour and the
+// An address starts in Templar red; the colour and the
 // label are the ones Receive gives it, so a card here and a row there are
 // visibly the same address.
 

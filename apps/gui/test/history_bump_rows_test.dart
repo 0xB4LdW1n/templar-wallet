@@ -4,6 +4,8 @@
 // cancellable; once its fee was raised the "Speed up" slot is the checked
 // "Sped up", and the detail spells the bump out.
 import 'dart:convert';
+import 'package:templar_wallet/features/utxos/models/pending_consolidation.dart';
+import 'package:templar_wallet/services/pending_consolidation_store.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -92,7 +94,7 @@ Future<void> _pump(WidgetTester t, Widget app) async {
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
   await t.pumpWidget(app);
-  await t.pumpAndSettle();
+  await _pumpActivity(t);
 }
 
 /// The record the app keeps when it broadcasts a CPFP child.
@@ -115,6 +117,31 @@ void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets(
+    'Consolidation flag survives settlement and is scoped to the wallet',
+    (t) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = PendingConsolidationStore.instance;
+      final p = PendingConsolidation(
+        txid: _parent,
+        walletId: 'w1',
+        chain: 'BTC',
+        inputs: const ['a:1', 'b:0'],
+        amount: 1100,
+        displayAmount: '1100 sats',
+        ticker: 'BTC',
+        startedAt: DateTime.now(),
+        address: 'destination',
+      );
+      await store.add(p);
+      await store.settle(p);
+      expect(await store.listAllFor('w1'), isEmpty);
+      expect(await store.known('other', 'BTC'), isEmpty);
+      await _pump(t, _screen(_Bridge(confirmations: 3)));
+      expect(find.text('Consolidation'), findsOneWidget);
+      expect(find.byIcon(Icons.merge_rounded), findsOneWidget);
+    },
+  );
   testWidgets('a pending payment that came in offers "Speed up" alone', (
     t,
   ) async {
@@ -126,7 +153,7 @@ void main() {
 
     // And the only way is a child: the dialog offers no method to choose.
     await t.tap(find.text('Speed up'));
-    await t.pumpAndSettle();
+    await _pumpActivity(t);
     expect(find.text('Speed up transaction'), findsOneWidget);
     expect(find.text('RBF'), findsNothing);
     expect(find.text('Method'), findsNothing);
@@ -177,7 +204,7 @@ void main() {
     await _pump(t, _screen(_Bridge(bumped: true)));
 
     await t.tap(find.byType(SpedUpButton));
-    await t.pumpAndSettle();
+    await _pumpActivity(t);
 
     expect(find.byType(AppDialog), findsOneWidget);
     expect(find.text('Fee raised with CPFP'), findsOneWidget);
@@ -222,4 +249,11 @@ void main() {
     expect(find.byType(AppDialog), findsOneWidget);
     expect(find.text('Fee raised with CPFP'), findsOneWidget);
   });
+}
+
+// Pending rows animate continuously. Advance through the transition only.
+Future<void> _pumpActivity(WidgetTester t) async {
+  for (int i = 0; i < 8; i++) {
+    await t.pump(const Duration(milliseconds: 100));
+  }
 }

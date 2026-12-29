@@ -15,6 +15,8 @@ import 'package:templar_wallet/app/app_state.dart';
 import 'package:templar_wallet/bridge/wallet_bridge.dart';
 import 'package:templar_wallet/features/utxos/models/utxo.dart';
 import 'package:templar_wallet/features/utxos/utxo_screen.dart';
+import 'package:templar_wallet/features/utxos/models/pending_consolidation.dart';
+import 'package:templar_wallet/services/pending_consolidation_store.dart';
 import 'package:templar_wallet/features/utxos/utxo_wall.dart';
 import 'package:templar_wallet/services/address_label_store.dart';
 import 'package:templar_wallet/services/utxo_label_store.dart';
@@ -23,6 +25,7 @@ import 'package:templar_wallet/shared/widgets/app_dialog.dart';
 import 'package:templar_wallet/shared/widgets/live_edge.dart';
 import 'package:templar_wallet/shared/widgets/utxo_views.dart';
 import 'package:templar_wallet/theme/app_scheme.dart';
+import 'package:templar_wallet/theme/app_colors.dart';
 import 'package:templar_wallet/theme/app_spacing.dart';
 
 const _savings = 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx';
@@ -173,6 +176,50 @@ void main() {
     },
   );
 
+  for (final same in [true, false]) {
+    testWidgets(
+      'pending result is a normal note at its own address (same: $same)',
+      (t) async {
+        final dest = same ? _savings : 'tb1q2newaddress5r3zarvary0c5xw7kxpjzsx';
+        final p = PendingConsolidation(
+          txid: 'f' * 64,
+          walletId: 'w1',
+          chain: 'BTC',
+          inputs: [_coins[0].outpoint, _coins[2].outpoint],
+          amount: 49655,
+          address: dest,
+          displayAmount: '0.00049655 BTC',
+          ticker: 'BTC',
+          startedAt: DateTime.now(),
+        );
+        await PendingConsolidationStore.instance.add(p);
+        await _open(t);
+        final rows = t
+            .widgetList<StackLedgerRow>(find.byType(StackLedgerRow))
+            .toList();
+        expect(rows.length, 3);
+        expect(rows.first.utxo.amount, 90000);
+        expect(rows.where((r) => r.utxo.address == dest).length, same ? 2 : 1);
+        expect(find.text('Consolidating'), findsOneWidget);
+        await t.tap(find.text('Notes'));
+        await _settle(t);
+        await t.tap(find.text(shortCoinAddress(dest)).first);
+        await _settle(t);
+        expect(find.byType(NoteWatermark), findsNWidgets(same ? 2 : 1));
+        expect(find.text('Consolidating'), findsOneWidget);
+        if (same) {
+          expect(
+            t.getTopLeft(find.text('Consolidating')).dy,
+            greaterThan(t.getTopLeft(find.text('90000 sats')).dy),
+          );
+        }
+        await t.tap(find.byTooltip('Select visible coins'));
+        await _settle(t);
+        expect(find.text('1 selected'), same ? findsOneWidget : findsNothing);
+        await t.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
   group('groupCoinsByAddress', () {
     test('one group per address, the fullest first', () {
       final groups = groupCoinsByAddress(_coins);
@@ -312,7 +359,7 @@ void main() {
       expect(swatch.hue, hue);
     });
 
-    testWidgets('an address nobody coloured is grey, labelled or not', (
+    testWidgets('an address nobody coloured is red, labelled or not', (
       t,
     ) async {
       SharedPreferences.setMockInitialValues({
@@ -320,8 +367,8 @@ void main() {
       });
       await _openTrays(t);
       final s = AppScheme.of(t.element(find.byType(UtxoPicker)));
-      final grey = tagHue(s, AddressLabelStore.greyHue);
-      expect(grey, s.hueSlate);
+      final red = tagHue(s, AddressLabelStore.defaultHue);
+      expect(red, AppColors.accentDefault);
       for (final tray in t.widgetList<AddressTray>(find.byType(AddressTray))) {
         final swatch = t.widget<AddressSwatch>(
           find.descendant(
@@ -329,10 +376,10 @@ void main() {
             matching: find.byType(AddressSwatch),
           ),
         );
-        expect(swatch.hue, grey);
+        expect(swatch.hue, red);
       }
-      // The label is a grey tag; the unlabelled address is printed as it is.
-      expect(t.widget<AddressTag>(find.byType(AddressTag)).hue, grey);
+      // The label is a red tag; the unlabelled address is printed as it is.
+      expect(t.widget<AddressTag>(find.byType(AddressTag)).hue, red);
       expect(find.text(shortCoinAddress(_exchange)), findsOneWidget);
     });
 
@@ -648,8 +695,8 @@ void main() {
       final rows = t
           .widgetList<StackLedgerRow>(find.byType(StackLedgerRow))
           .toList();
-      // Pending coins lead whatever the sort; then the named address.
-      expect(rows.map((r) => r.utxo.amount), [5000, 20000, 90000, 30000]);
+      // The named address comes first. Pending coins stay at the bottom.
+      expect(rows.map((r) => r.utxo.amount), [20000, 90000, 30000, 5000]);
     });
   });
 }

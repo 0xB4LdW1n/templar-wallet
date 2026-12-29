@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:templar_wallet/features/utxos/models/utxo.dart';
 import 'package:templar_wallet/features/utxos/models/pending_consolidation.dart';
 
 PendingConsolidation make({
@@ -17,6 +18,24 @@ PendingConsolidation make({
 );
 
 void main() {
+  test(
+    'real pending output supersedes an older estimate, including fees and address',
+    () {
+      final p = make();
+      final coin = Utxo(
+        outpoint: '${p.txid}:0',
+        amount: 119000,
+        address: 'destination',
+        displayAmount: '119000 sats',
+        confirmations: 0,
+        state: UtxoState.unconfirmed,
+      );
+      expect(withPendingOutputs([coin], [p]).single, same(coin));
+      expect(withPendingOutputs([], [p]).single.address, isNull);
+      expect(withPendingOutputs([], [p]).single.isPending, isTrue);
+    },
+  );
+
   group('isSettledBy', () {
     test('matches an output of this transaction', () {
       expect(make().isSettledBy('aa11bb22cc33dd44:0'), isTrue);

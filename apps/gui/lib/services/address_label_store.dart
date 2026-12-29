@@ -12,11 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// wall's trays, the coin list, Send's own-address picker. A listenable, so
 /// every row showing an address redraws when its mark changes.
 ///
-/// The colour is an index into the app's tag hues (`AppScheme.series`), not
-/// a colour value: the same pick reads right in the dark and the light
-/// theme. An address is grey ([greyHue]) until the user picks a colour, so
-/// colour on screen always means someone chose it; the same address is the
-/// same colour on Receive, on the coin wall and in a picker.
+/// Palette indices are persisted and exported, so new colours are appended.
 class AddressLabelStore extends ChangeNotifier {
   AddressLabelStore._();
   static final AddressLabelStore instance = AddressLabelStore._();
@@ -27,12 +23,10 @@ class AddressLabelStore extends ChangeNotifier {
   /// Longest label kept. A label is a few words, not a note.
   static const int maxLength = 40;
 
-  /// How many hues a mark can pick from (the length of `AppScheme.series`).
-  static const int hueCount = 6;
-
-  /// The hue of an address nobody coloured: grey (slate, the last tag hue).
-  /// Picking it is picking no colour, so it is never stored.
-  static const int greyHue = hueCount - 1;
+  // The six legacy IDs stay stable in backups and preferences.
+  static const int greyHue = 5;
+  static const int defaultHue = 6;
+  static const int hueCount = 10;
 
   Map<String, String>? _labels;
   Map<String, int>? _hues;
@@ -60,7 +54,7 @@ class AddressLabelStore extends ChangeNotifier {
           for (final e in decoded.entries)
             if (e.value is int &&
                 (e.value as int) >= 0 &&
-                (e.value as int) % hueCount != greyHue)
+                (e.value as int) % hueCount != defaultHue)
               e.key: (e.value as int) % hueCount,
         };
       }
@@ -82,8 +76,8 @@ class AddressLabelStore extends ChangeNotifier {
   /// null when they picked none.
   int? pickedHueFor(String address) => _hues?[address];
 
-  /// The hue [address] is drawn in: the user's pick, else grey.
-  int hueFor(String address) => pickedHueFor(address) ?? greyHue;
+  /// The hue [address] is drawn in: the user's pick, else Templar red.
+  int hueFor(String address) => pickedHueFor(address) ?? defaultHue;
 
   /// Sets the label of [address]; an empty one removes it. The colour is
   /// left as it is.
@@ -91,8 +85,8 @@ class AddressLabelStore extends ChangeNotifier {
       setMark(address, label: label, hue: pickedHueFor(address));
 
   /// Sets the label and the colour of [address] in one write. An empty
-  /// label removes the label; a null [hue], or [greyHue], removes the pick
-  /// (the address goes back to grey).
+  /// label removes the label; a null [hue], or [defaultHue], removes the pick
+  /// (the address returns to red).
   Future<void> setMark(
     String address, {
     required String label,
@@ -105,7 +99,7 @@ class AddressLabelStore extends ChangeNotifier {
     final clipped = text.length > maxLength
         ? text.substring(0, maxLength)
         : text;
-    final picked = hue == null || hue % hueCount == greyHue
+    final picked = hue == null || hue % hueCount == defaultHue
         ? null
         : hue % hueCount;
 

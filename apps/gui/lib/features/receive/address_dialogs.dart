@@ -53,8 +53,7 @@ class _AddressLabelDialogState extends State<_AddressLabelDialog> {
     text: _store.labelFor(widget.address) ?? '',
   );
 
-  /// The colour on show: the user's pick, else grey, so the dialog opens
-  /// on the tag as it is drawn. Grey is stored as no pick at all.
+  /// The colour shared by Receive and UTXOs.
   late int _hue = _store.hueFor(widget.address);
 
   @override

@@ -32,6 +32,38 @@ void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('network rows open the same inline editor and can be cancelled', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(1280, 2600);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(await _settings(SettingsSection.network));
+    await t.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await t.pump(const Duration(milliseconds: 600));
+    for (final key in [
+      'bitcoin',
+      'liquid',
+      'relays',
+      'btcExplorer',
+      'liquidExplorer',
+    ]) {
+      await t.tap(find.byKey(ValueKey('edit-$key')));
+      await t.pump(const Duration(milliseconds: 200));
+      final field = find.byKey(ValueKey('field-$key'));
+      expect(field, findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Save'), findsOneWidget);
+      expect(t.widget<TextField>(field).maxLines, key == 'relays' ? 6 : 1);
+      await t.enterText(field, 'invalid');
+      await t.tap(find.text('Cancel'));
+      await t.pump(const Duration(milliseconds: 200));
+      expect(field, findsNothing);
+    }
+  });
+
   if (torAvailable) {
     testWidgets('Switch Bitcoin sync methods independently of developer mode', (
       t,
@@ -151,11 +183,8 @@ void main() {
       );
       await t.pump(const Duration(milliseconds: 300));
       expect(app.payjoinEnabled, isFalse);
-      expect(find.textContaining('Payjoin relays · from'), findsNothing);
-      expect(
-        find.text('Edit startup nodes and Payjoin relays'),
-        findsOneWidget,
-      );
+      // Relay defaults remain editable even when outgoing Payjoin is off.
+      expect(find.byKey(const ValueKey('edit-relays')), findsOneWidget);
       // Receiving uses the directory whatever this switch says.
       expect(find.text('Payjoin directory · from built-in default'), findsOne);
       expect(

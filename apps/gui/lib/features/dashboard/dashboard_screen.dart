@@ -180,8 +180,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 txid: p.txid,
                 direction: 'self',
                 chain: p.chainKey,
-                // Approximate: the real output is the inputs minus the fee.
-                amount: '~${p.displayAmount}',
+                amount: p.activityAmount,
                 ticker: p.ticker ?? 'BTC',
                 timestamp: p.startedAt,
                 confirmations: 0,

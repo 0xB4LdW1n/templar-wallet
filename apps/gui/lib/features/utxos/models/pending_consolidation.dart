@@ -1,9 +1,7 @@
-/// A consolidation that has been broadcast but is not yet confirmed.
-///
-/// While one of these is live the coins it spends are hidden from the UTXO
-/// views and replaced by a single grey placeholder, so the wallet shows the
-/// shape the user just asked for instead of the coins they already spent. The
-/// placeholder is dropped once the resulting output lands with a confirmation.
+import 'utxo.dart';
+
+/// The one output of a broadcast Bitcoin consolidation, until confirmation.
+/// Older records have only the gross input sum, without a destination.
 class PendingConsolidation {
   const PendingConsolidation({
     required this.txid,
@@ -14,6 +12,7 @@ class PendingConsolidation {
     required this.displayAmount,
     required this.ticker,
     required this.startedAt,
+    this.address,
   });
 
   /// Transaction that spends [inputs] into one output.
@@ -28,13 +27,13 @@ class PendingConsolidation {
   /// Outpoints being spent. These are hidden from the view while pending.
   final List<String> inputs;
 
-  /// Sum of the inputs. The real output is this minus the fee; it is shown as
-  /// an approximation because the exact figure is not known until it confirms.
+  /// Net value from PSBT inspection, or the pre-fee estimate on older records.
   final int amount;
 
   final String displayAmount;
   final String? ticker;
   final DateTime startedAt;
+  final String? address;
 
   /// How many coins are being merged.
   int get count => inputs.length;
@@ -46,36 +45,56 @@ class PendingConsolidation {
 
   /// What the row says it is. Without this a consolidation reads as a payment
   /// to a stranger — it is a self-transfer, and saying so is the whole point.
-  String get activityNote =>
-      'Consolidating $count coins into one';
+  String get activityNote => 'Consolidating $count coins into one';
 
   /// True once [other] is the confirmed output of this consolidation.
   bool isSettledBy(String outpoint) => outpoint.startsWith('$txid:');
 
+  String get activityAmount =>
+      address == null ? '~$displayAmount' : displayAmount;
+
+  /// A consolidation has one output (vout 0). Never infer the destination
+  /// from an input, as the wallet usually derives a fresh address.
+  Utxo get output => Utxo(
+    outpoint: '$txid:0',
+    amount: amount,
+    displayAmount: address == null
+        ? '~${(amount / 1e8).toStringAsFixed(8)} ${ticker ?? 'BTC'}'
+        : displayAmount,
+    confirmations: 0,
+    state: UtxoState.unconfirmed,
+    address: address,
+    ticker: ticker,
+  );
+
   /// Give up after a day. A replaced or dropped transaction must not leave a
-  /// grey block wedged over the real coins forever — better to show the truth
+  /// stale output in the wallet forever — better to show the truth
   /// from the node than a placeholder that will never resolve.
   bool get isStale =>
       DateTime.now().difference(startedAt) > const Duration(hours: 24);
 
   Map<String, dynamic> toJson() => {
-        'txid': txid,
-        'wallet_id': walletId,
-        'chain': chain,
-        'inputs': inputs,
-        'amount': amount,
-        'display_amount': displayAmount,
-        'ticker': ticker,
-        'started_at': startedAt.toIso8601String(),
-      };
+    'txid': txid,
+    if (address != null) 'address': address,
+    'wallet_id': walletId,
+    'chain': chain,
+    'inputs': inputs,
+    'amount': amount,
+    'display_amount': displayAmount,
+    'ticker': ticker,
+    'started_at': startedAt.toIso8601String(),
+  };
 
   static PendingConsolidation? fromJson(Map<String, dynamic> j) {
     final txid = j['txid'];
     final walletId = j['wallet_id'];
     final startedAt = DateTime.tryParse(j['started_at'] as String? ?? '');
-    if (txid is! String || walletId is! String || startedAt == null) return null;
+    if (txid is! String || walletId is! String || startedAt == null) {
+      return null;
+    }
     return PendingConsolidation(
       txid: txid,
+      address: j["address"] as String?,
       walletId: walletId,
       chain: j['chain'] as String? ?? 'BTC',
       inputs: (j['inputs'] as List?)?.whereType<String>().toList() ?? const [],
@@ -85,4 +104,32 @@ class PendingConsolidation {
       startedAt: startedAt,
     );
   }
+}
+
+/// Overlay only results that sync hasn't returned yet. Real outputs take
+/// precedence, including their destination and the exact amount after fees.
+List<Utxo> withPendingOutputs(
+  List<Utxo> coins,
+  List<PendingConsolidation> pending,
+) {
+  if (pending.isEmpty) return coins;
+  final spent = {for (final p in pending) ...p.inputs};
+  final results = {for (final p in pending) p.txid: p};
+  final visible = <Utxo>[];
+  for (final coin in coins) {
+    final p = results.remove(coin.txid);
+    if (spent.contains(coin.outpoint)) continue;
+    if (p == null ||
+        !coin.isPending ||
+        coin.shortAddress != null ||
+        p.address == null) {
+      visible.add(coin);
+    } else {
+      visible.add(coin.copyWith(address: p.address));
+    }
+  }
+  for (final p in results.values) {
+    if (!spent.contains('${p.txid}:0')) visible.add(p.output);
+  }
+  return visible;
 }

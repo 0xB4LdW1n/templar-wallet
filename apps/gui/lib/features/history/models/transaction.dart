@@ -100,6 +100,7 @@ class Transaction {
     this.counterparty,
     this.fiatEstimate,
     this.payjoin = false,
+    this.consolidation = false,
   });
 
   final String txid;
@@ -139,6 +140,7 @@ class Transaction {
   /// this wallet: the receiver added a coin of theirs (the engine offers no
   /// fee bump on it: see [canRbf], [canCpfp], [canCancel]).
   final bool payjoin;
+  final bool consolidation;
 
   bool get isConfirmed => confirmations > 0;
 
@@ -185,30 +187,34 @@ class Transaction {
   /// This transaction named [note].
   Transaction withNote(String note) => _with(note: note);
 
-  Transaction _with({FeeBump? bump, String? note}) => Transaction(
-    txid: txid,
-    direction: direction,
-    chain: chain,
-    amount: amount,
-    ticker: ticker,
-    timestamp: timestamp,
-    confirmations: confirmations,
-    fee: fee,
-    feeSats: feeSats,
-    feeRate: feeRate,
-    vsize: vsize,
-    isReplaceable: isReplaceable,
-    canRbf: canRbf,
-    canCpfp: canCpfp,
-    canCancel: canCancel,
-    feeBumpUnavailableReason: feeBumpUnavailableReason,
-    bump: bump ?? this.bump,
-    legs: legs,
-    walletOutputs: walletOutputs,
-    feeLegFolded: feeLegFolded,
-    note: note ?? this.note,
-    counterparty: counterparty,
-    fiatEstimate: fiatEstimate,
-    payjoin: payjoin,
-  );
+  Transaction asConsolidation() => _with(consolidation: true);
+
+  Transaction _with({FeeBump? bump, String? note, bool? consolidation}) =>
+      Transaction(
+        txid: txid,
+        direction: direction,
+        chain: chain,
+        amount: amount,
+        ticker: ticker,
+        timestamp: timestamp,
+        confirmations: confirmations,
+        fee: fee,
+        feeSats: feeSats,
+        feeRate: feeRate,
+        vsize: vsize,
+        isReplaceable: isReplaceable,
+        canRbf: canRbf,
+        canCpfp: canCpfp,
+        canCancel: canCancel,
+        feeBumpUnavailableReason: feeBumpUnavailableReason,
+        bump: bump ?? this.bump,
+        legs: legs,
+        walletOutputs: walletOutputs,
+        feeLegFolded: feeLegFolded,
+        note: note ?? this.note,
+        counterparty: counterparty,
+        fiatEstimate: fiatEstimate,
+        payjoin: payjoin,
+        consolidation: consolidation ?? this.consolidation,
+      );
 }

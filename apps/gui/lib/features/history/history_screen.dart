@@ -483,16 +483,27 @@ class _HistoryScreenState extends State<HistoryScreen> {
     List<Transaction> txs,
   ) async {
     final List<PendingConsolidation> pending;
+    final Set<String> ids;
     try {
-      pending = await PendingConsolidationStore.instance.listAllFor(walletId);
+      final store = PendingConsolidationStore.instance;
+      pending = await store.listAllFor(walletId);
+      ids = await store.known(walletId, 'BTC');
+      for (final p in pending.where((p) => p.chain == 'BTC')) {
+        if (ids.add(p.txid)) await store.remember(p);
+      }
     } catch (_) {
       return txs;
     }
-    if (pending.isEmpty) return txs;
-    final known = txs.map((t) => t.txid).toSet();
+    if (pending.isEmpty && ids.isEmpty) return txs;
+    final known = txs.map((t) => (t.txid, t.chain)).toSet();
     final extra =
         pending
-            .where((p) => !known.contains(p.txid))
+            .where(
+              (p) => !known.contains((
+                p.txid,
+                p.chain == 'Liquid' ? TxChain.liquid : TxChain.bitcoin,
+              )),
+            )
             .map(
               (p) => Transaction(
                 txid: p.txid,
@@ -500,9 +511,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 chain: p.chainKey == 'liquid'
                     ? TxChain.liquid
                     : TxChain.bitcoin,
-                // Approximate: the real output is the inputs minus the fee, and
-                // the exact figure only exists once the tx confirms.
-                amount: '~${p.displayAmount}',
+                consolidation: true,
+                amount: p.activityAmount,
                 ticker: p.ticker ?? 'BTC',
                 timestamp: p.startedAt,
                 confirmations: 0,
@@ -511,7 +521,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
             )
             .toList()
           ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
-    return [...extra, ...txs];
+    return [
+      ...extra,
+      for (final tx in txs)
+        if (tx.chain == TxChain.bitcoin && ids.contains(tx.txid))
+          tx.asConsolidation()
+        else
+          tx,
+    ];
   }
 
   /// The kind filter's value, dropped when its kind is switched off.
@@ -1627,6 +1644,13 @@ class _TxRowState extends State<_TxRow> {
               style: AppTypography.caption.copyWith(color: s.accent),
             ),
           ],
+          if (tx.consolidation && !phone) ...[
+            TextSpan(text: ' · ', style: faint),
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: _ConsolidationFlag(),
+            ),
+          ],
           if (widget.cancelsPayjoin)
             TextSpan(text: ' · Payjoin cancelled', style: faint),
           // The fee bump folded into this row: the double bolt, the method
@@ -1712,6 +1736,7 @@ class _TxRowState extends State<_TxRow> {
           style: AppTypography.bodyOf(context).copyWith(color: s.ink),
         ),
         subtitle(shortId),
+        if (phone && tx.consolidation) const _ConsolidationFlag(),
       ],
     );
 
@@ -2197,6 +2222,10 @@ class _TxDetail extends StatelessWidget {
                   : () => _openExplorer(context, txid: bump.otherTxid),
             ),
           ],
+          if (tx.consolidation) ...[
+            const _ConsolidationFlag(),
+            const SizedBox(height: AppSpacing.md),
+          ],
           if (payjoin case final session?) ...[
             const SizedBox(height: AppSpacing.xl),
             _PayjoinSection(session: session, useSats: useSats),
@@ -2554,6 +2583,25 @@ class _BumpSection extends StatelessWidget {
               onPressed: onExplorer,
             ),
           ),
+      ],
+    );
+  }
+}
+
+class _ConsolidationFlag extends StatelessWidget {
+  const _ConsolidationFlag();
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScheme.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.merge_rounded, size: 15, color: s.accentGlyph),
+        const SizedBox(width: 4),
+        Text(
+          'Consolidation',
+          style: AppTypography.caption.copyWith(color: s.accentGlyph),
+        ),
       ],
     );
   }
